@@ -139,12 +139,84 @@ pub fn build_chunk(world: &World, cx: u32, cz: u32) -> ChunkMesh {
     }
 }
 
+/// Geometry for the hovered tile: a faint fill and a thicker outline hugging the surface.
+pub struct Highlight {
+    /// The tile's four corners as `[a, b, c, d]` = (x,z), (x+1,z), (x,z+1), (x+1,z+1).
+    pub fill: [Vertex; 4],
+    /// Four ribbons (one per edge) of four vertices each.
+    pub line: [Vertex; 16],
+}
+
+/// Builds the highlight for `tile`. Its lift and line width scale with the camera
+/// `distance` so it stays visible, and about as thick on screen, at any zoom.
+pub fn build_highlight(world: &World, tile: (u32, u32), distance: f32) -> Highlight {
+    let lift = 0.004 * distance + 0.03;
+    let half = 0.5 * (0.004 * distance + 0.03);
+    let at = |x: f32, z: f32, color: u32| Vertex {
+        pos: [x, world.surface_at(x, z) + lift, z],
+        normal: [0.0, 1.0, 0.0],
+        color: rgb(color),
+    };
+    let (x, z) = (tile.0 as f32, tile.1 as f32);
+
+    let fill = [
+        at(x, z, 0xFFFFFF),
+        at(x + 1.0, z, 0xFFFFFF),
+        at(x, z + 1.0, 0xFFFFFF),
+        at(x + 1.0, z + 1.0, 0xFFFFFF),
+    ];
+
+    // Walk the outline a -> b -> d -> c and give each edge a ribbon, extended by `half`
+    // at both ends so the corners join.
+    let ring = [(x, z), (x + 1.0, z), (x + 1.0, z + 1.0), (x, z + 1.0)];
+    let mut line = [fill[0]; 16];
+    for i in 0..4 {
+        let (p0, p1) = (ring[i], ring[(i + 1) % 4]);
+        let (ex, ez) = (p1.0 - p0.0, p1.1 - p0.1); // unit length, axis aligned
+        let (nx, nz) = (-ez * half, ex * half);
+        let (p0, p1) = (
+            (p0.0 - ex * half, p0.1 - ez * half),
+            (p1.0 + ex * half, p1.1 + ez * half),
+        );
+        let c = 0xFFE070;
+        line[i * 4] = at(p0.0 - nx, p0.1 - nz, c);
+        line[i * 4 + 1] = at(p0.0 + nx, p0.1 + nz, c);
+        line[i * 4 + 2] = at(p1.0 - nx, p1.1 - nz, c);
+        line[i * 4 + 3] = at(p1.0 + nx, p1.1 + nz, c);
+    }
+    Highlight { fill, line }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn world() -> World {
         World::generate_with_id(1, 11, 0, 1)
+    }
+
+    #[test]
+    fn highlight_sits_just_above_the_surface_around_the_tile() {
+        let w = world();
+        let h = build_highlight(&w, (10, 20), 50.0);
+        for v in h.fill {
+            assert!(
+                v.pos[1] > w.surface_at(v.pos[0], v.pos[2]),
+                "lifted above the ground"
+            );
+            assert!(
+                v.pos[1] < w.surface_at(v.pos[0], v.pos[2]) + 1.0,
+                "but not floating"
+            );
+        }
+        assert_eq!((h.fill[0].pos[0], h.fill[0].pos[2]), (10.0, 20.0));
+        assert_eq!((h.fill[3].pos[0], h.fill[3].pos[2]), (11.0, 21.0));
+        // Every outline vertex stays within a short distance of the tile.
+        assert!(
+            h.line
+                .iter()
+                .all(|v| (9.5..11.5).contains(&v.pos[0]) && (19.5..21.5).contains(&v.pos[2]))
+        );
     }
 
     #[test]

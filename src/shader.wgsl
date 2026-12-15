@@ -35,3 +35,14 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 fn fs_water(in: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(in.color, 0.55);
 }
+
+// Hover highlight: a faint fill and a brighter outline.
+@fragment
+fn fs_fill(in: VertexOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(in.color, 0.22);
+}
+
+@fragment
+fn fs_line(in: VertexOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(in.color, 0.95);
+}

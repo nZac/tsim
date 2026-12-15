@@ -131,6 +131,57 @@ impl World {
         top * (1.0 - fz) + bottom * fz
     }
 
+    /// The visible surface height: terrain, or the water surface where terrain is below it.
+    pub fn surface_at(&self, x: f32, z: f32) -> f32 {
+        self.height_at(x, z).max(self.sea_level)
+    }
+
+    /// Where a ray first meets the surface (terrain or water) inside the world.
+    /// Marches in steps that grow with distance, then bisects to refine the hit.
+    pub fn raycast(&self, origin: [f32; 3], dir: [f32; 3], max_t: f32) -> Option<[f32; 3]> {
+        let size = self.size as f32;
+        let at = |t: f32| {
+            [
+                origin[0] + dir[0] * t,
+                origin[1] + dir[1] * t,
+                origin[2] + dir[2] * t,
+            ]
+        };
+        let inside = |p: [f32; 3]| p[0] >= 0.0 && p[0] <= size && p[2] >= 0.0 && p[2] <= size;
+        let below = |p: [f32; 3]| p[1] <= self.surface_at(p[0], p[2]);
+
+        let (mut prev, mut t) = (0.0f32, 0.0f32);
+        while t <= max_t {
+            let p = at(t);
+            if inside(p) && below(p) {
+                let (mut lo, mut hi) = (prev, t);
+                for _ in 0..20 {
+                    let mid = (lo + hi) / 2.0;
+                    let m = at(mid);
+                    if inside(m) && below(m) {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                let hit = at(hi);
+                return inside(hit).then_some(hit);
+            }
+            prev = t;
+            t += 0.25 + t * 0.005;
+        }
+        None
+    }
+
+    /// The tile containing a ground point, clamped to the world.
+    pub fn tile_at(&self, x: f32, z: f32) -> (u32, u32) {
+        let max = self.size as f32 - 1.0;
+        (
+            x.floor().clamp(0.0, max) as u32,
+            z.floor().clamp(0.0, max) as u32,
+        )
+    }
+
     /// The dry-land point closest to the middle of the world, for placing the camera.
     pub fn land_near_centre(&self) -> (f32, f32) {
         let n = self.size as usize + 1;
@@ -266,6 +317,43 @@ mod tests {
             }
         }
         assert!(worst < RELIEF / 4.0, "steepest step {worst}");
+    }
+
+    #[test]
+    fn ray_straight_down_hits_the_tile_below() {
+        let w = World::generate_with_id(1, 3, 0, 1);
+        let hit = w
+            .raycast([10.5, 100.0, 20.5], [0.0, -1.0, 0.0], 200.0)
+            .expect("hit");
+        assert!((hit[0] - 10.5).abs() < 1e-3 && (hit[2] - 20.5).abs() < 1e-3);
+        assert!((hit[1] - w.surface_at(10.5, 20.5)).abs() < 0.01);
+        assert_eq!(w.tile_at(hit[0], hit[2]), (10, 20));
+    }
+
+    #[test]
+    fn rays_that_leave_the_world_miss() {
+        let w = World::generate_with_id(1, 3, 0, 1);
+        assert!(
+            w.raycast([-50.0, 100.0, 20.0], [0.0, -1.0, 0.0], 400.0)
+                .is_none()
+        );
+        assert!(
+            w.raycast([10.0, 100.0, 10.0], [0.0, 1.0, 0.0], 400.0)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn slanted_ray_hits_where_the_surface_is() {
+        let w = World::generate_with_id(1, 3, 0, 1);
+        let d: [f32; 3] = [0.3, -0.8, 0.35];
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let d = [d[0] / len, d[1] / len, d[2] / len];
+        let hit = w.raycast([5.0, 40.0, 5.0], d, 500.0).expect("hit");
+        assert!(
+            (hit[1] - w.surface_at(hit[0], hit[2])).abs() < 0.05,
+            "ended on the surface"
+        );
     }
 
     #[test]

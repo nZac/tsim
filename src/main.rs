@@ -48,7 +48,7 @@ impl App {
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f32().min(0.1);
         self.last = now;
-        self.game.set_view(size.height as f32);
+        self.game.set_view(size.width as f32, size.height as f32);
         self.game.update(dt);
 
         let key = (
@@ -63,7 +63,12 @@ impl App {
             self.game.draw(&mut self.canvas);
             self.ui_key = Some(key);
         }
-        gpu.render(self.game.scene(), &self.canvas, ui_changed);
+        gpu.render(
+            self.game.scene(),
+            self.game.hover(),
+            &self.canvas,
+            ui_changed,
+        );
         gpu.window.request_redraw();
     }
 }
@@ -149,6 +154,7 @@ impl ApplicationHandler for App {
                     Command::None => {}
                 }
             }
+            WindowEvent::CursorLeft { .. } => self.game.mouse_left(),
             WindowEvent::CursorMoved { position, .. } => {
                 self.game.mouse_move(position.x as f32, position.y as f32)
             }

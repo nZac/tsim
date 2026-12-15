@@ -55,8 +55,14 @@ every new world gets its own ID, so saves never overwrite each other.
 | F11                         | Toggle fullscreen         |
 | Esc                         | Pause menu                |
 
-The HUD shows the world's ID, seed, size and water share, and the FPS counter is
-in the top right.
+Move the mouse over the world and the tile under it is outlined, with its
+coordinates in the HUD: `TILE x, z`, whether it is land or water, and its
+elevation above (or depth below) the sea level. Tile coordinates run from 0 at
+the north-west corner to the world size minus 1. Water tiles are outlined on the
+water surface.
+
+The HUD also shows the world's ID, seed, size and water share, and the FPS
+counter is in the top right.
 
 The pause menu offers Resume, Save, Main Menu and Quit. Saving writes
 `world-<ID>.sav`, overwriting the previous save of the same world.

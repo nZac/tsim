@@ -41,6 +41,8 @@ struct Session {
     camera: Camera,
     /// `Some(selection)` while the pause menu is open.
     paused: Option<usize>,
+    /// The tile under the mouse cursor, if any.
+    hover: Option<(u32, u32)>,
 }
 
 impl Session {
@@ -58,6 +60,7 @@ impl Session {
             world,
             camera,
             paused: None,
+            hover: None,
         }
     }
 }
@@ -104,7 +107,9 @@ pub struct Game {
     status: Option<(String, f32)>,
     drag_from: Option<(f32, f32)>,
     mouse: (f32, f32),
+    view_w: f32,
     view_h: f32,
+    mouse_in: bool,
     fps: u32,
     fps_time: f32,
     fps_frames: u32,
@@ -118,7 +123,9 @@ impl Game {
             status: None,
             drag_from: None,
             mouse: (0.0, 0.0),
+            view_w: 1280.0,
             view_h: 720.0,
+            mouse_in: false,
             fps: 0,
             fps_time: 0.0,
             fps_frames: 0,
@@ -252,6 +259,7 @@ impl Game {
 
     pub fn mouse_move(&mut self, x: f32, y: f32) {
         self.mouse = (x, y);
+        self.mouse_in = true;
         if let (Some(from), Screen::Play(s)) = (self.drag_from, &mut self.screen) {
             if s.paused.is_none() {
                 let (dx, dy) = (x - from.0, y - from.1);
@@ -266,8 +274,22 @@ impl Game {
     }
 
     /// Tells the game the drawable size in pixels.
-    pub fn set_view(&mut self, height: f32) {
+    pub fn set_view(&mut self, width: f32, height: f32) {
+        self.view_w = width;
         self.view_h = height;
+    }
+
+    /// The mouse left the window, so nothing is hovered.
+    pub fn mouse_left(&mut self) {
+        self.mouse_in = false;
+    }
+
+    /// The tile under the cursor, if a world is open and the cursor is over it.
+    pub fn hover(&self) -> Option<(u32, u32)> {
+        match &self.screen {
+            Screen::Play(s) => s.hover,
+            _ => None,
+        }
     }
 
     /// The 3D scene to render beneath the UI, if a world is open.
@@ -305,6 +327,8 @@ impl Game {
                 self.status = None;
             }
         }
+        let (mouse, mouse_in, view_w, view_h) =
+            (self.mouse, self.mouse_in, self.view_w, self.view_h);
         if let Screen::Play(s) = &mut self.screen {
             s.camera.update(dt);
             if s.paused.is_none() {
@@ -329,6 +353,18 @@ impl Game {
                 .height_at(s.camera.x, s.camera.y)
                 .max(s.world.sea_level);
             s.camera.focus_y += (ground - s.camera.focus_y) * (dt * 6.0).min(1.0);
+
+            // Cast a ray through the cursor to find the tile under it.
+            s.hover = if mouse_in && s.paused.is_none() && view_w > 0.0 && view_h > 0.0 {
+                let ndc = (2.0 * mouse.0 / view_w - 1.0, 1.0 - 2.0 * mouse.1 / view_h);
+                let (origin, dir) = s.camera.ray(ndc.0, ndc.1, view_w / view_h);
+                let reach = s.camera.distance() * 3.0 + s.world.size as f32 * 1.5;
+                s.world
+                    .raycast(origin, dir, reach)
+                    .map(|p| s.world.tile_at(p[0], p[2]))
+            } else {
+                None
+            };
         }
     }
 
@@ -353,6 +389,7 @@ impl Game {
                 s.camera.pitch.to_degrees().round() as i32,
                 (s.camera.zoom * 100.0).round() as i32,
                 s.paused,
+                s.hover,
             )
                 .hash(&mut h),
         }
@@ -453,6 +490,18 @@ impl Game {
                     s.world.water_pct()
                 );
                 canvas.text_shadowed(line / 2, line / 2 + ui as i32 * 18, &info, ui * 2, TEXT);
+                let tile = match s.hover {
+                    Some((x, z)) => {
+                        let h = s.world.height_at(x as f32 + 0.5, z as f32 + 0.5);
+                        if h < s.world.sea_level {
+                            format!("TILE {x}, {z}   WATER   DEPTH {:.1}", s.world.sea_level - h)
+                        } else {
+                            format!("TILE {x}, {z}   LAND   ELEV {:.1}", h - s.world.sea_level)
+                        }
+                    }
+                    None => "TILE -".to_string(),
+                };
+                canvas.text_shadowed(line / 2, line / 2 + ui as i32 * 36, &tile, ui * 2, ACCENT);
                 let hint = "WASD MOVE   Q/E ROTATE   R/F TILT   +/- ZOOM   F5 SAVE   F11 FULLSCREEN   ESC MENU";
                 canvas.text_shadowed(line / 2, canvas.height as i32 - line * 2, hint, ui, TEXT);
                 if let Some(sel) = s.paused {

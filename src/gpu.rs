@@ -51,6 +51,13 @@ pub struct Gpu {
 
     scene_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
+    fill_pipeline: wgpu::RenderPipeline,
+    line_pipeline: wgpu::RenderPipeline,
+    /// Hover highlight geometry, rewritten whenever the hovered tile changes.
+    hl_fill_vertex: wgpu::Buffer,
+    hl_fill_index: wgpu::Buffer,
+    hl_line_vertex: wgpu::Buffer,
+    hl_line_index: wgpu::Buffer,
     /// Indices for a water quad (shared by every chunk).
     water_index: wgpu::Buffer,
     globals: wgpu::Buffer,
@@ -159,46 +166,79 @@ impl Gpu {
             cache: None,
         });
 
-        // Water: same vertices, translucent, depth-tested but not depth-writing so the
-        // seabed shows through.
-        let water_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("water"),
-            layout: Some(&scene_layout),
-            vertex: wgpu::VertexState {
-                module: &scene_shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
-                })],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &scene_shader,
-                entry_point: Some("fs_water"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        // Translucent pipelines share the scene's vertices and layout: water and the hover
+        // highlight (faint fill, brighter outline). They test depth but never write it.
+        let translucent = |label: &str, entry: &str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&scene_layout),
+                vertex: wgpu::VertexState {
+                    module: &scene_shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
+                    })],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &scene_shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: target_format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let water_pipeline = translucent("water", "fs_water");
+        let fill_pipeline = translucent("hover fill", "fs_fill");
+        let line_pipeline = translucent("hover line", "fs_line");
         let water_index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("water indices"),
             contents: bytemuck::cast_slice(&[0u32, 1, 2, 0, 2, 3]),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let vertex_size = std::mem::size_of::<Vertex>() as wgpu::BufferAddress;
+        let dynamic_vertices = |label, count: u64| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: vertex_size * count,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let hl_fill_vertex = dynamic_vertices("hover fill vertices", 4);
+        let hl_line_vertex = dynamic_vertices("hover line vertices", 16);
+        // The fill's triangles follow the terrain's own diagonal (a,c,b) (b,c,d).
+        let hl_fill_index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("hover fill indices"),
+            contents: bytemuck::cast_slice(&[0u32, 2, 1, 1, 2, 3]),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let line_indices: Vec<u32> = (0..4u32)
+            .flat_map(|i| {
+                let b = i * 4;
+                [b, b + 1, b + 2, b + 2, b + 1, b + 3]
+            })
+            .collect();
+        let hl_line_index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("hover line indices"),
+            contents: bytemuck::cast_slice(&line_indices),
             usage: wgpu::BufferUsages::INDEX,
         });
 
@@ -280,6 +320,12 @@ impl Gpu {
             target_format,
             scene_pipeline,
             water_pipeline,
+            fill_pipeline,
+            line_pipeline,
+            hl_fill_vertex,
+            hl_fill_index,
+            hl_line_vertex,
+            hl_line_index,
             water_index,
             globals,
             globals_bind_group,
@@ -358,7 +404,13 @@ impl Gpu {
     /// Draws one frame: the 3D scene (if any) and then the canvas on top.
     /// `ui_changed` says the canvas differs from the last frame; otherwise the
     /// overlay texture is reused as is.
-    pub fn render(&mut self, scene: Option<(&World, &Camera)>, canvas: &Canvas, ui_changed: bool) {
+    pub fn render(
+        &mut self,
+        scene: Option<(&World, &Camera)>,
+        hover: Option<(u32, u32)>,
+        canvas: &Canvas,
+        ui_changed: bool,
+    ) {
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return;
@@ -368,6 +420,7 @@ impl Gpu {
         }
 
         let mut frustum = None;
+        let mut highlight = false;
         if let Some((world, camera)) = scene {
             self.upload_scene(world);
             let aspect = self.config.width as f32 / self.config.height as f32;
@@ -375,6 +428,14 @@ impl Gpu {
             self.queue
                 .write_buffer(&self.globals, 0, bytemuck::cast_slice(&vp));
             frustum = Some(math::frustum_planes(&vp));
+            if let Some(tile) = hover {
+                let h = mesh::build_highlight(world, tile, camera.distance());
+                self.queue
+                    .write_buffer(&self.hl_fill_vertex, 0, bytemuck::cast_slice(&h.fill));
+                self.queue
+                    .write_buffer(&self.hl_line_vertex, 0, bytemuck::cast_slice(&h.line));
+                highlight = true;
+            }
         }
 
         if (ui_changed || self.overlay_stale)
@@ -475,6 +536,17 @@ impl Gpu {
                         pass.set_vertex_buffer(0, w.slice(..));
                         pass.draw_indexed(0..6, 0, 0..1);
                     }
+                }
+                if highlight {
+                    pass.set_pipeline(&self.fill_pipeline);
+                    pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                    pass.set_vertex_buffer(0, self.hl_fill_vertex.slice(..));
+                    pass.set_index_buffer(self.hl_fill_index.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..6, 0, 0..1);
+                    pass.set_pipeline(&self.line_pipeline);
+                    pass.set_vertex_buffer(0, self.hl_line_vertex.slice(..));
+                    pass.set_index_buffer(self.hl_line_index.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..24, 0, 0..1);
                 }
             }
         }

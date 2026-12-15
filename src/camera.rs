@@ -100,6 +100,23 @@ impl Camera {
         ]
     }
 
+    /// The world-space ray through a point on screen, as `(origin, direction)`.
+    /// `ndc_x` and `ndc_y` run -1..1 from left to right and bottom to top.
+    pub fn ray(&self, ndc_x: f32, ndc_y: f32, aspect: f32) -> ([f32; 3], [f32; 3]) {
+        let eye = self.eye();
+        let f = math::normalize(math::sub([self.x, self.focus_y, self.y], eye));
+        let right = math::normalize(math::cross(f, [0.0, 1.0, 0.0]));
+        let up = math::cross(right, f);
+        let t = (FOV_Y / 2.0).tan();
+        let (kx, ky) = (ndc_x * aspect * t, ndc_y * t);
+        let dir = [
+            f[0] + right[0] * kx + up[0] * ky,
+            f[1] + right[1] * kx + up[1] * ky,
+            f[2] + right[2] * kx + up[2] * ky,
+        ];
+        (eye, math::normalize(dir))
+    }
+
     pub fn view_proj(&self, aspect: f32) -> Mat4 {
         let view = math::look_at(self.eye(), [self.x, self.focus_y, self.y], [0.0, 1.0, 0.0]);
         // Scale the clip planes with distance so depth precision holds from close-up to world view.
@@ -167,6 +184,34 @@ mod tests {
             sy > 0.0,
             "old centre should now be above screen centre, got {sy}"
         );
+    }
+
+    #[test]
+    fn centre_ray_points_at_the_look_at_point() {
+        let mut cam = Camera::centered(32);
+        cam.rot_steps = 1;
+        cam.angle = cam.target_angle();
+        let (o, d) = cam.ray(0.0, 0.0, 16.0 / 9.0);
+        // Walk the ray to the ground height of the look-at point.
+        let t = (cam.focus_y - o[1]) / d[1];
+        let hit = [o[0] + d[0] * t, o[2] + d[2] * t];
+        assert!((hit[0] - cam.x).abs() < 1e-3 && (hit[1] - cam.y).abs() < 1e-3);
+    }
+
+    #[test]
+    fn rays_agree_with_the_projection() {
+        // Projecting a point on a ray should land back at the pixel the ray came from.
+        let cam = Camera::centered(32);
+        let aspect = 16.0 / 9.0;
+        for (nx, ny) in [(0.5, 0.3), (-0.7, -0.4), (0.9, 0.8)] {
+            let (o, d) = cam.ray(nx, ny, aspect);
+            let p = [o[0] + d[0] * 30.0, o[1] + d[1] * 30.0, o[2] + d[2] * 30.0];
+            let ndc = math::project(&cam.view_proj(aspect), p);
+            assert!(
+                (ndc[0] - nx).abs() < 1e-3 && (ndc[1] - ny).abs() < 1e-3,
+                "{ndc:?} vs {nx},{ny}"
+            );
+        }
     }
 
     #[test]

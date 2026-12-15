@@ -55,6 +55,14 @@ from the view-projection matrix and chunks outside them are skipped. Water is a
 flat quad per chunk that has any terrain below sea level, drawn after the
 terrain with blending on and depth writes off so the seabed shows through.
 
+**Mouse picking.** The cursor becomes a world-space ray (`Camera::ray`, the
+inverse of the projection). `World::raycast` marches along it in steps that grow
+with distance until it dips below the terrain or water surface, then bisects to
+refine the hit; `tile_at` turns the hit into a tile. The ray is recomputed each
+frame, since the camera moves under a still mouse. `mesh::build_highlight` makes
+a faint fill and a ribbon outline that follow the terrain's heights, lifted and
+widened in proportion to the camera distance so it stays visible at any zoom.
+
 **Colour.** Colours are authored as plain sRGB bytes. The surface is rendered
 through a non-sRGB view so the GPU does not encode them a second time.
 
