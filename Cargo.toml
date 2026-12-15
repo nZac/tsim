@@ -10,6 +10,8 @@ winit = "0.30"
 wgpu = "31"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "1"
+fontdue = "0.9"
+resvg = { version = "0.51", default-features = false }
 
 [profile.dev]
 opt-level = 2

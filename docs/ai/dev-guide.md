@@ -2,7 +2,7 @@
 
 A walk through the codebase in the order the data flows. Everything is
 written from scratch; the only dependencies are `winit` (window and input),
-`wgpu` (talk to the GPU), and `bytemuck`/`pollster` (small helpers).
+`wgpu` (talk to the GPU), `fontdue` (font rasterizer), `resvg` (SVG icons), and `bytemuck`/`pollster` (small helpers).
 
 ## Setup
 
@@ -31,8 +31,10 @@ draws the 3D scene, then alpha-blends the canvas over it.
 | `mesh.rs`     | Builds terrain in 32x32-tile chunks (vertex colours and normals from heights) plus a water quad per chunk. |
 | `gpu.rs`      | wgpu setup: terrain pipeline, water pipeline (translucent), overlay pipeline; culls chunks against the view frustum. |
 | `shader.wgsl` / `overlay.wgsl` | Lit flat-colour shader; fullscreen overlay shader. |
+| `settings.rs` | Shareable `settings.cfg` (`key=value`, percentages, forgiving to read); the field table drives the Settings page. |
+| `icons.rs`    | Lucide SVGs (`assets/icons`, ISC) rasterized with `resvg` at the needed size, cached as tintable masks. |
 | `gfx.rs`      | `Canvas`: ARGB pixel buffer, rect and text drawing for the UI.     |
-| `font.rs`     | Built-in 5x7 bitmap font.                                          |
+| `font.rs`     | Text via `fontdue`: embedded Noto Sans (`assets/fonts`, SIL OFL), glyphs cached per size. |
 | `save.rs`     | `key=value` save files (version 3; reads 1 and 2), atomic write.   |
 
 ## Key ideas
@@ -83,6 +85,9 @@ crash cannot corrupt an existing save.
 
 ## Adding things
 
+- **A new setting**: add a `Field` to `FIELDS` and a matching struct field and
+  `field`/`field_mut` arm in `settings.rs`. The Settings page and the file
+  pick it up; read it where needed (`Settings::frac`).
 - **A new screen**: add a `Screen` variant in `game.rs`, handle it in
   `key_down` and `draw`.
 - **A new save field**: bump `VERSION` in `save.rs` and handle the old one in

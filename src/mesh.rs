@@ -256,9 +256,10 @@ pub struct Highlight {
 
 /// Builds the highlight for `tile`. Its lift and line width scale with the camera
 /// `distance` so it stays visible, and about as thick on screen, at any zoom.
-pub fn build_highlight(world: &World, tile: (u32, u32), distance: f32) -> Highlight {
+/// `width` scales the outline thickness (1.0 is the original).
+pub fn build_highlight(world: &World, tile: (u32, u32), distance: f32, width: f32) -> Highlight {
     let lift = 0.004 * distance + 0.03;
-    let half = 0.5 * (0.004 * distance + 0.03);
+    let half = 0.5 * (0.004 * distance + 0.03) * width;
     let at = |x: f32, z: f32, color: u32| Vertex {
         pos: [x, world.surface_at(x, z) + lift, z],
         normal: [0.0, 1.0, 0.0],
@@ -306,7 +307,7 @@ mod tests {
     #[test]
     fn highlight_sits_just_above_the_surface_around_the_tile() {
         let w = world();
-        let h = build_highlight(&w, (10, 20), 50.0);
+        let h = build_highlight(&w, (10, 20), 50.0, 1.0);
         for v in h.fill {
             assert!(
                 v.pos[1] > w.surface_at(v.pos[0], v.pos[2]),
@@ -325,6 +326,16 @@ mod tests {
                 .iter()
                 .all(|v| (9.5..11.5).contains(&v.pos[0]) && (19.5..21.5).contains(&v.pos[2]))
         );
+    }
+
+    #[test]
+    fn zero_width_outline_is_degenerate() {
+        let h = build_highlight(&world(), (10, 20), 50.0, 0.0);
+        for edge in h.line.chunks(4) {
+            // Both sides of the ribbon coincide, so it covers no pixels.
+            assert_eq!(edge[0].pos, edge[1].pos);
+            assert_eq!(edge[2].pos, edge[3].pos);
+        }
     }
 
     #[test]

@@ -3,9 +3,11 @@ mod font;
 mod game;
 mod gfx;
 mod gpu;
+mod icons;
 mod math;
 mod mesh;
 mod save;
+mod settings;
 mod world;
 
 use game::{Command, Game, Key};
@@ -66,6 +68,7 @@ impl App {
         gpu.render(
             self.game.scene(),
             self.game.hover(),
+            self.game.settings().frac(4),
             &self.canvas,
             ui_changed,
         );
@@ -185,6 +188,7 @@ fn main() {
             .and_then(|i| args.get(i + 1))
     };
     let mut game = Game::new();
+    game.load_settings();
     if args.iter().any(|a| a == "--new-world") {
         let seed = value("--seed")
             .and_then(|v| u64::from_str_radix(v, 16).ok())

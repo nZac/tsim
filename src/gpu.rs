@@ -408,6 +408,7 @@ impl Gpu {
         &mut self,
         scene: Option<(&World, &Camera)>,
         hover: Option<(u32, u32)>,
+        outline_width: f32,
         canvas: &Canvas,
         ui_changed: bool,
     ) {
@@ -429,7 +430,7 @@ impl Gpu {
                 .write_buffer(&self.globals, 0, bytemuck::cast_slice(&vp));
             frustum = Some(math::frustum_planes(&vp));
             if let Some(tile) = hover {
-                let h = mesh::build_highlight(world, tile, camera.distance());
+                let h = mesh::build_highlight(world, tile, camera.distance(), outline_width);
                 self.queue
                     .write_buffer(&self.hl_fill_vertex, 0, bytemuck::cast_slice(&h.fill));
                 self.queue
