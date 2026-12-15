@@ -6,7 +6,9 @@ use crate::settings::{self, FIELDS, Settings};
 use crate::ui::font;
 use crate::ui::gfx::{Canvas, shade};
 use crate::ui::icons::Icon;
-use crate::world::{self, DEFAULT_SIZE_STEP, DEFAULT_WATER_STEP, SIZES, WATER_PCTS, World};
+use crate::world::{
+    self, DEFAULT_SIZE_STEP, DEFAULT_WATER_STEP, SIZES, Terrain, WATER_PCTS, World,
+};
 use std::collections::HashSet;
 
 mod input;
@@ -83,6 +85,7 @@ impl Session {
 /// Choices on the new-world screen.
 struct NewWorldOpts {
     sel: usize,
+    terrain: Terrain,
     size_step: usize,
     water_step: usize,
     seed: u64,
@@ -91,7 +94,8 @@ struct NewWorldOpts {
 impl NewWorldOpts {
     fn new() -> Self {
         Self {
-            sel: 3, // Generate
+            sel: 4, // Generate
+            terrain: Terrain::Generated,
             size_step: DEFAULT_SIZE_STEP,
             water_step: DEFAULT_WATER_STEP,
             seed: world::random_seed(),
@@ -99,7 +103,7 @@ impl NewWorldOpts {
     }
 }
 
-const NEW_WORLD_ROWS: usize = 5; // size, water, seed, generate, back
+const NEW_WORLD_ROWS: usize = 6; // terrain, size, water, seed, generate, back
 
 enum Screen {
     Main {
@@ -204,21 +208,36 @@ impl Game {
     }
 
     /// Skips the menu and opens a world with the given settings (`--new-world`).
-    pub fn start_world(&mut self, seed: u64, size_step: usize, water_step: usize) {
-        let world = World::generate(seed, size_step, water_step);
+    pub fn start_world(
+        &mut self,
+        terrain: Terrain,
+        seed: u64,
+        size_step: usize,
+        water_step: usize,
+    ) {
+        let world = match terrain {
+            Terrain::Generated => World::generate(seed, size_step, water_step),
+            Terrain::Flat => World::flat_new(seed, size_step),
+        };
         self.screen = Screen::Play(Session::new(world));
     }
 
     /// Skips the menu and opens a fresh default world.
     #[cfg(test)]
     pub fn start_new_world(&mut self) {
-        self.start_world(world::random_seed(), DEFAULT_SIZE_STEP, DEFAULT_WATER_STEP);
+        self.start_world(
+            Terrain::Generated,
+            world::random_seed(),
+            DEFAULT_SIZE_STEP,
+            DEFAULT_WATER_STEP,
+        );
     }
 
     /// Typed text; only the seed field on the new-world screen listens (hex digits).
     pub fn text_input(&mut self, text: &str) {
         if let Screen::NewWorld(o) = &mut self.screen
-            && o.sel == 2
+            && o.sel == 3
+            && o.terrain == Terrain::Generated
         {
             for d in text.chars().filter_map(|c| c.to_digit(16)) {
                 o.seed = (o.seed << 4) | d as u64;
@@ -313,7 +332,15 @@ impl Game {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         match &self.screen {
             Screen::Main { sel } => (0u8, *sel).hash(&mut h),
-            Screen::NewWorld(o) => (3u8, o.sel, o.size_step, o.water_step, o.seed).hash(&mut h),
+            Screen::NewWorld(o) => (
+                3u8,
+                o.sel,
+                o.terrain == Terrain::Flat,
+                o.size_step,
+                o.water_step,
+                o.seed,
+            )
+                .hash(&mut h),
             Screen::Load { sel, saves } => {
                 (1u8, *sel).hash(&mut h);
                 for e in saves.iter().take(12) {

@@ -1,12 +1,12 @@
 //! Saving and loading worlds as simple `key=value` text files.
 
 use crate::render::camera::Camera;
-use crate::world::World;
+use crate::world::{Terrain, World};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 pub struct SaveData {
     pub world: World,
@@ -37,11 +37,15 @@ pub fn dir() -> PathBuf {
 
 pub fn encode(data: &SaveData) -> String {
     format!(
-        "version={VERSION}\nid={}\nseed={}\nsize_step={}\nwater_step={}\ncam_x={}\ncam_y={}\nzoom={}\nrot={}\npitch={}\n",
+        "version={VERSION}\nid={}\nseed={}\nsize_step={}\nwater_step={}\nterrain={}\ncam_x={}\ncam_y={}\nzoom={}\nrot={}\npitch={}\n",
         data.world.id,
         data.world.seed,
         data.world.size_step,
         data.world.water_step,
+        match data.world.terrain {
+            Terrain::Generated => "generated",
+            Terrain::Flat => "flat",
+        },
         data.camera.x,
         data.camera.y,
         data.camera.zoom,
@@ -76,12 +80,14 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
     if size_step >= crate::world::SIZES.len() || water_step >= crate::world::WATER_PCTS.len() {
         return Err("bad world settings".into());
     }
-    let world = World::generate_with_id(
-        parse("id", get("id")?)?,
-        parse("seed", get("seed")?)?,
-        size_step,
-        water_step,
-    );
+    let id = parse("id", get("id")?)?;
+    let seed = parse("seed", get("seed")?)?;
+    // Saves before version 4 have no terrain line and are always generated.
+    let world = match get("terrain") {
+        Ok("flat") => World::flat(id, seed, size_step),
+        Ok("generated") | Err(_) => World::generate_with_id(id, seed, size_step, water_step),
+        Ok(_) => return Err("bad value for 'terrain'".into()),
+    };
     let mut camera = Camera::centered(world.size);
     camera.x = parse("cam_x", get("cam_x")?)?;
     camera.y = parse("cam_y", get("cam_y")?)?;
@@ -189,6 +195,21 @@ mod tests {
         let d = decode(v2).unwrap();
         assert_eq!(d.world.size_step, 0);
         assert_eq!(d.camera.pitch, 0.9);
+    }
+
+    #[test]
+    fn flat_worlds_round_trip_and_old_saves_stay_generated() {
+        let world = World::flat(5, 9, 1);
+        let text = encode(&SaveData {
+            camera: Camera::centered(world.size),
+            world,
+        });
+        let back = decode(&text).unwrap();
+        assert_eq!(back.world.terrain, Terrain::Flat);
+        assert_eq!(back.world.size_step, 1);
+        let old =
+            "version=3\nid=7\nseed=9\nsize_step=0\nwater_step=1\ncam_x=1\ncam_y=2\nzoom=1\nrot=0\n";
+        assert_eq!(decode(old).unwrap().world.terrain, Terrain::Generated);
     }
 
     #[test]

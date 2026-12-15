@@ -20,6 +20,18 @@ pub const WATER_PCTS: [u32; 5] = [10, 30, 50, 70, 90];
 pub const DEFAULT_SIZE_STEP: usize = 1;
 pub const DEFAULT_WATER_STEP: usize = 1;
 
+/// How a world's land is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Terrain {
+    /// Seeded fractal noise with a share of the world under water.
+    Generated,
+    /// Level ground with no water; the seed and water settings are unused.
+    Flat,
+}
+
+/// Ground height of a flat world, above its (unused) sea level of zero.
+const FLAT_HEIGHT: f32 = 5.0;
+
 /// Vertical range of the terrain in tile units: heights span `0..=RELIEF`.
 pub const RELIEF: f32 = 20.0;
 /// Wavelength of the largest terrain features, in tiles. Fixed, so bigger worlds
@@ -30,6 +42,7 @@ const OCTAVES: u32 = 6;
 #[derive(Clone, Debug)]
 pub struct World {
     pub id: u32,
+    pub terrain: Terrain,
     pub seed: u64,
     pub size_step: usize,
     pub water_step: usize,
@@ -93,6 +106,7 @@ impl World {
 
         Self {
             id,
+            terrain: Terrain::Generated,
             seed,
             size_step,
             water_step,
@@ -102,12 +116,41 @@ impl World {
         }
     }
 
+    /// A level world with no water.
+    pub fn flat(id: u32, seed: u64, size_step: usize) -> Self {
+        let size_step = size_step.min(SIZES.len() - 1);
+        let size = SIZES[size_step].1;
+        let n = size as usize + 1;
+        Self {
+            id,
+            terrain: Terrain::Flat,
+            seed,
+            size_step,
+            water_step: 0,
+            size,
+            sea_level: 0.0,
+            heights: vec![FLAT_HEIGHT; n * n],
+        }
+    }
+
+    /// Like [`World::flat`], with a fresh unique id.
+    pub fn flat_new(seed: u64, size_step: usize) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1);
+        Self::flat((splitmix64(nanos) >> 32) as u32, seed, size_step)
+    }
+
     pub fn size_label(&self) -> &'static str {
         SIZES[self.size_step].0
     }
 
     pub fn water_pct(&self) -> u32 {
-        WATER_PCTS[self.water_step]
+        match self.terrain {
+            Terrain::Generated => WATER_PCTS[self.water_step],
+            Terrain::Flat => 0,
+        }
     }
 
     pub fn id_string(&self) -> String {

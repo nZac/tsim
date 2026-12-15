@@ -176,7 +176,7 @@ impl ApplicationHandler for App {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let start_fullscreen = args.iter().any(|a| a == "--fullscreen");
-    // Dev shortcuts: `--new-world [--seed HEX] [--size 0-4] [--water 0-4]` skips the menus.
+    // Dev shortcuts: `--new-world [--seed HEX] [--size 0-4] [--water 0-4] [--flat]` skips the menus.
     let value = |flag: &str| {
         args.iter()
             .position(|a| a == flag)
@@ -191,7 +191,13 @@ fn main() {
         let step = |flag: &str, default: usize| {
             value(flag).and_then(|v| v.parse().ok()).unwrap_or(default)
         };
+        let terrain = if args.iter().any(|a| a == "--flat") {
+            world::Terrain::Flat
+        } else {
+            world::Terrain::Generated
+        };
         game.start_world(
+            terrain,
             seed,
             step("--size", world::DEFAULT_SIZE_STEP),
             step("--water", world::DEFAULT_WATER_STEP),

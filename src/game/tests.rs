@@ -219,3 +219,32 @@ fn camera_stays_in_the_world_and_follows_terrain() {
 }
 
 const DEFAULT_PITCH_FOR_TEST: f32 = crate::render::camera::DEFAULT_PITCH;
+
+#[test]
+fn flat_terrain_has_no_water_and_no_relief() {
+    let w = World::flat(1, 0, 0);
+    let n = w.size as i64;
+    assert_eq!(w.water_pct(), 0);
+    let h = w.corner(0, 0);
+    assert!(h > w.sea_level, "ground is above the (unused) sea level");
+    for (x, z) in [(0, 0), (n, 0), (0, n), (n, n), (n / 2, n / 3)] {
+        assert_eq!(w.corner(x, z), h);
+    }
+}
+
+#[test]
+fn new_world_screen_offers_flat_terrain() {
+    let mut g = Game::new();
+    tap(&mut g, Key::Enter); // New World -> options
+    for _ in 0..4 {
+        tap(&mut g, Key::Up); // terrain row
+    }
+    tap(&mut g, Key::Right); // Generated -> Flat
+    for _ in 0..4 {
+        tap(&mut g, Key::Down); // generate
+    }
+    tap(&mut g, Key::Enter);
+    let (world, _) = g.scene().expect("generated");
+    assert_eq!(world.terrain, Terrain::Flat);
+    assert_eq!(world.water_pct(), 0);
+}

@@ -27,7 +27,7 @@ draws the 3D scene, then alpha-blends the canvas over it.
 | `game/`       | Screens (main menu, load list, play, pause). No windowing or GPU code, so it is unit-testable. `mod.rs` state and update, `input.rs` keys and mouse, `ui.rs` layout and drawing, `tests.rs`. |
 | `render/camera.rs` | Orbit camera: ground target, yaw, pitch, zoom; view-projection.    |
 | `render/math.rs` | Tiny Mat4/Vec3 helpers (perspective, look_at, mul, frustum culling). |
-| `world.rs`    | World model and terrain generation: seeded fractal noise, exact water share via a sea-level quantile. |
+| `world.rs`    | World model and terrain generation: a `Terrain` of `Generated` (seeded fractal noise, exact water share via a sea-level quantile) or `Flat` (level ground, no water). |
 | `render/mesh.rs` | Builds terrain in 32x32-tile chunks (vertex colours and normals from heights) plus a water quad per chunk. |
 | `render/gpu.rs` | wgpu setup: terrain pipeline, water pipeline (translucent), overlay pipeline; culls chunks against the view frustum. |
 | `render/*.wgsl` | Lit flat-colour shader; fullscreen overlay shader. |
@@ -43,7 +43,7 @@ draws the 3D scene, then alpha-blends the canvas over it.
 `distance = BASE / zoom` at a given yaw and pitch. `Q`/`E` change a target yaw
 in quarter turns and `Camera::update` eases toward it; `R`/`F` change pitch.
 
-**Seeded worlds.** A world is a pure function of `(seed, size_step, water_step)`.
+**Seeded worlds.** A generated world is a pure function of `(seed, size_step, water_step)`; a flat world needs only `size_step`. Saves record which with `terrain=` (version 4; older saves load as generated).
 Heights live on tile corners, come from six octaves of value noise, and are
 stretched to a fixed 0..20 range. The sea level is the height quantile that
 gives the requested water share, so 30% water means 30%. The noise is

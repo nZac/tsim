@@ -130,18 +130,28 @@ impl Game {
                 let (label, tiles) = SIZES[o.size_step];
                 let bars =
                     "=".repeat(o.water_step + 1) + &"-".repeat(WATER_PCTS.len() - o.water_step - 1);
+                let generated = o.terrain == Terrain::Generated;
                 let rows = [
+                    format!("TERRAIN  {}", if generated { "GENERATED" } else { "FLAT" }),
                     format!("SIZE  {label}  ({tiles} X {tiles})"),
-                    format!("WATER  {bars}  {}%", WATER_PCTS[o.water_step]),
-                    format!("SEED  {:016X}", o.seed),
+                    if generated {
+                        format!("WATER  {bars}  {}%", WATER_PCTS[o.water_step])
+                    } else {
+                        "WATER  NONE".to_string()
+                    },
+                    if generated {
+                        format!("SEED  {:016X}", o.seed)
+                    } else {
+                        "SEED  -".to_string()
+                    },
                     "GENERATE".to_string(),
                     "BACK".to_string(),
                 ];
                 let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
                 menu(canvas, &refs, o.sel, canvas.height as i32 / 3, ui);
                 let hint = match o.sel {
-                    0 | 1 => "LEFT/RIGHT CHANGE   UP/DOWN MOVE   ESC BACK",
-                    2 => "TYPE HEX DIGITS   BACKSPACE DELETE   ENTER RANDOM",
+                    0..=2 => "LEFT/RIGHT CHANGE   UP/DOWN MOVE   ESC BACK",
+                    3 if generated => "TYPE HEX DIGITS   BACKSPACE DELETE   ENTER RANDOM",
                     _ => "UP/DOWN MOVE   ENTER SELECT   ESC BACK",
                 };
                 canvas.text_centered(cx, canvas.height as i32 - line * 2, hint, ui, DIM);
