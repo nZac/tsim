@@ -2,14 +2,15 @@ mod camera;
 mod font;
 mod game;
 mod gfx;
-mod render;
+mod gpu;
+mod math;
+mod mesh;
 mod save;
 mod world;
 
 use game::{Command, Game, Key};
 use gfx::Canvas;
-use std::num::NonZeroU32;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -18,13 +19,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
-struct Gfx {
-    window: Rc<Window>,
-    surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
-}
-
 struct App {
-    gfx: Option<Gfx>,
+    gpu: Option<gpu::Gpu>,
     game: Game,
     canvas: Canvas,
     last: Instant,
@@ -33,7 +29,7 @@ struct App {
 
 impl App {
     fn toggle_fullscreen(&self) {
-        if let Some(g) = &self.gfx {
+        if let Some(g) = &self.gpu {
             let next = if g.window.fullscreen().is_some() {
                 None
             } else {
@@ -44,18 +40,13 @@ impl App {
     }
 
     fn redraw(&mut self) {
-        let Some(g) = &mut self.gfx else { return };
-        let size = g.window.inner_size();
-        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
-            return;
-        };
-        if g.surface.resize(w, h).is_err() {
-            return;
-        }
+        let Some(gpu) = &mut self.gpu else { return };
+        let size = gpu.window.inner_size();
 
         let now = Instant::now();
         let dt = (now - self.last).as_secs_f32().min(0.1);
         self.last = now;
+        self.game.set_view(size.height as f32);
         self.game.update(dt);
 
         if self.canvas.width != size.width as usize || self.canvas.height != size.height as usize {
@@ -63,13 +54,8 @@ impl App {
                 .resize(size.width as usize, size.height as usize);
         }
         self.game.draw(&mut self.canvas);
-
-        if let Ok(mut buf) = g.surface.buffer_mut() {
-            let n = buf.len().min(self.canvas.pixels.len());
-            buf[..n].copy_from_slice(&self.canvas.pixels[..n]);
-            let _ = buf.present();
-        }
-        g.window.request_redraw();
+        gpu.render(self.game.scene(), &self.canvas);
+        gpu.window.request_redraw();
     }
 }
 
@@ -85,6 +71,8 @@ fn map_key(code: KeyCode) -> Option<Key> {
         KeyCode::KeyD => Key::D,
         KeyCode::KeyQ => Key::Q,
         KeyCode::KeyE => Key::E,
+        KeyCode::KeyR => Key::PitchUp,
+        KeyCode::KeyF => Key::PitchDown,
         KeyCode::Equal | KeyCode::NumpadAdd => Key::Plus,
         KeyCode::Minus | KeyCode::NumpadSubtract => Key::Minus,
         KeyCode::Enter | KeyCode::NumpadEnter => Key::Enter,
@@ -96,7 +84,7 @@ fn map_key(code: KeyCode) -> Option<Key> {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.gfx.is_some() {
+        if self.gpu.is_some() {
             return;
         }
         let attrs = Window::default_attributes()
@@ -106,18 +94,15 @@ impl ApplicationHandler for App {
                 self.start_fullscreen
                     .then_some(Fullscreen::Borderless(None)),
             );
-        let window = Rc::new(
+        let window = Arc::new(
             event_loop
                 .create_window(attrs)
                 .expect("failed to create window"),
         );
-        let context =
-            softbuffer::Context::new(window.clone()).expect("failed to create graphics context");
-        let surface =
-            softbuffer::Surface::new(&context, window.clone()).expect("failed to create surface");
+        let gpu = gpu::Gpu::new(window.clone(), event_loop.owned_display_handle());
         window.request_redraw();
         self.last = Instant::now();
-        self.gfx = Some(Gfx { window, surface });
+        self.gpu = Some(gpu);
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -172,12 +157,17 @@ impl ApplicationHandler for App {
 }
 
 fn main() {
-    let start_fullscreen = std::env::args().any(|a| a == "--fullscreen");
+    let args: Vec<String> = std::env::args().collect();
+    let start_fullscreen = args.iter().any(|a| a == "--fullscreen");
+    let mut game = Game::new();
+    if args.iter().any(|a| a == "--new-world") {
+        game.start_new_world();
+    }
     let event_loop = EventLoop::new().expect("failed to create event loop");
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App {
-        gfx: None,
-        game: Game::new(),
+        gpu: None,
+        game,
         canvas: Canvas::new(1, 1),
         last: Instant::now(),
         start_fullscreen,

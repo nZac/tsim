@@ -1,9 +1,10 @@
-//! A minimal software canvas: a `u32` pixel buffer (0x00RRGGBB) with the few
-//! drawing primitives the game needs.
+//! A minimal software canvas for 2D UI: a `u32` pixel buffer in 0xAARRGGBB with the
+//! few drawing primitives the game needs. Drawn colours are given as 0xRRGGBB and
+//! made opaque; `clear(0)` gives a fully transparent canvas to overlay on the 3D view.
 
 use crate::font;
 
-pub type Point = (f32, f32);
+const OPAQUE: u32 = 0xFF00_0000;
 
 pub struct Canvas {
     pub width: usize,
@@ -27,11 +28,14 @@ impl Canvas {
         self.pixels.resize(width * height, 0);
     }
 
+    /// Fills everything; `0` is transparent, anything else becomes opaque.
     pub fn clear(&mut self, color: u32) {
-        self.pixels.fill(color);
+        self.pixels
+            .fill(if color == 0 { 0 } else { color | OPAQUE });
     }
 
     pub fn fill_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
+        let color = color | OPAQUE;
         let x0 = x.max(0) as usize;
         let y0 = y.max(0) as usize;
         let x1 = ((x + w).max(0) as usize).min(self.width);
@@ -41,40 +45,6 @@ impl Canvas {
         }
         for row in y0..y1 {
             self.pixels[row * self.width + x0..row * self.width + x1].fill(color);
-        }
-    }
-
-    /// Fills a convex polygon using a scanline sweep.
-    pub fn fill_convex(&mut self, pts: &[Point], color: u32) {
-        if pts.len() < 3 || self.width == 0 || self.height == 0 {
-            return;
-        }
-        let min_y = pts.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
-        let max_y = pts.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max);
-        let y0 = (min_y.floor() as i32).max(0);
-        let y1 = (max_y.ceil() as i32).min(self.height as i32 - 1);
-        for y in y0..=y1 {
-            let yc = y as f32 + 0.5;
-            let mut lo = f32::INFINITY;
-            let mut hi = f32::NEG_INFINITY;
-            for i in 0..pts.len() {
-                let (ax, ay) = pts[i];
-                let (bx, by) = pts[(i + 1) % pts.len()];
-                if (ay <= yc && by > yc) || (by <= yc && ay > yc) {
-                    let x = ax + (yc - ay) / (by - ay) * (bx - ax);
-                    lo = lo.min(x);
-                    hi = hi.max(x);
-                }
-            }
-            if lo > hi {
-                continue;
-            }
-            let xs = (lo.round() as i32).max(0);
-            let xe = (hi.round() as i32).min(self.width as i32);
-            if xs < xe {
-                let row = y as usize * self.width;
-                self.pixels[row + xs as usize..row + xe as usize].fill(color);
-            }
         }
     }
 

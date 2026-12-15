@@ -2,14 +2,15 @@
 
 Version 1 ("Fire") is a foundation: you can create a world, fly around it,
 rotate the view, save, and come back later. The world is a flat checkered
-plain with a single yellow tower in the middle and a red tile at the origin
-corner. Use them to see the rotation.
+plain with a yellow tower in the middle, four blue pillars and a red tile at the
+origin corner. It is rendered in 3D, so you can rotate and tilt the camera.
 
 ## Start
 
 ```
 cargo run --release              # windowed
 cargo run --release -- --fullscreen
+cargo run --release -- --new-world   # skip the menu
 ```
 
 ## Menus
@@ -27,6 +28,7 @@ Use **Up/Down** (or **W/S**) and **Enter**. **Esc** goes back.
 |-----------------------------|---------------------------|
 | W A S D / arrow keys        | Move the camera           |
 | Left-mouse drag             | Pan the camera            |
+| R / F                       | Tilt the camera up / down |
 | Q / E                       | Rotate the world 90°      |
 | `+` / `-` / mouse wheel     | Zoom                      |
 | F5                          | Save                      |

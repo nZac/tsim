@@ -2,7 +2,6 @@
 
 use crate::camera::Camera;
 use crate::gfx::{Canvas, shade};
-use crate::render;
 use crate::save::{self, SaveData, SaveEntry};
 use crate::world::World;
 use std::collections::HashSet;
@@ -21,6 +20,8 @@ pub enum Key {
     E,
     Plus,
     Minus,
+    PitchUp,
+    PitchDown,
     Enter,
     Escape,
     Save,
@@ -49,6 +50,7 @@ enum Screen {
 const MAIN_ITEMS: [&str; 4] = ["New World", "Load World", "Toggle Fullscreen", "Quit"];
 const PAUSE_ITEMS: [&str; 4] = ["Resume", "Save", "Main Menu", "Quit"];
 
+const BACKGROUND: u32 = 0x0B0F1A;
 const TEXT: u32 = 0xE8ECF4;
 const DIM: u32 = 0x8892A6;
 const ACCENT: u32 = 0xE0B040;
@@ -59,6 +61,7 @@ pub struct Game {
     status: Option<(String, f32)>,
     drag_from: Option<(f32, f32)>,
     mouse: (f32, f32),
+    view_h: f32,
 }
 
 impl Game {
@@ -69,7 +72,19 @@ impl Game {
             status: None,
             drag_from: None,
             mouse: (0.0, 0.0),
+            view_h: 720.0,
         }
+    }
+
+    /// Skips the menu and opens a fresh world (`--new-world`).
+    pub fn start_new_world(&mut self) {
+        let world = World::new();
+        let camera = Camera::centered(world.size);
+        self.screen = Screen::Play(Session {
+            world,
+            camera,
+            paused: None,
+        });
     }
 
     fn say(&mut self, msg: impl Into<String>) {
@@ -173,13 +188,25 @@ impl Game {
         if let (Some(from), Screen::Play(s)) = (self.drag_from, &mut self.screen) {
             if s.paused.is_none() {
                 let (dx, dy) = (x - from.0, y - from.1);
-                let z = s.camera.zoom;
-                // Invert the projection to turn a pixel drag into a world pan.
-                let a = dx * 2.0 / (crate::camera::TILE_W * z);
-                let b = dy * 2.0 / (crate::camera::TILE_H * z);
-                pan_raw(&mut s.camera, -(a + b) / 2.0, -(b - a) / 2.0);
+                // Grab-the-ground panning: the world follows the cursor.
+                let tpp = s.camera.tiles_per_pixel(self.view_h);
+                let down = -dy * tpp / s.camera.pitch.sin();
+                s.camera.pan_screen(-dx * tpp, down);
             }
             self.drag_from = Some((x, y));
+        }
+    }
+
+    /// Tells the game the drawable size in pixels.
+    pub fn set_view(&mut self, height: f32) {
+        self.view_h = height;
+    }
+
+    /// The 3D scene to render beneath the UI, if a world is open.
+    pub fn scene(&self) -> Option<(&World, &Camera)> {
+        match &self.screen {
+            Screen::Play(s) => Some((&s.world, &s.camera)),
+            _ => None,
         }
     }
 
@@ -210,6 +237,8 @@ impl Game {
                 };
                 let right = h(Key::D, Key::Right) - h(Key::A, Key::Left);
                 let down = h(Key::S, Key::Down) - h(Key::W, Key::Up);
+                let tilt = h(Key::PitchUp, Key::PitchUp) - h(Key::PitchDown, Key::PitchDown);
+                s.camera.pitch_by(tilt * dt);
                 let speed = 10.0 * dt / s.camera.zoom.max(0.5);
                 if right != 0.0 || down != 0.0 {
                     let len = (right * right + down * down).sqrt();
@@ -225,7 +254,7 @@ impl Game {
         let line = (ui * 12) as i32;
         match &self.screen {
             Screen::Main { sel } => {
-                canvas.clear(render::BACKGROUND);
+                canvas.clear(BACKGROUND);
                 canvas.text_centered(
                     cx,
                     canvas.height as i32 / 5,
@@ -249,7 +278,7 @@ impl Game {
                 );
             }
             Screen::Load { sel, saves } => {
-                canvas.clear(render::BACKGROUND);
+                canvas.clear(BACKGROUND);
                 canvas.text_centered(cx, canvas.height as i32 / 6, "LOAD WORLD", ui * 3, ACCENT);
                 let y0 = canvas.height as i32 / 3;
                 if saves.is_empty() {
@@ -272,28 +301,22 @@ impl Game {
                 );
             }
             Screen::Play(s) => {
-                render::draw_world(canvas, &s.world, &s.camera);
+                canvas.clear(0); // transparent: the 3D scene shows through
                 let deg = (s.camera.rot_steps.rem_euclid(4)) * 90;
                 let hud = format!(
-                    "WORLD {}   ROT {}   ZOOM {:.2}",
+                    "WORLD {}   ROT {}   PITCH {}   ZOOM {:.2}",
                     s.world.id_string(),
                     deg,
+                    s.camera.pitch.to_degrees().round() as i32,
                     s.camera.zoom
                 );
                 canvas.text(line / 2, line / 2, &hud, ui * 2, TEXT);
-                let hint =
-                    "WASD MOVE   Q/E ROTATE   +/- ZOOM   F5 SAVE   F11 FULLSCREEN   ESC MENU";
+                let hint = "WASD MOVE   Q/E ROTATE   R/F TILT   +/- ZOOM   F5 SAVE   F11 FULLSCREEN   ESC MENU";
                 canvas.text(line / 2, canvas.height as i32 - line * 2, hint, ui, DIM);
                 if let Some(sel) = s.paused {
                     let h = canvas.height as i32;
                     let (pw, ph) = (ui as i32 * 220, ui as i32 * 130);
-                    canvas.fill_rect(
-                        cx - pw / 2,
-                        h / 2 - ph / 2,
-                        pw,
-                        ph,
-                        shade(render::BACKGROUND, 1.6),
-                    );
+                    canvas.fill_rect(cx - pw / 2, h / 2 - ph / 2, pw, ph, shade(BACKGROUND, 1.6));
                     canvas.text_centered(cx, h / 2 - ph / 2 + line / 2, "PAUSED", ui * 2, ACCENT);
                     menu(canvas, &PAUSE_ITEMS, sel, h / 2 - line, ui);
                 }
@@ -337,23 +360,16 @@ fn save_session(s: &Session) -> String {
     }
 }
 
-/// Pans directly in rotated-space units (used by mouse drag).
-fn pan_raw(cam: &mut Camera, rx: f32, ry: f32) {
-    let (s, c) = cam.angle.sin_cos();
-    cam.x += c * rx + s * ry;
-    cam.y += -s * rx + c * ry;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn lit(canvas: &Canvas) -> usize {
-        canvas
-            .pixels
-            .iter()
-            .filter(|&&p| p != render::BACKGROUND)
-            .count()
+        canvas.pixels.iter().filter(|&&p| p != 0).count()
+    }
+
+    fn angle(g: &Game) -> f32 {
+        g.scene().expect("a world is open").1.angle
     }
 
     #[test]
@@ -364,22 +380,36 @@ mod tests {
 
         let mut canvas = Canvas::new(1280, 720);
         let mut g = Game::new();
+        assert!(g.scene().is_none(), "no 3D scene on the main menu");
         g.draw(&mut canvas);
-        assert!(lit(&canvas) > 0, "main menu draws text");
+        assert!(lit(&canvas) > 0, "main menu draws");
 
         g.key_down(Key::Enter); // New World
         g.key_up(Key::Enter);
         g.update(0.016);
         g.draw(&mut canvas);
-        assert!(lit(&canvas) > 10_000, "world draws tiles");
-        let before = canvas.pixels.clone();
+        assert!(g.scene().is_some(), "world open");
+        let hud = lit(&canvas);
+        assert!(
+            hud > 0 && hud < canvas.pixels.len() / 4,
+            "play overlay is mostly transparent"
+        );
 
+        let start = angle(&g);
         g.key_down(Key::E); // rotate
         for _ in 0..60 {
             g.update(0.016);
         }
-        g.draw(&mut canvas);
-        assert_ne!(before, canvas.pixels, "rotation changes the picture");
+        assert!(angle(&g) > start + 1.0, "camera yaw animates");
+
+        g.key_down(Key::PitchUp);
+        let pitch = g.scene().unwrap().1.pitch;
+        g.update(0.1);
+        assert!(
+            g.scene().unwrap().1.pitch > pitch,
+            "holding R tilts the camera up"
+        );
+        g.key_up(Key::PitchUp);
 
         g.key_down(Key::Save);
         assert_eq!(save::list().len(), 1);
@@ -388,13 +418,18 @@ mod tests {
         g.key_down(Key::Down);
         g.key_down(Key::Down); // Main Menu
         g.key_down(Key::Enter);
+        assert!(g.scene().is_none());
         g.key_down(Key::Down); // Load World
         g.key_down(Key::Enter);
         g.key_down(Key::Enter); // load first save
-        g.draw(&mut canvas);
-        assert!(lit(&canvas) > 10_000, "loaded world draws");
+        let (world, cam) = g.scene().expect("loaded world");
+        assert_eq!(cam.rot_steps, 1);
+        assert!(cam.pitch > DEFAULT_PITCH_FOR_TEST);
+        let _ = world;
 
         assert_eq!(g.key_down(Key::Escape), Command::None);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    const DEFAULT_PITCH_FOR_TEST: f32 = crate::camera::DEFAULT_PITCH;
 }

@@ -6,7 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 pub struct SaveData {
     pub world: World,
@@ -37,7 +37,7 @@ pub fn dir() -> PathBuf {
 
 pub fn encode(data: &SaveData) -> String {
     format!(
-        "version={VERSION}\nid={}\nseed={}\nsize={}\ncam_x={}\ncam_y={}\nzoom={}\nrot={}\n",
+        "version={VERSION}\nid={}\nseed={}\nsize={}\ncam_x={}\ncam_y={}\nzoom={}\nrot={}\npitch={}\n",
         data.world.id,
         data.world.seed,
         data.world.size,
@@ -45,6 +45,7 @@ pub fn encode(data: &SaveData) -> String {
         data.camera.y,
         data.camera.zoom,
         data.camera.rot_steps.rem_euclid(4),
+        data.camera.pitch,
     )
 }
 
@@ -59,7 +60,7 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
         v.parse().map_err(|_| format!("bad value for '{key}'"))
     }
     let version: u32 = parse("version", get("version")?)?;
-    if version != VERSION {
+    if !(1..=VERSION).contains(&version) {
         return Err(format!("unsupported save version {version}"));
     }
     let world = World {
@@ -76,6 +77,11 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
     camera.zoom =
         parse::<f32>("zoom", get("zoom")?)?.clamp(crate::camera::MIN_ZOOM, crate::camera::MAX_ZOOM);
     camera.rot_steps = parse("rot", get("rot")?)?;
+    // Version 1 saves (the 2D build) have no pitch.
+    if let Ok(p) = get("pitch") {
+        camera.pitch =
+            parse::<f32>("pitch", p)?.clamp(crate::camera::MIN_PITCH, crate::camera::MAX_PITCH);
+    }
     camera.angle = camera.target_angle();
     Ok(SaveData { world, camera })
 }
@@ -134,6 +140,7 @@ mod tests {
         camera.y = 20.25;
         camera.zoom = 2.0;
         camera.rot_steps = -1; // saved as 3
+        camera.pitch = 1.0;
         let text = encode(&SaveData {
             world: world.clone(),
             camera,
@@ -144,6 +151,15 @@ mod tests {
         assert_eq!(back.camera.y, 20.25);
         assert_eq!(back.camera.zoom, 2.0);
         assert_eq!(back.camera.rot_steps, 3);
+        assert_eq!(back.camera.pitch, 1.0);
+    }
+
+    #[test]
+    fn loads_version_1_saves() {
+        let v1 = "version=1\nid=7\nseed=9\nsize=32\ncam_x=1\ncam_y=2\nzoom=1\nrot=2\n";
+        let d = decode(v1).unwrap();
+        assert_eq!(d.camera.rot_steps, 2);
+        assert_eq!(d.camera.pitch, crate::camera::DEFAULT_PITCH);
     }
 
     #[test]

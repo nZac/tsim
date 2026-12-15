@@ -1,22 +1,32 @@
-//! Camera: position, zoom and rotation, plus the isometric projection.
+//! An orbit camera: it looks at a point on the ground from a distance, with a
+//! yaw (rotation about the vertical axis) and a pitch (height above the ground).
+//!
+//! World axes: X and Z are the ground plane (tile coordinates), Y is up.
+//! `x`/`y` below are the ground point as (X, Z).
 
+use crate::math::{self, Mat4};
 use std::f32::consts::FRAC_PI_2;
 
-pub const TILE_W: f32 = 64.0;
-pub const TILE_H: f32 = 32.0;
+pub const FOV_Y: f32 = 0.785; // ~45 degrees
+pub const BASE_DISTANCE: f32 = 24.0;
 pub const MIN_ZOOM: f32 = 0.25;
 pub const MAX_ZOOM: f32 = 4.0;
+pub const MIN_PITCH: f32 = 0.15;
+pub const MAX_PITCH: f32 = 1.45;
+pub const DEFAULT_PITCH: f32 = 0.6;
 
 #[derive(Clone, Debug)]
 pub struct Camera {
-    /// Look-at point in tile coordinates.
+    /// Look-at point on the ground (X, Z in tiles).
     pub x: f32,
     pub y: f32,
     pub zoom: f32,
-    /// Target rotation in quarter turns.
+    /// Target yaw in quarter turns.
     pub rot_steps: i32,
-    /// Current (animated) rotation in radians.
+    /// Current (animated) yaw in radians.
     pub angle: f32,
+    /// Angle above the ground plane in radians.
+    pub pitch: f32,
 }
 
 impl Camera {
@@ -28,11 +38,16 @@ impl Camera {
             zoom: 1.0,
             rot_steps: 0,
             angle: 0.0,
+            pitch: DEFAULT_PITCH,
         }
     }
 
     pub fn target_angle(&self) -> f32 {
         self.rot_steps as f32 * FRAC_PI_2
+    }
+
+    pub fn distance(&self) -> f32 {
+        BASE_DISTANCE / self.zoom
     }
 
     pub fn rotate(&mut self, steps: i32) {
@@ -43,7 +58,11 @@ impl Camera {
         self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
     }
 
-    /// Eases the animated angle towards the target.
+    pub fn pitch_by(&mut self, delta: f32) {
+        self.pitch = (self.pitch + delta).clamp(MIN_PITCH, MAX_PITCH);
+    }
+
+    /// Eases the animated yaw towards the target.
     pub fn update(&mut self, dt: f32) {
         let t = self.target_angle();
         let d = t - self.angle;
@@ -54,31 +73,29 @@ impl Camera {
         }
     }
 
-    /// Pans by a screen-relative direction (right/down are positive) in tiles.
+    /// Pans along the ground by a screen-relative amount (right/down positive), in tiles.
     pub fn pan_screen(&mut self, right: f32, down: f32) {
-        // Screen right is world (1,-1), screen down is world (1,1), in rotated space.
-        let rx = right + down;
-        let ry = down - right;
         let (s, c) = self.angle.sin_cos();
-        self.x += c * rx + s * ry;
-        self.y += -s * rx + c * ry;
+        self.x += c * right + s * down;
+        self.y += -s * right + c * down;
     }
 
-    /// Projects a world point (tile units) to screen offset from the screen centre.
-    pub fn project(&self, wx: f32, wy: f32) -> (f32, f32) {
-        let (dx, dy) = (wx - self.x, wy - self.y);
-        let (s, c) = self.angle.sin_cos();
-        let rx = c * dx - s * dy;
-        let ry = s * dx + c * dy;
-        (
-            (rx - ry) * TILE_W / 2.0 * self.zoom,
-            (rx + ry) * TILE_H / 2.0 * self.zoom,
-        )
+    pub fn eye(&self) -> [f32; 3] {
+        let (sa, ca) = self.angle.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        let d = self.distance();
+        [self.x + d * cp * sa, d * sp, self.y + d * cp * ca]
     }
 
-    /// Depth for painter's ordering: larger is nearer the viewer.
-    pub fn depth(&self, wx: f32, wy: f32) -> f32 {
-        self.project(wx, wy).1
+    pub fn view_proj(&self, aspect: f32) -> Mat4 {
+        let view = math::look_at(self.eye(), [self.x, 0.0, self.y], [0.0, 1.0, 0.0]);
+        let proj = math::perspective(FOV_Y, aspect, 0.1, 500.0);
+        math::mul(&proj, &view)
+    }
+
+    /// World metres-per-pixel at the look-at point, for turning mouse drags into pans.
+    pub fn tiles_per_pixel(&self, view_height: f32) -> f32 {
+        2.0 * self.distance() * (FOV_Y / 2.0).tan() / view_height.max(1.0)
     }
 }
 
@@ -86,24 +103,30 @@ impl Camera {
 mod tests {
     use super::*;
 
-    #[test]
-    fn centre_projects_to_origin() {
-        let cam = Camera::centered(32);
-        assert_eq!(cam.project(16.0, 16.0), (0.0, 0.0));
+    fn ndc(cam: &Camera, x: f32, z: f32) -> (f32, f32) {
+        let p = math::project(&cam.view_proj(16.0 / 9.0), [x, 0.0, z]);
+        (p[0], p[1])
     }
 
     #[test]
-    fn quarter_turn_rotates_projection() {
+    fn look_at_point_is_screen_centre() {
+        let cam = Camera::centered(32);
+        let (x, y) = ndc(&cam, 16.0, 16.0);
+        assert!(x.abs() < 1e-4 && y.abs() < 1e-4);
+    }
+
+    #[test]
+    fn quarter_turns_rotate_view_and_four_return() {
         let mut cam = Camera::centered(32);
-        let before = cam.project(20.0, 16.0);
+        let before = ndc(&cam, 20.0, 16.0);
         cam.rotate(1);
         cam.angle = cam.target_angle();
-        let after = cam.project(20.0, 16.0);
-        assert!((before.0 - after.0).abs() > 1.0 || (before.1 - after.1).abs() > 1.0);
+        let after = ndc(&cam, 20.0, 16.0);
+        assert!((before.0 - after.0).abs() > 0.05 || (before.1 - after.1).abs() > 0.05);
         cam.rotate(3);
         cam.angle = cam.target_angle();
-        let full = cam.project(20.0, 16.0);
-        assert!((before.0 - full.0).abs() < 0.01 && (before.1 - full.1).abs() < 0.01);
+        let full = ndc(&cam, 20.0, 16.0);
+        assert!((before.0 - full.0).abs() < 1e-3 && (before.1 - full.1).abs() < 1e-3);
     }
 
     #[test]
@@ -114,18 +137,39 @@ mod tests {
             cam.angle = cam.target_angle();
             let p = (cam.x, cam.y);
             cam.pan_screen(1.0, 0.0);
-            // The old look-at point should now appear left of centre.
-            let (sx, sy) = cam.project(p.0, p.1);
-            assert!(sx < 0.0 && sy.abs() < 0.01, "steps={steps} sx={sx} sy={sy}");
+            let (sx, sy) = ndc(&cam, p.0, p.1);
+            assert!(sx < 0.0 && sy.abs() < 1e-3, "steps={steps} sx={sx} sy={sy}");
         }
     }
 
     #[test]
-    fn zoom_is_clamped() {
+    fn pan_down_moves_view_toward_viewer() {
+        let mut cam = Camera::centered(32);
+        let p = (cam.x, cam.y);
+        cam.pan_screen(0.0, 1.0);
+        let (_, sy) = ndc(&cam, p.0, p.1);
+        assert!(
+            sy > 0.0,
+            "old centre should now be above screen centre, got {sy}"
+        );
+    }
+
+    #[test]
+    fn higher_pitch_raises_the_eye() {
+        let mut cam = Camera::centered(32);
+        let low = cam.eye()[1];
+        cam.pitch_by(0.5);
+        assert!(cam.eye()[1] > low);
+    }
+
+    #[test]
+    fn zoom_and_pitch_are_clamped() {
         let mut cam = Camera::centered(32);
         for _ in 0..100 {
             cam.zoom_by(2.0);
+            cam.pitch_by(1.0);
         }
         assert_eq!(cam.zoom, MAX_ZOOM);
+        assert_eq!(cam.pitch, MAX_PITCH);
     }
 }
