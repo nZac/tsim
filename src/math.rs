@@ -70,3 +70,68 @@ pub fn project(m: &Mat4, p: Vec3) -> Vec3 {
         .collect();
     [o[0] / o[3], o[1] / o[3], o[2] / o[3]]
 }
+
+/// The six clip planes of a view-projection matrix (left, right, bottom, top, near, far),
+/// each as `[a, b, c, d]` with `a*x + b*y + c*z + d >= 0` meaning inside. Assumes 0..1 depth.
+pub fn frustum_planes(m: &Mat4) -> [[f32; 4]; 6] {
+    let row = |r: usize| [m[0][r], m[1][r], m[2][r], m[3][r]];
+    let (r0, r1, r2, r3) = (row(0), row(1), row(2), row(3));
+    let add = |a: [f32; 4], b: [f32; 4]| [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]];
+    let sub4 = |a: [f32; 4], b: [f32; 4]| [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]];
+    [
+        add(r3, r0),
+        sub4(r3, r0),
+        add(r3, r1),
+        sub4(r3, r1),
+        r2,
+        sub4(r3, r2),
+    ]
+}
+
+/// Whether an axis-aligned box could be visible (false only if fully outside a plane).
+pub fn aabb_in_frustum(planes: &[[f32; 4]; 6], min: Vec3, max: Vec3) -> bool {
+    planes.iter().all(|p| {
+        // The box corner furthest along the plane normal.
+        let x = if p[0] >= 0.0 { max[0] } else { min[0] };
+        let y = if p[1] >= 0.0 { max[1] } else { min[1] };
+        let z = if p[2] >= 0.0 { max[2] } else { min[2] };
+        p[0] * x + p[1] * y + p[2] * z + p[3] >= 0.0
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_vp() -> Mat4 {
+        let view = look_at([0.0, 0.0, 10.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        mul(&perspective(1.0, 1.0, 0.1, 100.0), &view)
+    }
+
+    #[test]
+    fn box_in_front_is_visible() {
+        let planes = frustum_planes(&test_vp());
+        assert!(aabb_in_frustum(
+            &planes,
+            [-1.0, -1.0, -1.0],
+            [1.0, 1.0, 1.0]
+        ));
+    }
+
+    #[test]
+    fn box_behind_far_and_beside_are_culled() {
+        let planes = frustum_planes(&test_vp());
+        assert!(
+            !aabb_in_frustum(&planes, [-1.0, -1.0, 20.0], [1.0, 1.0, 22.0]),
+            "behind the eye"
+        );
+        assert!(
+            !aabb_in_frustum(&planes, [-1.0, -1.0, -200.0], [1.0, 1.0, -150.0]),
+            "past far plane"
+        );
+        assert!(
+            !aabb_in_frustum(&planes, [100.0, -1.0, -1.0], [102.0, 1.0, 1.0]),
+            "far to the side"
+        );
+    }
+}

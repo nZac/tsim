@@ -86,6 +86,7 @@ fn map_key(code: KeyCode) -> Option<Key> {
         KeyCode::Minus | KeyCode::NumpadSubtract => Key::Minus,
         KeyCode::Enter | KeyCode::NumpadEnter => Key::Enter,
         KeyCode::Escape => Key::Escape,
+        KeyCode::Backspace => Key::Backspace,
         KeyCode::F5 => Key::Save,
         _ => return None,
     })
@@ -123,6 +124,9 @@ impl ApplicationHandler for App {
                     return;
                 };
                 let pressed = event.state == ElementState::Pressed;
+                if pressed && let Some(text) = &event.text {
+                    self.game.text_input(text);
+                }
                 if code == KeyCode::F11 {
                     if pressed && !event.repeat {
                         self.toggle_fullscreen();
@@ -168,9 +172,25 @@ impl ApplicationHandler for App {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let start_fullscreen = args.iter().any(|a| a == "--fullscreen");
+    // Dev shortcuts: `--new-world [--seed HEX] [--size 0-4] [--water 0-4]` skips the menus.
+    let value = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+    };
     let mut game = Game::new();
     if args.iter().any(|a| a == "--new-world") {
-        game.start_new_world();
+        let seed = value("--seed")
+            .and_then(|v| u64::from_str_radix(v, 16).ok())
+            .unwrap_or_else(world::random_seed);
+        let step = |flag: &str, default: usize| {
+            value(flag).and_then(|v| v.parse().ok()).unwrap_or(default)
+        };
+        game.start_world(
+            seed,
+            step("--size", world::DEFAULT_SIZE_STEP),
+            step("--water", world::DEFAULT_WATER_STEP),
+        );
     }
     let event_loop = EventLoop::new().expect("failed to create event loop");
     event_loop.set_control_flow(ControlFlow::Wait);

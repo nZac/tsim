@@ -26,20 +26,34 @@ draws the 3D scene, then alpha-blends the canvas over it.
 | `main.rs`     | Window, event loop, fullscreen, maps winit events to `game::Key`.  |
 | `game.rs`     | Screens (main menu, load list, play, pause) and input. No windowing or GPU code, so it is unit-testable. |
 | `camera.rs`   | Orbit camera: ground target, yaw, pitch, zoom; view-projection.    |
-| `math.rs`     | Tiny Mat4/Vec3 helpers (perspective, look_at, mul).                |
-| `world.rs`    | The world model (id, seed, size). Intentionally tiny in v1.        |
-| `mesh.rs`     | Builds the 3D geometry (ground tiles, boxes) for a world.          |
-| `gpu.rs`      | wgpu setup, scene pipeline (depth-tested), overlay pipeline.       |
+| `math.rs`     | Tiny Mat4/Vec3 helpers (perspective, look_at, mul, frustum culling). |
+| `world.rs`    | World model and terrain generation: seeded fractal noise, exact water share via a sea-level quantile. |
+| `mesh.rs`     | Builds terrain in 32x32-tile chunks (vertex colours and normals from heights) plus a water quad per chunk. |
+| `gpu.rs`      | wgpu setup: terrain pipeline, water pipeline (translucent), overlay pipeline; culls chunks against the view frustum. |
 | `shader.wgsl` / `overlay.wgsl` | Lit flat-colour shader; fullscreen overlay shader. |
 | `gfx.rs`      | `Canvas`: ARGB pixel buffer, rect and text drawing for the UI.     |
 | `font.rs`     | Built-in 5x7 bitmap font.                                          |
-| `save.rs`     | `key=value` save files (version 2; reads version 1), atomic write. |
+| `save.rs`     | `key=value` save files (version 3; reads 1 and 2), atomic write.   |
 
 ## Key ideas
 
 **Orbit camera.** The camera looks at a ground point (X, Z; Y is up) from
 `distance = BASE / zoom` at a given yaw and pitch. `Q`/`E` change a target yaw
 in quarter turns and `Camera::update` eases toward it; `R`/`F` change pitch.
+
+**Seeded worlds.** A world is a pure function of `(seed, size_step, water_step)`.
+Heights live on tile corners, come from six octaves of value noise, and are
+stretched to a fixed 0..20 range. The sea level is the height quantile that
+gives the requested water share, so 30% water means 30%. The noise is
+hand-written (a hash plus smooth interpolation) rather than a crate so that a
+seed keeps producing the same world across dependency updates. Saves store only
+the three parameters and regenerate the terrain on load.
+
+**Chunks and culling.** The world is cut into 32x32-tile chunks, each with its
+own buffers and bounding box. Each frame the six frustum planes are extracted
+from the view-projection matrix and chunks outside them are skipped. Water is a
+flat quad per chunk that has any terrain below sea level, drawn after the
+terrain with blending on and depth writes off so the seabed shows through.
 
 **Colour.** Colours are authored as plain sRGB bytes. The surface is rendered
 through a non-sRGB view so the GPU does not encode them a second time.
@@ -60,6 +74,8 @@ crash cannot corrupt an existing save.
   `decode`.
 - **Rendering new things**: add geometry in `mesh.rs`; UI goes through the
   `Canvas` primitives.
+- **A new world setting**: add it to `World::generate_with_id`, the new-world
+  screen in `game.rs`, and `save.rs` (bump `VERSION`, keep old saves loading).
 
 ## CI and releases
 

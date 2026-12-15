@@ -6,7 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 pub struct SaveData {
     pub world: World,
@@ -37,10 +37,11 @@ pub fn dir() -> PathBuf {
 
 pub fn encode(data: &SaveData) -> String {
     format!(
-        "version={VERSION}\nid={}\nseed={}\nsize={}\ncam_x={}\ncam_y={}\nzoom={}\nrot={}\npitch={}\n",
+        "version={VERSION}\nid={}\nseed={}\nsize_step={}\nwater_step={}\ncam_x={}\ncam_y={}\nzoom={}\nrot={}\npitch={}\n",
         data.world.id,
         data.world.seed,
-        data.world.size,
+        data.world.size_step,
+        data.world.water_step,
         data.camera.x,
         data.camera.y,
         data.camera.zoom,
@@ -63,14 +64,24 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
     if !(1..=VERSION).contains(&version) {
         return Err(format!("unsupported save version {version}"));
     }
-    let world = World {
-        id: parse("id", get("id")?)?,
-        seed: parse("seed", get("seed")?)?,
-        size: parse("size", get("size")?)?,
+    // Versions 1 and 2 predate generated terrain; give them the smallest world.
+    let size_step: usize = match get("size_step") {
+        Ok(v) => parse("size_step", v)?,
+        Err(_) => 0,
     };
-    if world.size == 0 || world.size > 4096 {
-        return Err("bad world size".into());
+    let water_step: usize = match get("water_step") {
+        Ok(v) => parse("water_step", v)?,
+        Err(_) => crate::world::DEFAULT_WATER_STEP,
+    };
+    if size_step >= crate::world::SIZES.len() || water_step >= crate::world::WATER_PCTS.len() {
+        return Err("bad world settings".into());
     }
+    let world = World::generate_with_id(
+        parse("id", get("id")?)?,
+        parse("seed", get("seed")?)?,
+        size_step,
+        water_step,
+    );
     let mut camera = Camera::centered(world.size);
     camera.x = parse("cam_x", get("cam_x")?)?;
     camera.y = parse("cam_y", get("cam_y")?)?;
@@ -83,6 +94,7 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
             parse::<f32>("pitch", p)?.clamp(crate::camera::MIN_PITCH, crate::camera::MAX_PITCH);
     }
     camera.angle = camera.target_angle();
+    camera.clamp_to(world.size);
     Ok(SaveData { world, camera })
 }
 
@@ -130,12 +142,8 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        let world = World {
-            id: 0xDEADBEEF,
-            seed: 42,
-            size: 32,
-        };
-        let mut camera = Camera::centered(32);
+        let world = World::generate_with_id(0xDEADBEEF, 42, 0, 3);
+        let mut camera = Camera::centered(world.size);
         camera.x = 3.5;
         camera.y = 20.25;
         camera.zoom = 2.0;
@@ -146,7 +154,16 @@ mod tests {
             camera,
         });
         let back = decode(&text).unwrap();
-        assert_eq!(back.world, world);
+        assert_eq!(back.world.id, 0xDEADBEEF);
+        assert_eq!(back.world.seed, 42);
+        assert_eq!(back.world.size_step, 0);
+        assert_eq!(back.world.water_step, 3);
+        // The terrain is regenerated from the saved parameters, not stored.
+        assert_eq!(back.world.sea_level, world.sea_level);
+        assert_eq!(
+            back.world.height_at(10.3, 20.7),
+            world.height_at(10.3, 20.7)
+        );
         assert_eq!(back.camera.x, 3.5);
         assert_eq!(back.camera.y, 20.25);
         assert_eq!(back.camera.zoom, 2.0);
@@ -160,6 +177,21 @@ mod tests {
         let d = decode(v1).unwrap();
         assert_eq!(d.camera.rot_steps, 2);
         assert_eq!(d.camera.pitch, crate::camera::DEFAULT_PITCH);
+    }
+
+    #[test]
+    fn loads_version_2_saves() {
+        let v2 = "version=2\nid=7\nseed=9\nsize=32\ncam_x=1\ncam_y=2\nzoom=1\nrot=0\npitch=0.9\n";
+        let d = decode(v2).unwrap();
+        assert_eq!(d.world.size_step, 0);
+        assert_eq!(d.camera.pitch, 0.9);
+    }
+
+    #[test]
+    fn rejects_bad_settings() {
+        let bad =
+            "version=3\nid=7\nseed=9\nsize_step=9\nwater_step=1\ncam_x=1\ncam_y=2\nzoom=1\nrot=0\n";
+        assert!(decode(bad).is_err());
     }
 
     #[test]

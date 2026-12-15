@@ -30,3 +30,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let diffuse = max(dot(normalize(in.normal), light), 0.0);
     return vec4<f32>(in.color * (0.45 + 0.55 * diffuse), 1.0);
 }
+
+@fragment
+fn fs_water(in: VertexOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(in.color, 0.55);
+}

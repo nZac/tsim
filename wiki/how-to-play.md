@@ -1,26 +1,46 @@
 # How to Play
 
-Version 1 ("Fire") is a foundation: you can create a world, fly around it,
-rotate the view, save, and come back later. The world is a flat checkered
-plain with a yellow tower in the middle, four blue pillars and a red tile at the
-origin corner. It is rendered in 3D, so you can rotate and tilt the camera.
+Version 2 ("Metal") generates a 3D world of land and sea from a seed. You choose
+its size and how much of it is water, then fly around it, rotate and tilt the
+camera, save, and come back later.
 
 ## Start
 
 ```
 cargo run --release              # windowed
 cargo run --release -- --fullscreen
-cargo run --release -- --new-world   # skip the menu
+cargo run --release -- --new-world   # skip the menus
+cargo run --release -- --new-world --seed C0FFEE --size 1 --water 1
+```
+
+`--size` and `--water` take a step from 0 to 4 (see the tables below). `--seed`
+is hex.
+
+```
 ```
 
 ## Menus
 
 Use **Up/Down** (or **W/S**) and **Enter**. **Esc** goes back.
 
-- **New World**: generates a world with a fresh ID.
+- **New World**: opens the world options (below).
 - **Load World**: lists saved worlds, newest first.
 - **Toggle Fullscreen**
 - **Quit**
+
+## New world options
+
+Move with Up/Down and change values with Left/Right.
+
+| Option   | Choices                                                       |
+|----------|---------------------------------------------------------------|
+| Size     | S (64x64), M (128), L (256), XL (512), 2XL (1024) tiles       |
+| Water    | 5 steps: 10%, 30%, 50%, 70%, 90% of the world is under water  |
+| Seed     | Type hex digits (Backspace deletes), or Enter for a random one |
+
+The same seed, size and water setting always produce exactly the same world, so
+you can share a world by sharing those three values. The world's ID is separate:
+every new world gets its own ID, so saves never overwrite each other.
 
 ## In a world
 
@@ -34,6 +54,9 @@ Use **Up/Down** (or **W/S**) and **Enter**. **Esc** goes back.
 | F5                          | Save                      |
 | F11                         | Toggle fullscreen         |
 | Esc                         | Pause menu                |
+
+The HUD shows the world's ID, seed, size and water share, and the FPS counter is
+in the top right.
 
 The pause menu offers Resume, Save, Main Menu and Quit. Saving writes
 `world-<ID>.sav`, overwriting the previous save of the same world.

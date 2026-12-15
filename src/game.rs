@@ -4,7 +4,7 @@ use crate::camera::Camera;
 use crate::font;
 use crate::gfx::{Canvas, shade};
 use crate::save::{self, SaveData, SaveEntry};
-use crate::world::World;
+use crate::world::{self, DEFAULT_SIZE_STEP, DEFAULT_WATER_STEP, SIZES, WATER_PCTS, World};
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -25,6 +25,7 @@ pub enum Key {
     PitchDown,
     Enter,
     Escape,
+    Backspace,
     Save,
 }
 
@@ -42,8 +43,49 @@ struct Session {
     paused: Option<usize>,
 }
 
+impl Session {
+    /// Opens a world with the camera centred on it.
+    fn new(world: World) -> Self {
+        let mut camera = Camera::centered(world.size);
+        camera.zoom = 0.4; // start far enough out to see the shape of the land
+        (camera.x, camera.y) = world.land_near_centre();
+        Self::with_camera(world, camera)
+    }
+
+    fn with_camera(world: World, mut camera: Camera) -> Self {
+        camera.focus_y = world.height_at(camera.x, camera.y).max(world.sea_level);
+        Self {
+            world,
+            camera,
+            paused: None,
+        }
+    }
+}
+
+/// Choices on the new-world screen.
+struct NewWorldOpts {
+    sel: usize,
+    size_step: usize,
+    water_step: usize,
+    seed: u64,
+}
+
+impl NewWorldOpts {
+    fn new() -> Self {
+        Self {
+            sel: 3, // Generate
+            size_step: DEFAULT_SIZE_STEP,
+            water_step: DEFAULT_WATER_STEP,
+            seed: world::random_seed(),
+        }
+    }
+}
+
+const NEW_WORLD_ROWS: usize = 5; // size, water, seed, generate, back
+
 enum Screen {
     Main { sel: usize },
+    NewWorld(NewWorldOpts),
     Load { sel: usize, saves: Vec<SaveEntry> },
     Play(Session),
 }
@@ -83,15 +125,27 @@ impl Game {
         }
     }
 
-    /// Skips the menu and opens a fresh world (`--new-world`).
+    /// Skips the menu and opens a world with the given settings (`--new-world`).
+    pub fn start_world(&mut self, seed: u64, size_step: usize, water_step: usize) {
+        let world = World::generate(seed, size_step, water_step);
+        self.screen = Screen::Play(Session::new(world));
+    }
+
+    /// Skips the menu and opens a fresh default world.
+    #[cfg(test)]
     pub fn start_new_world(&mut self) {
-        let world = World::new();
-        let camera = Camera::centered(world.size);
-        self.screen = Screen::Play(Session {
-            world,
-            camera,
-            paused: None,
-        });
+        self.start_world(world::random_seed(), DEFAULT_SIZE_STEP, DEFAULT_WATER_STEP);
+    }
+
+    /// Typed text; only the seed field on the new-world screen listens (hex digits).
+    pub fn text_input(&mut self, text: &str) {
+        if let Screen::NewWorld(o) = &mut self.screen
+            && o.sel == 2
+        {
+            for d in text.chars().filter_map(|c| c.to_digit(16)) {
+                o.seed = (o.seed << 4) | d as u64;
+            }
+        }
     }
 
     fn say(&mut self, msg: impl Into<String>) {
@@ -113,15 +167,7 @@ impl Game {
                 nav(sel, MAIN_ITEMS.len(), key);
                 if key == Key::Enter {
                     match *sel {
-                        0 => {
-                            let world = World::new();
-                            let camera = Camera::centered(world.size);
-                            next = Some(Screen::Play(Session {
-                                world,
-                                camera,
-                                paused: None,
-                            }));
-                        }
+                        0 => next = Some(Screen::NewWorld(NewWorldOpts::new())),
                         1 => {
                             next = Some(Screen::Load {
                                 sel: 0,
@@ -133,6 +179,23 @@ impl Game {
                     }
                 }
             }
+            Screen::NewWorld(o) => {
+                nav(&mut o.sel, NEW_WORLD_ROWS, key);
+                match (key, o.sel) {
+                    (Key::Escape, _) | (Key::Enter, 4) => next = Some(Screen::Main { sel: 0 }),
+                    (Key::Left, 0) => o.size_step = o.size_step.saturating_sub(1),
+                    (Key::Right, 0) => o.size_step = (o.size_step + 1).min(SIZES.len() - 1),
+                    (Key::Left, 1) => o.water_step = o.water_step.saturating_sub(1),
+                    (Key::Right, 1) => o.water_step = (o.water_step + 1).min(WATER_PCTS.len() - 1),
+                    (Key::Enter, 2) => o.seed = world::random_seed(),
+                    (Key::Backspace, 2) => o.seed >>= 4,
+                    (Key::Enter, 3) => {
+                        let world = World::generate(o.seed, o.size_step, o.water_step);
+                        next = Some(Screen::Play(Session::new(world)));
+                    }
+                    _ => {}
+                }
+            }
             Screen::Load { sel, saves } => {
                 nav(sel, saves.len().max(1), key);
                 match key {
@@ -142,11 +205,8 @@ impl Game {
                             match save::load(&entry.path) {
                                 Ok(d) => {
                                     message = Some(format!("Loaded world {}", d.world.id_string()));
-                                    next = Some(Screen::Play(Session {
-                                        world: d.world,
-                                        camera: d.camera,
-                                        paused: None,
-                                    }));
+                                    next =
+                                        Some(Screen::Play(Session::with_camera(d.world, d.camera)));
                                 }
                                 Err(e) => message = Some(format!("Load failed: {e}")),
                             }
@@ -199,6 +259,7 @@ impl Game {
                 let tpp = s.camera.tiles_per_pixel(self.view_h);
                 let down = -dy * tpp / s.camera.pitch.sin();
                 s.camera.pan_screen(-dx * tpp, down);
+                s.camera.clamp_to(s.world.size);
             }
             self.drag_from = Some((x, y));
         }
@@ -254,12 +315,20 @@ impl Game {
                 let down = h(Key::S, Key::Down) - h(Key::W, Key::Up);
                 let tilt = h(Key::PitchUp, Key::PitchUp) - h(Key::PitchDown, Key::PitchDown);
                 s.camera.pitch_by(tilt * dt);
-                let speed = 10.0 * dt / s.camera.zoom.max(0.5);
+                // Pan speed scales with how far out the camera is.
+                let speed = 0.4 * s.camera.distance() * dt;
                 if right != 0.0 || down != 0.0 {
                     let len = (right * right + down * down).sqrt();
                     s.camera.pan_screen(right / len * speed, down / len * speed);
+                    s.camera.clamp_to(s.world.size);
                 }
             }
+            // The look-at point rides the terrain (or the water surface) beneath it.
+            let ground = s
+                .world
+                .height_at(s.camera.x, s.camera.y)
+                .max(s.world.sea_level);
+            s.camera.focus_y += (ground - s.camera.focus_y) * (dt * 6.0).min(1.0);
         }
     }
 
@@ -270,6 +339,7 @@ impl Game {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         match &self.screen {
             Screen::Main { sel } => (0u8, *sel).hash(&mut h),
+            Screen::NewWorld(o) => (3u8, o.sel, o.size_step, o.water_step, o.seed).hash(&mut h),
             Screen::Load { sel, saves } => {
                 (1u8, *sel).hash(&mut h);
                 for e in saves.iter().take(12) {
@@ -320,6 +390,28 @@ impl Game {
                     DIM,
                 );
             }
+            Screen::NewWorld(o) => {
+                canvas.clear(BACKGROUND);
+                canvas.text_centered(cx, canvas.height as i32 / 6, "NEW WORLD", ui * 3, ACCENT);
+                let (label, tiles) = SIZES[o.size_step];
+                let bars =
+                    "=".repeat(o.water_step + 1) + &"-".repeat(WATER_PCTS.len() - o.water_step - 1);
+                let rows = [
+                    format!("SIZE  {label}  ({tiles} X {tiles})"),
+                    format!("WATER  {bars}  {}%", WATER_PCTS[o.water_step]),
+                    format!("SEED  {:016X}", o.seed),
+                    "GENERATE".to_string(),
+                    "BACK".to_string(),
+                ];
+                let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
+                menu(canvas, &refs, o.sel, canvas.height as i32 / 3, ui);
+                let hint = match o.sel {
+                    0 | 1 => "LEFT/RIGHT CHANGE   UP/DOWN MOVE   ESC BACK",
+                    2 => "TYPE HEX DIGITS   BACKSPACE DELETE   ENTER RANDOM",
+                    _ => "UP/DOWN MOVE   ENTER SELECT   ESC BACK",
+                };
+                canvas.text_centered(cx, canvas.height as i32 - line * 2, hint, ui, DIM);
+            }
             Screen::Load { sel, saves } => {
                 canvas.clear(BACKGROUND);
                 canvas.text_centered(cx, canvas.height as i32 / 6, "LOAD WORLD", ui * 3, ACCENT);
@@ -353,9 +445,16 @@ impl Game {
                     s.camera.pitch.to_degrees().round() as i32,
                     s.camera.zoom
                 );
-                canvas.text(line / 2, line / 2, &hud, ui * 2, TEXT);
+                canvas.text_shadowed(line / 2, line / 2, &hud, ui * 2, TEXT);
+                let info = format!(
+                    "SEED {:016X}   SIZE {}   WATER {}%",
+                    s.world.seed,
+                    s.world.size_label(),
+                    s.world.water_pct()
+                );
+                canvas.text_shadowed(line / 2, line / 2 + ui as i32 * 18, &info, ui * 2, TEXT);
                 let hint = "WASD MOVE   Q/E ROTATE   R/F TILT   +/- ZOOM   F5 SAVE   F11 FULLSCREEN   ESC MENU";
-                canvas.text(line / 2, canvas.height as i32 - line * 2, hint, ui, DIM);
+                canvas.text_shadowed(line / 2, canvas.height as i32 - line * 2, hint, ui, TEXT);
                 if let Some(sel) = s.paused {
                     let h = canvas.height as i32;
                     let (pw, ph) = (ui as i32 * 220, ui as i32 * 130);
@@ -367,7 +466,7 @@ impl Game {
         }
         let fps = format!("{} FPS", self.fps);
         let fps_x = canvas.width as i32 - font::text_width(&fps, ui * 2) as i32 - line / 2;
-        canvas.text(fps_x, line / 2, &fps, ui * 2, DIM);
+        canvas.text_shadowed(fps_x, line / 2, &fps, ui * 2, TEXT);
         if let Some((msg, _)) = &self.status {
             canvas.text_centered(cx, canvas.height as i32 - line * 4, msg, ui * 2, ACCENT);
         }
@@ -431,6 +530,52 @@ mod tests {
         assert_eq!(g.fps, 30);
     }
 
+    /// Presses a key and releases it.
+    fn tap(g: &mut Game, key: Key) {
+        g.key_down(key);
+        g.key_up(key);
+    }
+
+    #[test]
+    fn new_world_screen_sets_options_and_seed() {
+        let mut g = Game::new();
+        tap(&mut g, Key::Enter); // New World -> options (cursor starts on Generate)
+        assert!(g.scene().is_none(), "still choosing options");
+        tap(&mut g, Key::Up); // seed row (the cursor starts on Generate)
+        for _ in 0..3 {
+            tap(&mut g, Key::Backspace);
+        }
+        g.text_input("ab1");
+        g.text_input("xyz!"); // non-hex is ignored
+        tap(&mut g, Key::Up);
+        tap(&mut g, Key::Up); // size row
+        tap(&mut g, Key::Left);
+        tap(&mut g, Key::Left); // clamps at S
+        tap(&mut g, Key::Down);
+        tap(&mut g, Key::Right);
+        tap(&mut g, Key::Right); // water: 30 -> 50 -> 70
+        tap(&mut g, Key::Down);
+        tap(&mut g, Key::Down); // generate
+        tap(&mut g, Key::Enter);
+        let (world, _) = g.scene().expect("generated");
+        assert_eq!(world.size, 64);
+        assert_eq!(world.water_pct(), 70);
+        assert_eq!(
+            world.seed & 0xFFF,
+            0xAB1,
+            "typed hex lands in the low digits"
+        );
+    }
+
+    #[test]
+    fn same_options_regenerate_the_same_terrain() {
+        let a = World::generate(0xABC, 0, 2);
+        let b = World::generate(0xABC, 0, 2);
+        assert_ne!(a.id, b.id, "each world still gets its own id");
+        assert_eq!(a.sea_level, b.sea_level);
+        assert_eq!(a.height_at(31.5, 17.25), b.height_at(31.5, 17.25));
+    }
+
     #[test]
     fn menu_to_world_and_save_load() {
         let dir = std::env::temp_dir().join(format!("sim-test-{}", std::process::id()));
@@ -443,8 +588,10 @@ mod tests {
         g.draw(&mut canvas);
         assert!(lit(&canvas) > 0, "main menu draws");
 
-        g.key_down(Key::Enter); // New World
-        g.key_up(Key::Enter);
+        tap(&mut g, Key::Enter); // New World options
+        g.draw(&mut canvas);
+        assert!(lit(&canvas) > 0, "options screen draws");
+        tap(&mut g, Key::Enter); // Generate
         g.update(0.016);
         g.draw(&mut canvas);
         assert!(g.scene().is_some(), "world open");
@@ -472,6 +619,7 @@ mod tests {
 
         g.key_down(Key::Save);
         assert_eq!(save::list().len(), 1);
+        let saved_seed = g.scene().unwrap().0.seed;
 
         g.key_down(Key::Escape); // pause
         g.key_down(Key::Down);
@@ -482,12 +630,30 @@ mod tests {
         g.key_down(Key::Enter);
         g.key_down(Key::Enter); // load first save
         let (world, cam) = g.scene().expect("loaded world");
+        assert_eq!(world.seed, saved_seed, "the seed survives a save and load");
         assert_eq!(cam.rot_steps, 1);
         assert!(cam.pitch > DEFAULT_PITCH_FOR_TEST);
-        let _ = world;
 
         assert_eq!(g.key_down(Key::Escape), Command::None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn camera_stays_in_the_world_and_follows_terrain() {
+        let mut g = Game::new();
+        g.start_new_world();
+        g.key_down(Key::A);
+        for _ in 0..600 {
+            g.update(0.05);
+        }
+        let (world, cam) = g.scene().unwrap();
+        assert!(cam.x >= 0.0 && cam.x <= world.size as f32);
+        let ground = world.height_at(cam.x, cam.y).max(world.sea_level);
+        assert!(
+            (cam.focus_y - ground).abs() < 0.5,
+            "focus {} vs ground {ground}",
+            cam.focus_y
+        );
     }
 
     const DEFAULT_PITCH_FOR_TEST: f32 = crate::camera::DEFAULT_PITCH;

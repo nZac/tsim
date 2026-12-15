@@ -65,6 +65,13 @@ impl Canvas {
         }
     }
 
+    /// Text with a dark drop shadow, readable over any background.
+    pub fn text_shadowed(&mut self, x: i32, y: i32, text: &str, scale: usize, color: u32) {
+        let offset = scale as i32;
+        self.text(x + offset, y + offset, text, scale, 0x05070B);
+        self.text(x, y, text, scale, color);
+    }
+
     pub fn text_centered(&mut self, cx: i32, y: i32, text: &str, scale: usize, color: u32) {
         let w = font::text_width(text, scale) as i32;
         self.text(cx - w / 2, y, text, scale, color);

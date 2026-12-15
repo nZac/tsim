@@ -3,6 +3,7 @@
 
 use crate::camera::Camera;
 use crate::gfx::Canvas;
+use crate::math;
 use crate::mesh::{self, Vertex};
 use crate::world::World;
 use std::sync::Arc;
@@ -19,11 +20,19 @@ const SKY: wgpu::Color = wgpu::Color {
     a: 1.0,
 };
 
-struct SceneBuffers {
-    world_id: u32,
+/// One terrain chunk on the GPU, plus its optional water quad.
+struct Chunk {
     vertex: wgpu::Buffer,
     index: wgpu::Buffer,
     index_count: u32,
+    water: Option<wgpu::Buffer>,
+    min: [f32; 3],
+    max: [f32; 3],
+}
+
+struct SceneBuffers {
+    world_id: u32,
+    chunks: Vec<Chunk>,
 }
 
 struct Overlay {
@@ -41,6 +50,9 @@ pub struct Gpu {
     target_format: wgpu::TextureFormat,
 
     scene_pipeline: wgpu::RenderPipeline,
+    water_pipeline: wgpu::RenderPipeline,
+    /// Indices for a water quad (shared by every chunk).
+    water_index: wgpu::Buffer,
     globals: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
     depth: wgpu::TextureView,
@@ -147,6 +159,49 @@ impl Gpu {
             cache: None,
         });
 
+        // Water: same vertices, translucent, depth-tested but not depth-writing so the
+        // seabed shows through.
+        let water_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("water"),
+            layout: Some(&scene_layout),
+            vertex: wgpu::VertexState {
+                module: &scene_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &scene_shader,
+                entry_point: Some("fs_water"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let water_index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("water indices"),
+            contents: bytemuck::cast_slice(&[0u32, 1, 2, 0, 2, 3]),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
         // --- overlay pipeline ---
         let overlay_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("overlay layout"),
@@ -224,6 +279,8 @@ impl Gpu {
             config,
             target_format,
             scene_pipeline,
+            water_pipeline,
+            water_index,
             globals,
             globals_bind_group,
             depth,
@@ -255,26 +312,46 @@ impl Gpu {
         if self.scene.as_ref().is_some_and(|s| s.world_id == world.id) {
             return;
         }
-        let m = mesh::build_world(world);
-        let vertex = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("world vertices"),
-                contents: bytemuck::cast_slice(&m.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let index = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("world indices"),
-                contents: bytemuck::cast_slice(&m.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
+        let n = mesh::chunks_per_side(world);
+        let mut chunks = Vec::with_capacity((n * n) as usize);
+        for cz in 0..n {
+            for cx in 0..n {
+                let m = mesh::build_chunk(world, cx, cz);
+                let buffer = |label, contents: &[u8], usage| {
+                    self.device
+                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some(label),
+                            contents,
+                            usage,
+                        })
+                };
+                chunks.push(Chunk {
+                    vertex: buffer(
+                        "chunk vertices",
+                        bytemuck::cast_slice(&m.vertices),
+                        wgpu::BufferUsages::VERTEX,
+                    ),
+                    index: buffer(
+                        "chunk indices",
+                        bytemuck::cast_slice(&m.indices),
+                        wgpu::BufferUsages::INDEX,
+                    ),
+                    index_count: m.indices.len() as u32,
+                    water: m.water.map(|w| {
+                        buffer(
+                            "water vertices",
+                            bytemuck::cast_slice(&w),
+                            wgpu::BufferUsages::VERTEX,
+                        )
+                    }),
+                    min: m.min,
+                    max: m.max,
+                });
+            }
+        }
         self.scene = Some(SceneBuffers {
             world_id: world.id,
-            vertex,
-            index,
-            index_count: m.indices.len() as u32,
+            chunks,
         });
     }
 
@@ -290,12 +367,14 @@ impl Gpu {
             self.reconfigure(size.width, size.height);
         }
 
+        let mut frustum = None;
         if let Some((world, camera)) = scene {
             self.upload_scene(world);
             let aspect = self.config.width as f32 / self.config.height as f32;
             let vp = camera.view_proj(aspect);
             self.queue
                 .write_buffer(&self.globals, 0, bytemuck::cast_slice(&vp));
+            frustum = Some(math::frustum_planes(&vp));
         }
 
         if (ui_changed || self.overlay_stale)
@@ -374,12 +453,29 @@ impl Gpu {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            if let (Some(_), Some(s)) = (scene, &self.scene) {
+            if let (Some(planes), Some(s)) = (frustum, &self.scene) {
+                let visible: Vec<&Chunk> = s
+                    .chunks
+                    .iter()
+                    .filter(|c| math::aabb_in_frustum(&planes, c.min, c.max))
+                    .collect();
                 pass.set_pipeline(&self.scene_pipeline);
                 pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                pass.set_vertex_buffer(0, s.vertex.slice(..));
-                pass.set_index_buffer(s.index.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..s.index_count, 0, 0..1);
+                for c in &visible {
+                    pass.set_vertex_buffer(0, c.vertex.slice(..));
+                    pass.set_index_buffer(c.index.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..c.index_count, 0, 0..1);
+                }
+                // Water last: it blends over the opaque terrain.
+                pass.set_pipeline(&self.water_pipeline);
+                pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                pass.set_index_buffer(self.water_index.slice(..), wgpu::IndexFormat::Uint32);
+                for c in &visible {
+                    if let Some(w) = &c.water {
+                        pass.set_vertex_buffer(0, w.slice(..));
+                        pass.draw_indexed(0..6, 0, 0..1);
+                    }
+                }
             }
         }
         {

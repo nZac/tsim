@@ -9,7 +9,7 @@ use std::f32::consts::FRAC_PI_2;
 
 pub const FOV_Y: f32 = 0.785; // ~45 degrees
 pub const BASE_DISTANCE: f32 = 24.0;
-pub const MIN_ZOOM: f32 = 0.25;
+pub const MIN_ZOOM: f32 = 0.02;
 pub const MAX_ZOOM: f32 = 4.0;
 pub const MIN_PITCH: f32 = 0.15;
 pub const MAX_PITCH: f32 = 1.45;
@@ -20,6 +20,8 @@ pub struct Camera {
     /// Look-at point on the ground (X, Z in tiles).
     pub x: f32,
     pub y: f32,
+    /// Height of the look-at point above the ground plane (follows the terrain).
+    pub focus_y: f32,
     pub zoom: f32,
     /// Target yaw in quarter turns.
     pub rot_steps: i32,
@@ -35,6 +37,7 @@ impl Camera {
         Self {
             x: c,
             y: c,
+            focus_y: 0.0,
             zoom: 1.0,
             rot_steps: 0,
             angle: 0.0,
@@ -56,6 +59,12 @@ impl Camera {
 
     pub fn zoom_by(&mut self, factor: f32) {
         self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+    }
+
+    /// Keeps the look-at point inside a world of `size` tiles.
+    pub fn clamp_to(&mut self, size: u32) {
+        self.x = self.x.clamp(0.0, size as f32);
+        self.y = self.y.clamp(0.0, size as f32);
     }
 
     pub fn pitch_by(&mut self, delta: f32) {
@@ -84,12 +93,18 @@ impl Camera {
         let (sa, ca) = self.angle.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
         let d = self.distance();
-        [self.x + d * cp * sa, d * sp, self.y + d * cp * ca]
+        [
+            self.x + d * cp * sa,
+            self.focus_y + d * sp,
+            self.y + d * cp * ca,
+        ]
     }
 
     pub fn view_proj(&self, aspect: f32) -> Mat4 {
-        let view = math::look_at(self.eye(), [self.x, 0.0, self.y], [0.0, 1.0, 0.0]);
-        let proj = math::perspective(FOV_Y, aspect, 0.1, 500.0);
+        let view = math::look_at(self.eye(), [self.x, self.focus_y, self.y], [0.0, 1.0, 0.0]);
+        // Scale the clip planes with distance so depth precision holds from close-up to world view.
+        let d = self.distance();
+        let proj = math::perspective(FOV_Y, aspect, (d * 0.02).max(0.1), d * 2.0 + 3000.0);
         math::mul(&proj, &view)
     }
 
