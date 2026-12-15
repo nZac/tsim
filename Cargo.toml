@@ -12,6 +12,8 @@ bytemuck = { version = "1", features = ["derive"] }
 pollster = "1"
 fontdue = "0.9"
 resvg = { version = "0.51", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 
 [profile.dev]
 opt-level = 2

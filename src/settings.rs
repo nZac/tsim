@@ -1,9 +1,12 @@
-//! User settings: a small, shareable `key=value` text document (`settings.cfg`
-//! next to the saves). Every value is a whole-number percentage. Reading is
-//! forgiving so a shared file always loads: comments and unknown keys are
-//! ignored, missing keys keep their defaults, and out-of-range values are clamped.
+//! User settings: a small, shareable JSON document (`settings.json` next to the
+//! saves). Every value is a whole-number percentage. Reading is forgiving so a
+//! shared file always loads: unknown keys are ignored, missing keys keep their
+//! defaults, and out-of-range values are clamped.
 
 use crate::save;
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::HashMap;
 use std::fs;
 use std::hash::Hash;
 use std::io;
@@ -64,7 +67,7 @@ pub const FIELDS: [Field; 5] = [
     },
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
 pub struct Settings {
     /// Text in the debug drawer and the shortcuts tooltip.
     pub text_size: u32,
@@ -126,44 +129,48 @@ impl Settings {
         self.field(i) as f32 / 100.0
     }
 
+    /// The settings as a JSON object of whole-number percentages.
     pub fn encode(&self) -> String {
-        let mut out = format!(
-            "# Transportation Sim settings. Share this file or copy it into another\n\
-             # install's save folder as settings.cfg. Values are percentages;\n\
-             # unknown keys are ignored and missing keys use their defaults.\n\
-             version={VERSION}\n"
-        );
-        for (i, f) in FIELDS.iter().enumerate() {
-            out += &format!(
-                "# {}: {} to {}, default {}\n{}={}\n",
-                f.label.to_lowercase(),
-                f.min,
-                f.max,
-                f.default,
-                f.key,
-                self.field(i)
-            );
+        #[derive(Serialize)]
+        struct File<'a> {
+            version: u32,
+            #[serde(flatten)]
+            settings: &'a Settings,
         }
-        out
+        let file = File {
+            version: VERSION,
+            settings: self,
+        };
+        serde_json::to_string_pretty(&file).expect("settings are plain numbers") + "\n"
     }
 
-    /// Reads a settings document. Never fails: anything unreadable is skipped.
+    /// Reads a settings document. Never fails: anything unreadable is skipped, so
+    /// unknown keys are ignored, bad values keep their default and numbers are clamped.
     pub fn decode(text: &str) -> Self {
         let mut s = Self::default();
-        for line in text.lines() {
-            let line = line.trim();
-            if line.starts_with('#') {
-                continue;
+        let Ok(members) = serde_json::from_str::<HashMap<String, Value>>(text) else {
+            return s;
+        };
+        for (i, f) in FIELDS.iter().enumerate() {
+            if let Some(n) = members.get(f.key).and_then(Value::as_u64) {
+                *s.field_mut(i) = n.clamp(f.min as u64, f.max as u64) as u32;
             }
-            let Some((key, value)) = line.split_once('=') else {
+        }
+        s
+    }
+
+    /// Reads the old `key=value` format (`settings.cfg`), so earlier settings carry over.
+    fn decode_legacy(text: &str) -> Self {
+        let mut s = Self::default();
+        for line in text.lines() {
+            let Some((key, value)) = line.trim().split_once('=') else {
                 continue;
             };
-            let Ok(value) = value.trim().parse::<u32>() else {
-                continue;
-            };
-            if let Some(i) = FIELDS.iter().position(|f| f.key == key.trim()) {
-                let f = &FIELDS[i];
-                *s.field_mut(i) = value.clamp(f.min, f.max);
+            if let (Ok(value), Some(i)) = (
+                value.trim().parse::<u32>(),
+                FIELDS.iter().position(|f| f.key == key.trim()),
+            ) {
+                *s.field_mut(i) = value.clamp(FIELDS[i].min, FIELDS[i].max);
             }
         }
         s
@@ -172,13 +179,17 @@ impl Settings {
 
 /// Where the settings document lives.
 pub fn path() -> PathBuf {
-    save::dir().join("settings.cfg")
+    save::dir().join("settings.json")
 }
 
 /// Loads the settings, or the defaults if there is no readable file.
 pub fn load() -> Settings {
-    fs::read_to_string(path())
-        .map(|t| Settings::decode(&t))
+    if let Ok(text) = fs::read_to_string(path()) {
+        return Settings::decode(&text);
+    }
+    // No settings.json yet: carry over an old settings.cfg if there is one.
+    fs::read_to_string(path().with_extension("cfg"))
+        .map(|t| Settings::decode_legacy(&t))
         .unwrap_or_default()
 }
 
@@ -187,7 +198,7 @@ pub fn store(settings: &Settings) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("cfg.tmp");
+    let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, settings.encode())?;
     fs::rename(&tmp, &path)
 }
@@ -207,12 +218,23 @@ mod tests {
     #[test]
     fn decoding_is_forgiving() {
         let s = Settings::decode(
-            "# hi\nversion=9\nunknown=5\ntext_size=9999\nbutton_size=abc\npanel_opacity = 60\nnonsense\n",
+            r#"{ "version": 9, "unknown": 5, "text_size": 9999, "button_size": "abc",
+                "panel_opacity" : 60, "button_opacity": 1.5, "nested": { "outline_width": 7 } }"#,
         );
         assert_eq!(s.text_size, FIELDS[0].max, "clamped");
         assert_eq!(s.button_size, FIELDS[1].default, "bad number skipped");
         assert_eq!(s.panel_opacity, 60);
+        assert_eq!(s.button_opacity, FIELDS[2].default, "fractions skipped");
+        assert_eq!(s.outline_width, FIELDS[4].default, "nested keys ignored");
         assert_eq!(Settings::decode(""), Settings::default());
+        assert_eq!(Settings::decode("{ not json"), Settings::default());
+    }
+
+    #[test]
+    fn old_cfg_files_still_load() {
+        let s = Settings::decode_legacy("# hi\nversion=1\ntext_size=150\nbutton_size=abc\n");
+        assert_eq!(s.text_size, 150);
+        assert_eq!(s.button_size, FIELDS[1].default);
     }
 
     #[test]

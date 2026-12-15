@@ -2,7 +2,7 @@
 
 A walk through the codebase in the order the data flows. Everything is
 written from scratch; the only dependencies are `winit` (window and input),
-`wgpu` (talk to the GPU), `fontdue` (font rasterizer), `resvg` (SVG icons), and `bytemuck`/`pollster` (small helpers).
+`wgpu` (talk to the GPU), `fontdue` (font rasterizer), `resvg` (SVG icons), `serde`/`serde_json` (settings file), and `bytemuck`/`pollster` (small helpers).
 
 ## Setup
 
@@ -31,7 +31,7 @@ draws the 3D scene, then alpha-blends the canvas over it.
 | `render/mesh.rs` | Builds terrain in 32x32-tile chunks (vertex colours and normals from heights) plus a water quad per chunk. |
 | `render/gpu.rs` | wgpu setup: terrain pipeline, water pipeline (translucent), overlay pipeline; culls chunks against the view frustum. |
 | `render/*.wgsl` | Lit flat-colour shader; fullscreen overlay shader. |
-| `settings.rs` | Shareable `settings.cfg` (`key=value`, percentages, forgiving to read); the field table drives the Settings page. |
+| `settings.rs` | Shareable `settings.json` (flat JSON object of percentages, forgiving to read; reads an old `settings.cfg` once); the field table drives the Settings page. |
 | `ui/icons.rs` | Lucide SVGs (`assets/icons`, ISC) rasterized with `resvg` at the needed size, cached as tintable masks. |
 | `ui/gfx.rs`   | `Canvas`: ARGB pixel buffer, rect and text drawing for the UI.     |
 | `ui/font.rs`  | Text via `fontdue`: embedded Noto Sans (`assets/fonts`, SIL OFL), glyphs cached per size. |
