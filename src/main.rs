@@ -164,7 +164,7 @@ fn main() {
         game.start_new_world();
     }
     let event_loop = EventLoop::new().expect("failed to create event loop");
-    event_loop.set_control_flow(ControlFlow::Poll);
+    event_loop.set_control_flow(ControlFlow::Wait);
     let mut app = App {
         gpu: None,
         game,
