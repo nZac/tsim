@@ -1,0 +1,221 @@
+use super::*;
+
+fn lit(canvas: &Canvas) -> usize {
+    canvas.pixels.iter().filter(|&&p| p != 0).count()
+}
+
+fn angle(g: &Game) -> f32 {
+    g.scene().expect("a world is open").1.angle
+}
+
+#[test]
+fn fps_tracks_frame_rate() {
+    let mut g = Game::new();
+    for _ in 0..120 {
+        g.update(1.0 / 60.0);
+    }
+    assert_eq!(g.fps, 60);
+    for _ in 0..60 {
+        g.update(1.0 / 30.0);
+    }
+    assert_eq!(g.fps, 30);
+}
+
+/// Presses a key and releases it.
+fn tap(g: &mut Game, key: Key) {
+    g.key_down(key);
+    g.key_up(key);
+}
+
+#[test]
+fn corner_buttons_toggle_drawer_and_help() {
+    let mut g = Game::new();
+    g.start_new_world();
+    g.set_view(1280.0, 720.0);
+    let l = Layout::new(1280.0, 720.0, &Settings::default());
+    let click = |g: &mut Game, b: UiButton| {
+        let (x, y) = l.center(b);
+        g.mouse_move(x as f32, y as f32);
+        g.mouse_button(true);
+        g.mouse_button(false);
+    };
+    let open = |g: &Game| match &g.screen {
+        Screen::Play(s) => (s.debug_open, s.help_open),
+        _ => unreachable!(),
+    };
+    assert_eq!(open(&g), (false, false));
+    click(&mut g, UiButton::Debug);
+    assert_eq!(open(&g), (true, false));
+    click(&mut g, UiButton::Help);
+    assert_eq!(open(&g), (true, true));
+    let mut canvas = Canvas::new(1280, 720);
+    g.update(0.016);
+    g.draw(&mut canvas);
+    assert!(lit(&canvas) > 0);
+    assert_eq!(g.hover(), None, "no tile hover over a button");
+    click(&mut g, UiButton::Debug);
+    click(&mut g, UiButton::Help);
+    assert_eq!(open(&g), (false, false));
+}
+
+#[test]
+fn settings_page_edits_and_returns_to_the_pause_menu() {
+    let mut g = Game::new();
+    g.start_new_world();
+    tap(&mut g, Key::Escape);
+    tap(&mut g, Key::Down);
+    tap(&mut g, Key::Down); // Settings
+    tap(&mut g, Key::Enter);
+    assert!(matches!(g.screen, Screen::Settings { .. }));
+    assert!(g.scene().is_some(), "the world stays visible behind it");
+    let before = g.settings.text_size;
+    tap(&mut g, Key::Right); // first row: text size
+    assert!(g.settings.text_size > before);
+    let mut canvas = Canvas::new(1280, 720);
+    g.draw(&mut canvas);
+    assert!(lit(&canvas) > 0);
+    tap(&mut g, Key::Up); // wraps to Back
+    tap(&mut g, Key::Up); // Reset
+    tap(&mut g, Key::Enter);
+    assert_eq!(g.settings, Settings::default());
+    tap(&mut g, Key::Escape);
+    match &g.screen {
+        Screen::Play(s) => assert_eq!(s.paused, Some(2), "back on the pause menu"),
+        _ => panic!("expected the world"),
+    }
+}
+
+#[test]
+fn settings_open_from_the_main_menu() {
+    let mut g = Game::new();
+    tap(&mut g, Key::Down);
+    tap(&mut g, Key::Down);
+    tap(&mut g, Key::Enter);
+    assert!(matches!(g.screen, Screen::Settings { .. }));
+    assert!(g.scene().is_none());
+    tap(&mut g, Key::Escape);
+    assert!(matches!(g.screen, Screen::Main { .. }));
+}
+
+#[test]
+fn new_world_screen_sets_options_and_seed() {
+    let mut g = Game::new();
+    tap(&mut g, Key::Enter); // New World -> options (cursor starts on Generate)
+    assert!(g.scene().is_none(), "still choosing options");
+    tap(&mut g, Key::Up); // seed row (the cursor starts on Generate)
+    for _ in 0..3 {
+        tap(&mut g, Key::Backspace);
+    }
+    g.text_input("ab1");
+    g.text_input("xyz!"); // non-hex is ignored
+    tap(&mut g, Key::Up);
+    tap(&mut g, Key::Up); // size row
+    tap(&mut g, Key::Left);
+    tap(&mut g, Key::Left); // clamps at S
+    tap(&mut g, Key::Down);
+    tap(&mut g, Key::Right);
+    tap(&mut g, Key::Right); // water: 30 -> 50 -> 70
+    tap(&mut g, Key::Down);
+    tap(&mut g, Key::Down); // generate
+    tap(&mut g, Key::Enter);
+    let (world, _) = g.scene().expect("generated");
+    assert_eq!(world.size, 64);
+    assert_eq!(world.water_pct(), 70);
+    assert_eq!(
+        world.seed & 0xFFF,
+        0xAB1,
+        "typed hex lands in the low digits"
+    );
+}
+
+#[test]
+fn same_options_regenerate_the_same_terrain() {
+    let a = World::generate(0xABC, 0, 2);
+    let b = World::generate(0xABC, 0, 2);
+    assert_ne!(a.id, b.id, "each world still gets its own id");
+    assert_eq!(a.sea_level, b.sea_level);
+    assert_eq!(a.height_at(31.5, 17.25), b.height_at(31.5, 17.25));
+}
+
+#[test]
+fn menu_to_world_and_save_load() {
+    let dir = std::env::temp_dir().join(format!("sim-test-{}", std::process::id()));
+    // SAFETY: only this test touches SIM_SAVE_DIR.
+    unsafe { std::env::set_var("SIM_SAVE_DIR", &dir) };
+
+    let mut canvas = Canvas::new(1280, 720);
+    let mut g = Game::new();
+    assert!(g.scene().is_none(), "no 3D scene on the main menu");
+    g.draw(&mut canvas);
+    assert!(lit(&canvas) > 0, "main menu draws");
+
+    tap(&mut g, Key::Enter); // New World options
+    g.draw(&mut canvas);
+    assert!(lit(&canvas) > 0, "options screen draws");
+    tap(&mut g, Key::Enter); // Generate
+    g.update(0.016);
+    g.draw(&mut canvas);
+    assert!(g.scene().is_some(), "world open");
+    let hud = lit(&canvas);
+    assert!(
+        hud > 0 && hud < canvas.pixels.len() / 4,
+        "play overlay is mostly transparent"
+    );
+
+    let start = angle(&g);
+    g.key_down(Key::E); // rotate
+    for _ in 0..60 {
+        g.update(0.016);
+    }
+    assert!(angle(&g) > start + 1.0, "camera yaw animates");
+
+    g.key_down(Key::PitchUp);
+    let pitch = g.scene().unwrap().1.pitch;
+    g.update(0.1);
+    assert!(
+        g.scene().unwrap().1.pitch > pitch,
+        "holding R tilts the camera up"
+    );
+    g.key_up(Key::PitchUp);
+
+    g.key_down(Key::Save);
+    assert_eq!(save::list().len(), 1);
+    let saved_seed = g.scene().unwrap().0.seed;
+
+    g.key_down(Key::Escape); // pause
+    g.key_down(Key::Down);
+    g.key_down(Key::Down);
+    g.key_down(Key::Down); // Main Menu
+    g.key_down(Key::Enter);
+    assert!(g.scene().is_none());
+    g.key_down(Key::Down); // Load World
+    g.key_down(Key::Enter);
+    g.key_down(Key::Enter); // load first save
+    let (world, cam) = g.scene().expect("loaded world");
+    assert_eq!(world.seed, saved_seed, "the seed survives a save and load");
+    assert_eq!(cam.rot_steps, 1);
+    assert!(cam.pitch > DEFAULT_PITCH_FOR_TEST);
+
+    assert_eq!(g.key_down(Key::Escape), Command::None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn camera_stays_in_the_world_and_follows_terrain() {
+    let mut g = Game::new();
+    g.start_new_world();
+    g.key_down(Key::A);
+    for _ in 0..600 {
+        g.update(0.05);
+    }
+    let (world, cam) = g.scene().unwrap();
+    assert!(cam.x >= 0.0 && cam.x <= world.size as f32);
+    let ground = world.height_at(cam.x, cam.y).max(world.sea_level);
+    assert!(
+        (cam.focus_y - ground).abs() < 0.5,
+        "focus {} vs ground {ground}",
+        cam.focus_y
+    );
+}
+
+const DEFAULT_PITCH_FOR_TEST: f32 = crate::render::camera::DEFAULT_PITCH;

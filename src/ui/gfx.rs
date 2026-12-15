@@ -2,8 +2,8 @@
 //! few drawing primitives the game needs. Drawn colours are given as 0xRRGGBB and
 //! made opaque; `clear(0)` gives a fully transparent canvas to overlay on the 3D view.
 
-use crate::font;
-use crate::icons::{self, Icon};
+use crate::ui::font;
+use crate::ui::icons::{self, Icon};
 
 const OPAQUE: u32 = 0xFF00_0000;
 

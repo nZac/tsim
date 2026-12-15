@@ -16,8 +16,8 @@ pub enum Icon {
 impl Icon {
     fn svg(self) -> &'static str {
         match self {
-            Icon::Bug => include_str!("../assets/icons/bug.svg"),
-            Icon::Help => include_str!("../assets/icons/circle-question-mark.svg"),
+            Icon::Bug => include_str!("../../assets/icons/bug.svg"),
+            Icon::Help => include_str!("../../assets/icons/circle-question-mark.svg"),
         }
     }
 }

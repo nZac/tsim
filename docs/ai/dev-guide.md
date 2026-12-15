@@ -12,8 +12,8 @@ then `cargo run`, `cargo test`.
 ## Architecture
 
 ```
-winit event ──> main.rs ──> game.rs ──UI──> gfx.rs Canvas ──┐
- (keys, mouse)   App       Game state                       ├─> gpu.rs ──> window
+winit event ──> main.rs ──> game/    ──UI──> ui/gfx.rs Canvas ──┐
+ (keys, mouse)   App       Game state                       ├─> render/gpu.rs ──> window
                               └──scene (World, Camera)──────┘   (wgpu)
 ```
 
@@ -24,17 +24,17 @@ draws the 3D scene, then alpha-blends the canvas over it.
 | File          | Job                                                                |
 |---------------|--------------------------------------------------------------------|
 | `main.rs`     | Window, event loop, fullscreen, maps winit events to `game::Key`.  |
-| `game.rs`     | Screens (main menu, load list, play, pause) and input. No windowing or GPU code, so it is unit-testable. |
-| `camera.rs`   | Orbit camera: ground target, yaw, pitch, zoom; view-projection.    |
-| `math.rs`     | Tiny Mat4/Vec3 helpers (perspective, look_at, mul, frustum culling). |
+| `game/`       | Screens (main menu, load list, play, pause). No windowing or GPU code, so it is unit-testable. `mod.rs` state and update, `input.rs` keys and mouse, `ui.rs` layout and drawing, `tests.rs`. |
+| `render/camera.rs` | Orbit camera: ground target, yaw, pitch, zoom; view-projection.    |
+| `render/math.rs` | Tiny Mat4/Vec3 helpers (perspective, look_at, mul, frustum culling). |
 | `world.rs`    | World model and terrain generation: seeded fractal noise, exact water share via a sea-level quantile. |
-| `mesh.rs`     | Builds terrain in 32x32-tile chunks (vertex colours and normals from heights) plus a water quad per chunk. |
-| `gpu.rs`      | wgpu setup: terrain pipeline, water pipeline (translucent), overlay pipeline; culls chunks against the view frustum. |
-| `shader.wgsl` / `overlay.wgsl` | Lit flat-colour shader; fullscreen overlay shader. |
+| `render/mesh.rs` | Builds terrain in 32x32-tile chunks (vertex colours and normals from heights) plus a water quad per chunk. |
+| `render/gpu.rs` | wgpu setup: terrain pipeline, water pipeline (translucent), overlay pipeline; culls chunks against the view frustum. |
+| `render/*.wgsl` | Lit flat-colour shader; fullscreen overlay shader. |
 | `settings.rs` | Shareable `settings.cfg` (`key=value`, percentages, forgiving to read); the field table drives the Settings page. |
-| `icons.rs`    | Lucide SVGs (`assets/icons`, ISC) rasterized with `resvg` at the needed size, cached as tintable masks. |
-| `gfx.rs`      | `Canvas`: ARGB pixel buffer, rect and text drawing for the UI.     |
-| `font.rs`     | Text via `fontdue`: embedded Noto Sans (`assets/fonts`, SIL OFL), glyphs cached per size. |
+| `ui/icons.rs` | Lucide SVGs (`assets/icons`, ISC) rasterized with `resvg` at the needed size, cached as tintable masks. |
+| `ui/gfx.rs`   | `Canvas`: ARGB pixel buffer, rect and text drawing for the UI.     |
+| `ui/font.rs`  | Text via `fontdue`: embedded Noto Sans (`assets/fonts`, SIL OFL), glyphs cached per size. |
 | `save.rs`     | `key=value` save files (version 3; reads 1 and 2), atomic write.   |
 
 ## Key ideas
@@ -76,7 +76,7 @@ widened in proportion to the camera distance so it stays visible at any zoom.
 through a non-sRGB view so the GPU does not encode them a second time.
 
 **Headless testing.** `Game` takes keys and exposes state without a window, so
-the menu → world → rotate → save → load flow is tested in `game.rs`. The
+the menu → world → rotate → save → load flow is tested in `game/tests.rs`. The
 camera maths and mesh are tested without a GPU. `--new-world` skips the menu
 for manual runs.
 
@@ -88,14 +88,14 @@ crash cannot corrupt an existing save.
 - **A new setting**: add a `Field` to `FIELDS` and a matching struct field and
   `field`/`field_mut` arm in `settings.rs`. The Settings page and the file
   pick it up; read it where needed (`Settings::frac`).
-- **A new screen**: add a `Screen` variant in `game.rs`, handle it in
+- **A new screen**: add a `Screen` variant in `game/mod.rs`, handle it in
   `key_down` and `draw`.
 - **A new save field**: bump `VERSION` in `save.rs` and handle the old one in
   `decode`.
-- **Rendering new things**: add geometry in `mesh.rs`; UI goes through the
+- **Rendering new things**: add geometry in `render/mesh.rs`; UI goes through the
   `Canvas` primitives.
 - **A new world setting**: add it to `World::generate_with_id`, the new-world
-  screen in `game.rs`, and `save.rs` (bump `VERSION`, keep old saves loading).
+  screen in `game/`, and `save.rs` (bump `VERSION`, keep old saves loading).
 
 ## CI and releases
 

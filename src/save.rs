@@ -1,6 +1,6 @@
 //! Saving and loading worlds as simple `key=value` text files.
 
-use crate::camera::Camera;
+use crate::render::camera::Camera;
 use crate::world::World;
 use std::fs;
 use std::io;
@@ -85,13 +85,17 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
     let mut camera = Camera::centered(world.size);
     camera.x = parse("cam_x", get("cam_x")?)?;
     camera.y = parse("cam_y", get("cam_y")?)?;
-    camera.zoom =
-        parse::<f32>("zoom", get("zoom")?)?.clamp(crate::camera::MIN_ZOOM, crate::camera::MAX_ZOOM);
+    camera.zoom = parse::<f32>("zoom", get("zoom")?)?.clamp(
+        crate::render::camera::MIN_ZOOM,
+        crate::render::camera::MAX_ZOOM,
+    );
     camera.rot_steps = parse("rot", get("rot")?)?;
     // Version 1 saves (the 2D build) have no pitch.
     if let Ok(p) = get("pitch") {
-        camera.pitch =
-            parse::<f32>("pitch", p)?.clamp(crate::camera::MIN_PITCH, crate::camera::MAX_PITCH);
+        camera.pitch = parse::<f32>("pitch", p)?.clamp(
+            crate::render::camera::MIN_PITCH,
+            crate::render::camera::MAX_PITCH,
+        );
     }
     camera.angle = camera.target_angle();
     camera.clamp_to(world.size);
@@ -176,7 +180,7 @@ mod tests {
         let v1 = "version=1\nid=7\nseed=9\nsize=32\ncam_x=1\ncam_y=2\nzoom=1\nrot=2\n";
         let d = decode(v1).unwrap();
         assert_eq!(d.camera.rot_steps, 2);
-        assert_eq!(d.camera.pitch, crate::camera::DEFAULT_PITCH);
+        assert_eq!(d.camera.pitch, crate::render::camera::DEFAULT_PITCH);
     }
 
     #[test]

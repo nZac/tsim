@@ -1,19 +1,14 @@
-mod camera;
-mod font;
 mod game;
-mod gfx;
-mod gpu;
-mod icons;
-mod math;
-mod mesh;
+mod render;
 mod save;
 mod settings;
+mod ui;
 mod world;
 
 use game::{Command, Game, Key};
-use gfx::Canvas;
 use std::sync::Arc;
 use std::time::Instant;
+use ui::gfx::Canvas;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -22,7 +17,7 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 struct App {
-    gpu: Option<gpu::Gpu>,
+    gpu: Option<render::gpu::Gpu>,
     game: Game,
     canvas: Canvas,
     /// UI state and canvas size at the last draw; the UI is redrawn only when it changes.
@@ -117,7 +112,7 @@ impl ApplicationHandler for App {
                 .create_window(attrs)
                 .expect("failed to create window"),
         );
-        let gpu = gpu::Gpu::new(window.clone(), event_loop.owned_display_handle());
+        let gpu = render::gpu::Gpu::new(window.clone(), event_loop.owned_display_handle());
         window.request_redraw();
         self.last = Instant::now();
         self.gpu = Some(gpu);

@@ -1,10 +1,10 @@
 //! wgpu renderer: draws the 3D scene, then alpha-blends the CPU-drawn 2D
 //! canvas (menus, HUD) over it.
 
-use crate::camera::Camera;
-use crate::gfx::Canvas;
-use crate::math;
-use crate::mesh::{self, Vertex};
+use crate::render::camera::Camera;
+use crate::render::math;
+use crate::render::mesh::{self, Vertex};
+use crate::ui::gfx::Canvas;
 use crate::world::World;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;

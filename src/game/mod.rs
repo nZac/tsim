@@ -1,0 +1,361 @@
+//! Game state and logic, independent of the windowing layer so it can be tested headless.
+
+use crate::render::camera::Camera;
+use crate::save::{self, SaveData, SaveEntry};
+use crate::settings::{self, FIELDS, Settings};
+use crate::ui::font;
+use crate::ui::gfx::{Canvas, shade};
+use crate::ui::icons::Icon;
+use crate::world::{self, DEFAULT_SIZE_STEP, DEFAULT_WATER_STEP, SIZES, WATER_PCTS, World};
+use std::collections::HashSet;
+
+mod input;
+#[cfg(test)]
+mod tests;
+mod ui;
+
+use ui::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    W,
+    A,
+    S,
+    D,
+    Q,
+    E,
+    Plus,
+    Minus,
+    PitchUp,
+    PitchDown,
+    Enter,
+    Escape,
+    Backspace,
+    Save,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Command {
+    None,
+    Quit,
+    ToggleFullscreen,
+}
+
+struct Session {
+    world: World,
+    camera: Camera,
+    /// `Some(selection)` while the pause menu is open.
+    paused: Option<usize>,
+    /// The tile under the mouse cursor, if any.
+    hover: Option<(u32, u32)>,
+    /// The debug drawer on the right is open.
+    debug_open: bool,
+    /// The keyboard-shortcuts tooltip is open.
+    help_open: bool,
+}
+
+impl Session {
+    /// Opens a world with the camera centred on it.
+    fn new(world: World) -> Self {
+        let mut camera = Camera::centered(world.size);
+        camera.zoom = 0.4; // start far enough out to see the shape of the land
+        (camera.x, camera.y) = world.land_near_centre();
+        Self::with_camera(world, camera)
+    }
+
+    fn with_camera(world: World, mut camera: Camera) -> Self {
+        camera.focus_y = world.height_at(camera.x, camera.y).max(world.sea_level);
+        Self {
+            world,
+            camera,
+            paused: None,
+            hover: None,
+            debug_open: false,
+            help_open: false,
+        }
+    }
+}
+
+/// Choices on the new-world screen.
+struct NewWorldOpts {
+    sel: usize,
+    size_step: usize,
+    water_step: usize,
+    seed: u64,
+}
+
+impl NewWorldOpts {
+    fn new() -> Self {
+        Self {
+            sel: 3, // Generate
+            size_step: DEFAULT_SIZE_STEP,
+            water_step: DEFAULT_WATER_STEP,
+            seed: world::random_seed(),
+        }
+    }
+}
+
+const NEW_WORLD_ROWS: usize = 5; // size, water, seed, generate, back
+
+enum Screen {
+    Main {
+        sel: usize,
+    },
+    NewWorld(NewWorldOpts),
+    Load {
+        sel: usize,
+        saves: Vec<SaveEntry>,
+    },
+    Play(Session),
+    /// The settings page; `back` is the screen to return to (and, over a world, the
+    /// scene drawn behind it so changes can be seen live).
+    Settings {
+        sel: usize,
+        back: Box<Screen>,
+    },
+}
+
+const MAIN_ITEMS: [&str; 5] = [
+    "New World",
+    "Load World",
+    "Settings",
+    "Toggle Fullscreen",
+    "Quit",
+];
+const PAUSE_ITEMS: [&str; 5] = ["Resume", "Save", "Settings", "Main Menu", "Quit"];
+/// Settings rows: one per field, then reset and back.
+const SETTINGS_ROWS: usize = FIELDS.len() + 2;
+
+/// The round buttons in the bottom corners while a world is open.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum UiButton {
+    Debug,
+    Help,
+}
+
+pub struct Game {
+    screen: Screen,
+    held: HashSet<Key>,
+    status: Option<(String, f32)>,
+    drag_from: Option<(f32, f32)>,
+    mouse: (f32, f32),
+    view_w: f32,
+    view_h: f32,
+    mouse_in: bool,
+    fps: u32,
+    fps_time: f32,
+    fps_frames: u32,
+    settings: Settings,
+    /// Write settings changes to disk (off in tests).
+    persist: bool,
+}
+
+impl Game {
+    pub fn new() -> Self {
+        Self {
+            screen: Screen::Main { sel: 0 },
+            held: HashSet::new(),
+            status: None,
+            drag_from: None,
+            mouse: (0.0, 0.0),
+            view_w: 1280.0,
+            view_h: 720.0,
+            mouse_in: false,
+            fps: 0,
+            fps_time: 0.0,
+            fps_frames: 0,
+            settings: Settings::default(),
+            persist: false,
+        }
+    }
+
+    /// Loads the settings document and keeps it up to date from now on.
+    pub fn load_settings(&mut self) {
+        self.settings = settings::load();
+        self.persist = true;
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    fn settings_changed(&mut self) {
+        if self.persist
+            && let Err(e) = settings::store(&self.settings)
+        {
+            self.say(format!("COULD NOT SAVE SETTINGS: {e}"));
+        }
+    }
+
+    /// The open world, also while the settings page is on top of it.
+    fn session(&self) -> Option<&Session> {
+        match &self.screen {
+            Screen::Play(s) => Some(s),
+            Screen::Settings { back, .. } => match &**back {
+                Screen::Play(s) => Some(s),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Skips the menu and opens a world with the given settings (`--new-world`).
+    pub fn start_world(&mut self, seed: u64, size_step: usize, water_step: usize) {
+        let world = World::generate(seed, size_step, water_step);
+        self.screen = Screen::Play(Session::new(world));
+    }
+
+    /// Skips the menu and opens a fresh default world.
+    #[cfg(test)]
+    pub fn start_new_world(&mut self) {
+        self.start_world(world::random_seed(), DEFAULT_SIZE_STEP, DEFAULT_WATER_STEP);
+    }
+
+    /// Typed text; only the seed field on the new-world screen listens (hex digits).
+    pub fn text_input(&mut self, text: &str) {
+        if let Screen::NewWorld(o) = &mut self.screen
+            && o.sel == 2
+        {
+            for d in text.chars().filter_map(|c| c.to_digit(16)) {
+                o.seed = (o.seed << 4) | d as u64;
+            }
+        }
+    }
+
+    fn say(&mut self, msg: impl Into<String>) {
+        self.status = Some((msg.into(), 3.0));
+    }
+
+    /// Tells the game the drawable size in pixels.
+    pub fn set_view(&mut self, width: f32, height: f32) {
+        self.view_w = width;
+        self.view_h = height;
+    }
+
+    /// The mouse left the window, so nothing is hovered.
+    /// The tile under the cursor, if a world is open and the cursor is over it.
+    pub fn hover(&self) -> Option<(u32, u32)> {
+        match &self.screen {
+            Screen::Play(s) => s.hover,
+            _ => None,
+        }
+    }
+
+    /// The 3D scene to render beneath the UI, if a world is open.
+    pub fn scene(&self) -> Option<(&World, &Camera)> {
+        self.session().map(|s| (&s.world, &s.camera))
+    }
+
+    pub fn update(&mut self, dt: f32) {
+        // Frames per second, averaged over half-second windows.
+        self.fps_time += dt;
+        self.fps_frames += 1;
+        if self.fps_time >= 0.5 {
+            self.fps = (self.fps_frames as f32 / self.fps_time).round() as u32;
+            self.fps_time = 0.0;
+            self.fps_frames = 0;
+        }
+        if let Some((_, t)) = &mut self.status {
+            *t -= dt;
+            if *t <= 0.0 {
+                self.status = None;
+            }
+        }
+        let (mouse, view_w, view_h) = (self.mouse, self.view_w, self.view_h);
+        let mouse_in = self.mouse_in && !self.over_ui(mouse.0, mouse.1);
+        if let Screen::Play(s) = &mut self.screen {
+            s.camera.update(dt);
+            if s.paused.is_none() {
+                let h = |a: Key, b: Key| {
+                    (self.held.contains(&a) || self.held.contains(&b)) as i32 as f32
+                };
+                let right = h(Key::D, Key::Right) - h(Key::A, Key::Left);
+                let down = h(Key::S, Key::Down) - h(Key::W, Key::Up);
+                let tilt = h(Key::PitchUp, Key::PitchUp) - h(Key::PitchDown, Key::PitchDown);
+                s.camera.pitch_by(tilt * dt);
+                // Pan speed scales with how far out the camera is.
+                let speed = 0.4 * s.camera.distance() * dt;
+                if right != 0.0 || down != 0.0 {
+                    let len = (right * right + down * down).sqrt();
+                    s.camera.pan_screen(right / len * speed, down / len * speed);
+                    s.camera.clamp_to(s.world.size);
+                }
+            }
+            // The look-at point rides the terrain (or the water surface) beneath it.
+            let ground = s
+                .world
+                .height_at(s.camera.x, s.camera.y)
+                .max(s.world.sea_level);
+            s.camera.focus_y += (ground - s.camera.focus_y) * (dt * 6.0).min(1.0);
+
+            // Cast a ray through the cursor to find the tile under it.
+            s.hover = if mouse_in && s.paused.is_none() && view_w > 0.0 && view_h > 0.0 {
+                let ndc = (2.0 * mouse.0 / view_w - 1.0, 1.0 - 2.0 * mouse.1 / view_h);
+                let (origin, dir) = s.camera.ray(ndc.0, ndc.1, view_w / view_h);
+                let reach = s.camera.distance() * 3.0 + s.world.size as f32 * 1.5;
+                s.world
+                    .raycast(origin, dir, reach)
+                    .map(|p| s.world.tile_at(p[0], p[2]))
+            } else {
+                None
+            };
+        }
+    }
+
+    /// A hash of everything `draw` depends on, so callers can skip redrawing an
+    /// unchanged UI. Must include every value that influences the picture.
+    pub fn ui_state(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        match &self.screen {
+            Screen::Main { sel } => (0u8, *sel).hash(&mut h),
+            Screen::NewWorld(o) => (3u8, o.sel, o.size_step, o.water_step, o.seed).hash(&mut h),
+            Screen::Load { sel, saves } => {
+                (1u8, *sel).hash(&mut h);
+                for e in saves.iter().take(12) {
+                    e.id.hash(&mut h);
+                }
+            }
+            Screen::Settings { sel, back } => {
+                (4u8, *sel, matches!(**back, Screen::Play(_))).hash(&mut h)
+            }
+            Screen::Play(s) => (
+                2u8,
+                s.world.id,
+                s.camera.rot_steps.rem_euclid(4),
+                s.camera.pitch.to_degrees().round() as i32,
+                (s.camera.zoom * 100.0).round() as i32,
+                s.paused,
+                s.hover,
+                s.debug_open,
+                s.help_open,
+            )
+                .hash(&mut h),
+        }
+        self.status.as_ref().map(|(m, _)| m).hash(&mut h);
+        self.fps.hash(&mut h);
+        self.settings.hash(&mut h);
+        if let Screen::Play(s) = &self.screen {
+            self.button_at(self.mouse.0, self.mouse.1).hash(&mut h);
+            if s.debug_open {
+                ((s.camera.x * 10.0) as i32, (s.camera.y * 10.0) as i32).hash(&mut h);
+            }
+        }
+        h.finish()
+    }
+}
+
+fn save_session(s: &Session) -> String {
+    let data = SaveData {
+        world: s.world.clone(),
+        camera: s.camera.clone(),
+    };
+    match save::save(&data) {
+        Ok(_) => format!("Saved world {}", s.world.id_string()),
+        Err(e) => format!("Save failed: {e}"),
+    }
+}

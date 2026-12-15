@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-const FONT_DATA: &[u8] = include_bytes!("../assets/fonts/NotoSans-Regular.ttf");
+const FONT_DATA: &[u8] = include_bytes!("../../assets/fonts/NotoSans-Regular.ttf");
 
 /// Font size in pixels per em for a UI scale (capitals are ~0.714 em tall).
 const PX_PER_SCALE: f32 = 10.0;

@@ -4,7 +4,7 @@
 //! World axes: X and Z are the ground plane (tile coordinates), Y is up.
 //! `x`/`y` below are the ground point as (X, Z).
 
-use crate::math::{self, Mat4};
+use crate::render::math::{self, Mat4};
 use std::f32::consts::FRAC_PI_2;
 
 pub const FOV_Y: f32 = 0.785; // ~45 degrees
