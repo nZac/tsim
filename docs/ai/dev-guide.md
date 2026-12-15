@@ -55,6 +55,13 @@ from the view-projection matrix and chunks outside them are skipped. Water is a
 flat quad per chunk that has any terrain below sea level, drawn after the
 terrain with blending on and depth writes off so the seabed shows through.
 
+**Side walls.** The terrain is a single sheet, so without help you could see
+through the edge of the world from the side. Chunks on the world's border also
+emit walls (`mesh::add_walls`): earth from the terrain down to a base height,
+and an opaque water column wherever the edge dips below sea level. The water
+part is cut where the terrain crosses sea level so it never overlaps the earth
+wall. The walls are part of the chunk's opaque mesh and its bounding box.
+
 **Mouse picking.** The cursor becomes a world-space ray (`Camera::ray`, the
 inverse of the projection). `World::raycast` marches along it in steps that grow
 with distance until it dips below the terrain or water surface, then bisects to

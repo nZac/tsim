@@ -6,6 +6,8 @@ use bytemuck::{Pod, Zeroable};
 
 /// Tiles per chunk side. World sizes are multiples of this.
 pub const CHUNK: u32 = 32;
+/// Height of the bottom of the world's side walls, below the lowest terrain (0).
+pub const BASE_Y: f32 = -3.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -53,6 +55,100 @@ fn gradient(stops: &[(f32, u32)], t: f32) -> [f32; 3] {
         }
     }
     rgb(stops[stops.len() - 1].1)
+}
+
+/// Appends a convex polygon (as a triangle fan) with one flat normal.
+fn push_poly(vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>, points: &[Vertex]) {
+    let base = vertices.len() as u32;
+    vertices.extend_from_slice(points);
+    for i in 1..points.len() as u32 - 1 {
+        indices.extend([base, base + i, base + i + 1]);
+    }
+}
+
+/// Closes the sides of the world so it reads as a solid block: earth from the base up to
+/// the terrain, and a column of water wherever the terrain at the edge is below sea level.
+/// Only the chunks on the world's border call this, for the edges they touch.
+fn add_walls(world: &World, cx: u32, cz: u32, vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>) {
+    let n = chunks_per_side(world);
+    let size = world.size as i64;
+    let sea = world.sea_level;
+    // (outward normal, fixed coordinate, whether the edge runs along z, is this chunk on it)
+    let edges = [
+        ([-1.0, 0.0, 0.0], 0, true, cx == 0),
+        ([1.0, 0.0, 0.0], size, true, cx == n - 1),
+        ([0.0, 0.0, -1.0], 0, false, cz == 0),
+        ([0.0, 0.0, 1.0], size, false, cz == n - 1),
+    ];
+    for (normal, fixed, along_z, on_edge) in edges {
+        if !on_edge {
+            continue;
+        }
+        let start = if along_z { cz } else { cx } as i64 * CHUNK as i64;
+        let point = |i: i64| if along_z { (fixed, i) } else { (i, fixed) };
+        let vertex = |(x, z): (f32, f32), y: f32, color: u32| Vertex {
+            pos: [x, y, z],
+            normal,
+            color: rgb(color),
+        };
+        for i in start..start + CHUNK as i64 {
+            let (a, b) = (point(i), point(i + 1));
+            let (h0, h1) = (world.corner(a.0, a.1), world.corner(b.0, b.1));
+            let (pa, pb) = ((a.0 as f32, a.1 as f32), (b.0 as f32, b.1 as f32));
+
+            // Earth: darker toward the bottom.
+            let (top, bottom) = (0x7A5634, 0x3F2B1A);
+            push_poly(
+                vertices,
+                indices,
+                &[
+                    vertex(pa, BASE_Y, bottom),
+                    vertex(pa, h0, top),
+                    vertex(pb, h1, top),
+                    vertex(pb, BASE_Y, bottom),
+                ],
+            );
+
+            // Water: the part between the terrain line and sea level, cut where the
+            // terrain crosses it so it never overlaps the earth wall.
+            let (wet_top, wet_bottom) = (0x3A82C4, 0x2A6FB0);
+            let crossing = || {
+                let t = (sea - h0) / (h1 - h0);
+                (pa.0 + (pb.0 - pa.0) * t, pa.1 + (pb.1 - pa.1) * t)
+            };
+            match (h0 < sea, h1 < sea) {
+                (true, true) => push_poly(
+                    vertices,
+                    indices,
+                    &[
+                        vertex(pa, h0, wet_bottom),
+                        vertex(pa, sea, wet_top),
+                        vertex(pb, sea, wet_top),
+                        vertex(pb, h1, wet_bottom),
+                    ],
+                ),
+                (true, false) => push_poly(
+                    vertices,
+                    indices,
+                    &[
+                        vertex(pa, h0, wet_bottom),
+                        vertex(pa, sea, wet_top),
+                        vertex(crossing(), sea, wet_top),
+                    ],
+                ),
+                (false, true) => push_poly(
+                    vertices,
+                    indices,
+                    &[
+                        vertex(crossing(), sea, wet_top),
+                        vertex(pb, sea, wet_top),
+                        vertex(pb, h1, wet_bottom),
+                    ],
+                ),
+                (false, false) => {}
+            }
+        }
+    }
 }
 
 fn terrain_color(world: &World, h: f32) -> [f32; 3] {
@@ -118,6 +214,13 @@ pub fn build_chunk(world: &World, cx: u32, cz: u32) -> ChunkMesh {
         }
     }
 
+    // Chunks on the world's border also get side walls (appended after the surface).
+    let last = chunks_per_side(world) - 1;
+    let on_border = cx == 0 || cz == 0 || cx == last || cz == last;
+    if on_border {
+        add_walls(world, cx, cz, &mut vertices, &mut indices);
+    }
+
     let sea = world.sea_level;
     let water = (lo < sea).then(|| {
         let v = |x: i64, z: i64| Vertex {
@@ -134,7 +237,11 @@ pub fn build_chunk(world: &World, cx: u32, cz: u32) -> ChunkMesh {
         vertices,
         indices,
         water,
-        min: [x0 as f32, lo.min(sea), z0 as f32],
+        min: [
+            x0 as f32,
+            if on_border { BASE_Y } else { lo.min(sea) },
+            z0 as f32,
+        ],
         max: [(x0 + CHUNK as i64) as f32, top, (z0 + CHUNK as i64) as f32],
     }
 }
@@ -191,8 +298,9 @@ pub fn build_highlight(world: &World, tile: (u32, u32), distance: f32) -> Highli
 mod tests {
     use super::*;
 
+    /// A 128-tile world: 4x4 chunks, so some are interior and some on the border.
     fn world() -> World {
-        World::generate_with_id(1, 11, 0, 1)
+        World::generate_with_id(1, 11, 1, 1)
     }
 
     #[test]
@@ -222,7 +330,7 @@ mod tests {
     #[test]
     fn chunk_is_well_formed() {
         let w = world();
-        let m = build_chunk(&w, 0, 0);
+        let m = build_chunk(&w, 1, 1); // interior: surface only
         let side = (CHUNK + 1) as usize;
         assert_eq!(m.vertices.len(), side * side);
         assert_eq!(m.indices.len(), (CHUNK * CHUNK * 6) as usize);
@@ -232,6 +340,71 @@ mod tests {
                 .iter()
                 .all(|v| v.pos[1] >= m.min[1] && v.pos[1] <= m.max[1])
         );
+    }
+
+    #[test]
+    fn border_chunks_get_side_walls_down_to_the_base() {
+        let w = world();
+        let surface = ((CHUNK + 1) * (CHUNK + 1)) as usize;
+        let size = w.size as f32;
+        let n = chunks_per_side(&w);
+        for (cx, cz) in [(0, 0), (n - 1, 1), (1, n - 1), (n - 1, n - 1)] {
+            let m = build_chunk(&w, cx, cz);
+            assert!(m.vertices.len() > surface, "chunk ({cx},{cz}) has walls");
+            assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
+            // Wall vertices lie on the world's outer boundary and reach the base.
+            let walls = &m.vertices[surface..];
+            assert!(
+                walls
+                    .iter()
+                    .all(|v| [0.0, size].contains(&v.pos[0]) || [0.0, size].contains(&v.pos[2]))
+            );
+            assert!(walls.iter().any(|v| v.pos[1] == BASE_Y));
+            assert!(m.min[1] <= BASE_Y, "bounding box includes the walls");
+            assert!(
+                m.vertices
+                    .iter()
+                    .all(|v| v.pos[1] >= m.min[1] && v.pos[1] <= m.max[1])
+            );
+        }
+    }
+
+    #[test]
+    fn walls_stay_within_the_world_height_range() {
+        let w = world();
+        let n = chunks_per_side(&w);
+        let surface = ((CHUNK + 1) * (CHUNK + 1)) as usize;
+        for cz in 0..n {
+            for cx in 0..n {
+                let m = build_chunk(&w, cx, cz);
+                for v in m.vertices.iter().skip(surface) {
+                    assert!(
+                        v.pos[1] >= BASE_Y && v.pos[1] <= crate::world::RELIEF.max(w.sea_level)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn water_walls_exist_exactly_where_the_edge_is_underwater() {
+        let w = world();
+        let n = chunks_per_side(&w);
+        let surface = ((CHUNK + 1) * (CHUNK + 1)) as usize;
+        let water_blue = rgb(0x3A82C4);
+        let mut underwater_edge = false;
+        let mut found = false;
+        for cz in 0..n {
+            let m = build_chunk(&w, 0, cz); // chunks along the x = 0 edge
+            for z in 0..=CHUNK {
+                underwater_edge |= w.corner(0, (cz * CHUNK + z) as i64) < w.sea_level;
+            }
+            // Only the x = 0 wall counts here, not the z walls of the corner chunks.
+            found |= m.vertices[surface..]
+                .iter()
+                .any(|v| v.pos[0] == 0.0 && v.color == water_blue);
+        }
+        assert_eq!(found, underwater_edge);
     }
 
     #[test]
@@ -266,9 +439,11 @@ mod tests {
         for cz in 0..n {
             for cx in 0..n {
                 let m = build_chunk(&w, cx, cz);
+                // Only the surface vertices count; side walls always reach below sea level.
+                let surface = ((CHUNK + 1) * (CHUNK + 1)) as usize;
                 assert_eq!(
                     m.water.is_some(),
-                    m.vertices.iter().any(|v| v.pos[1] < w.sea_level)
+                    m.vertices[..surface].iter().any(|v| v.pos[1] < w.sea_level)
                 );
                 wet += m.water.is_some() as u32;
             }
