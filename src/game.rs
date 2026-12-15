@@ -248,6 +248,33 @@ impl Game {
         }
     }
 
+    /// A hash of everything `draw` depends on, so callers can skip redrawing an
+    /// unchanged UI. Must include every value that influences the picture.
+    pub fn ui_state(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        match &self.screen {
+            Screen::Main { sel } => (0u8, *sel).hash(&mut h),
+            Screen::Load { sel, saves } => {
+                (1u8, *sel).hash(&mut h);
+                for e in saves.iter().take(12) {
+                    e.id.hash(&mut h);
+                }
+            }
+            Screen::Play(s) => (
+                2u8,
+                s.world.id,
+                s.camera.rot_steps.rem_euclid(4),
+                s.camera.pitch.to_degrees().round() as i32,
+                (s.camera.zoom * 100.0).round() as i32,
+                s.paused,
+            )
+                .hash(&mut h),
+        }
+        self.status.as_ref().map(|(m, _)| m).hash(&mut h);
+        h.finish()
+    }
+
     pub fn draw(&self, canvas: &mut Canvas) {
         let ui = (canvas.height / 400).max(1);
         let cx = canvas.width as i32 / 2;

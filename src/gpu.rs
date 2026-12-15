@@ -50,6 +50,8 @@ pub struct Gpu {
     overlay_layout: wgpu::BindGroupLayout,
     overlay_sampler: wgpu::Sampler,
     overlay: Overlay,
+    /// The overlay texture was just (re)created and holds no UI yet.
+    overlay_stale: bool,
 }
 
 impl Gpu {
@@ -230,6 +232,7 @@ impl Gpu {
             overlay_layout,
             overlay_sampler,
             overlay,
+            overlay_stale: true,
         }
     }
 
@@ -245,6 +248,7 @@ impl Gpu {
             self.config.width,
             self.config.height,
         );
+        self.overlay_stale = true;
     }
 
     fn upload_scene(&mut self, world: &World) {
@@ -275,7 +279,9 @@ impl Gpu {
     }
 
     /// Draws one frame: the 3D scene (if any) and then the canvas on top.
-    pub fn render(&mut self, scene: Option<(&World, &Camera)>, canvas: &Canvas) {
+    /// `ui_changed` says the canvas differs from the last frame; otherwise the
+    /// overlay texture is reused as is.
+    pub fn render(&mut self, scene: Option<(&World, &Camera)>, canvas: &Canvas, ui_changed: bool) {
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return;
@@ -292,7 +298,11 @@ impl Gpu {
                 .write_buffer(&self.globals, 0, bytemuck::cast_slice(&vp));
         }
 
-        if canvas.width as u32 == self.config.width && canvas.height as u32 == self.config.height {
+        if (ui_changed || self.overlay_stale)
+            && canvas.width as u32 == self.config.width
+            && canvas.height as u32 == self.config.height
+        {
+            self.overlay_stale = false;
             self.queue.write_texture(
                 self.overlay.texture.as_image_copy(),
                 bytemuck::cast_slice(&canvas.pixels),

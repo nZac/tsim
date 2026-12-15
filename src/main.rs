@@ -23,6 +23,8 @@ struct App {
     gpu: Option<gpu::Gpu>,
     game: Game,
     canvas: Canvas,
+    /// UI state and canvas size at the last draw; the UI is redrawn only when it changes.
+    ui_key: Option<(u64, usize, usize)>,
     last: Instant,
     start_fullscreen: bool,
 }
@@ -49,12 +51,19 @@ impl App {
         self.game.set_view(size.height as f32);
         self.game.update(dt);
 
-        if self.canvas.width != size.width as usize || self.canvas.height != size.height as usize {
+        let key = (
+            self.game.ui_state(),
+            size.width as usize,
+            size.height as usize,
+        );
+        let ui_changed = self.ui_key != Some(key);
+        if ui_changed {
             self.canvas
                 .resize(size.width as usize, size.height as usize);
+            self.game.draw(&mut self.canvas);
+            self.ui_key = Some(key);
         }
-        self.game.draw(&mut self.canvas);
-        gpu.render(self.game.scene(), &self.canvas);
+        gpu.render(self.game.scene(), &self.canvas, ui_changed);
         gpu.window.request_redraw();
     }
 }
@@ -169,6 +178,7 @@ fn main() {
         gpu: None,
         game,
         canvas: Canvas::new(1, 1),
+        ui_key: None,
         last: Instant::now(),
         start_fullscreen,
     };
