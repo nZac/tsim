@@ -1,6 +1,7 @@
 //! Game state and logic, independent of the windowing layer so it can be tested headless.
 
 use crate::camera::Camera;
+use crate::font;
 use crate::gfx::{Canvas, shade};
 use crate::save::{self, SaveData, SaveEntry};
 use crate::world::World;
@@ -62,6 +63,9 @@ pub struct Game {
     drag_from: Option<(f32, f32)>,
     mouse: (f32, f32),
     view_h: f32,
+    fps: u32,
+    fps_time: f32,
+    fps_frames: u32,
 }
 
 impl Game {
@@ -73,6 +77,9 @@ impl Game {
             drag_from: None,
             mouse: (0.0, 0.0),
             view_h: 720.0,
+            fps: 0,
+            fps_time: 0.0,
+            fps_frames: 0,
         }
     }
 
@@ -223,6 +230,14 @@ impl Game {
     }
 
     pub fn update(&mut self, dt: f32) {
+        // Frames per second, averaged over half-second windows.
+        self.fps_time += dt;
+        self.fps_frames += 1;
+        if self.fps_time >= 0.5 {
+            self.fps = (self.fps_frames as f32 / self.fps_time).round() as u32;
+            self.fps_time = 0.0;
+            self.fps_frames = 0;
+        }
         if let Some((_, t)) = &mut self.status {
             *t -= dt;
             if *t <= 0.0 {
@@ -272,6 +287,7 @@ impl Game {
                 .hash(&mut h),
         }
         self.status.as_ref().map(|(m, _)| m).hash(&mut h);
+        self.fps.hash(&mut h);
         h.finish()
     }
 
@@ -349,6 +365,9 @@ impl Game {
                 }
             }
         }
+        let fps = format!("{} FPS", self.fps);
+        let fps_x = canvas.width as i32 - font::text_width(&fps, ui * 2) as i32 - line / 2;
+        canvas.text(fps_x, line / 2, &fps, ui * 2, DIM);
         if let Some((msg, _)) = &self.status {
             canvas.text_centered(cx, canvas.height as i32 - line * 4, msg, ui * 2, ACCENT);
         }
@@ -397,6 +416,19 @@ mod tests {
 
     fn angle(g: &Game) -> f32 {
         g.scene().expect("a world is open").1.angle
+    }
+
+    #[test]
+    fn fps_tracks_frame_rate() {
+        let mut g = Game::new();
+        for _ in 0..120 {
+            g.update(1.0 / 60.0);
+        }
+        assert_eq!(g.fps, 60);
+        for _ in 0..60 {
+            g.update(1.0 / 30.0);
+        }
+        assert_eq!(g.fps, 30);
     }
 
     #[test]
