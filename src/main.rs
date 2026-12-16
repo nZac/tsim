@@ -1,4 +1,7 @@
+mod agent;
+mod agent_server;
 mod game;
+mod headless;
 mod render;
 mod save;
 mod settings;
@@ -208,6 +211,22 @@ fn main() {
             .position(|a| a == flag)
             .and_then(|i| args.get(i + 1))
     };
+    if args.iter().any(|a| a == "--headless") {
+        let num = |flag: &str, default: usize| {
+            value(flag).and_then(|v| v.parse().ok()).unwrap_or(default)
+        };
+        headless::run(headless::Options {
+            seed: value("--seed")
+                .and_then(|v| u64::from_str_radix(v, 16).ok())
+                .unwrap_or_else(world::random_seed),
+            size_step: num("--size", world::DEFAULT_SIZE_STEP),
+            water_step: num("--water", world::DEFAULT_WATER_STEP),
+            flat: args.iter().any(|a| a == "--flat"),
+            rivals: num("--rivals", 1),
+            company: num("--as", 1) as u8,
+        });
+        return;
+    }
     let mut game = Game::new();
     game.load_settings();
     if args.iter().any(|a| a == "--new-world") {
@@ -250,6 +269,16 @@ fn main() {
         };
         if let Err(e) = result {
             eprintln!("{a} {v}: {e}");
+        }
+    }
+    // `--agent-port N [--agent-company ID]`: an agent on this port plays a rival.
+    if let Some(port) = value("--agent-port").and_then(|v| v.parse().ok()) {
+        let company = value("--agent-company")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
+        match game.listen_for_agent(port, company) {
+            Ok(()) => eprintln!("agent: listening on 127.0.0.1:{port} for company {company}"),
+            Err(e) => eprintln!("agent: can't listen on port {port}: {e}"),
         }
     }
     // `--look X,Z,ZOOM` points the camera.

@@ -253,6 +253,8 @@ pub struct Game {
     screen: Screen,
     held: HashSet<Key>,
     status: Option<(String, f32)>,
+    /// An outside agent playing a rival over TCP, if one was asked for.
+    agent: Option<AgentLink>,
     drag_from: Option<(f32, f32)>,
     /// Where the right button went down, and whether it has since moved (a drag
     /// pans; a click without moving cancels).
@@ -277,6 +279,7 @@ impl Game {
             screen: Screen::Main { sel: 0 },
             held: HashSet::new(),
             status: None,
+            agent: None,
             drag_from: None,
             right_down: None,
             left_down: None,
@@ -373,6 +376,17 @@ impl Game {
                 );
             }
         }
+    }
+
+    /// Lets an agent connect on 127.0.0.1:`port` and play company `company`.
+    pub fn listen_for_agent(&mut self, port: u16, company: u8) -> std::io::Result<()> {
+        let rx = crate::agent_server::listen(port)?;
+        self.agent = Some(AgentLink {
+            rx,
+            company,
+            waiting: Vec::new(),
+        });
+        Ok(())
     }
 
     /// Dev: selects a bus and has the camera follow it.
@@ -545,6 +559,9 @@ impl Game {
                 }
             }
             s.update_news(dt);
+            if let Some(link) = &mut self.agent {
+                link.serve(s);
+            }
             // Money earned floats up from the stop.
             for e in s.sim.events.drain(..) {
                 match e {
@@ -663,5 +680,43 @@ fn save_session(s: &Session) -> String {
     match save::save(&data) {
         Ok(_) => format!("Saved world {}", s.world.id_string()),
         Err(e) => format!("Save failed: {e}"),
+    }
+}
+
+/// Requests from an outside agent, handled between frames.
+struct AgentLink {
+    rx: std::sync::mpsc::Receiver<crate::agent_server::Incoming>,
+    company: u8,
+    /// Waits not yet over: the tick, the news id at the start, where to reply.
+    waiting: Vec<(u64, u32, std::sync::mpsc::Sender<String>)>,
+}
+
+impl AgentLink {
+    fn serve(&mut self, s: &mut Session) {
+        use crate::agent::{Outcome, handle_line};
+        let company = self.company;
+        s.sim.ensure_company(company).agent = true;
+        // A burst of requests at most per frame, so a chatty agent can't stall it.
+        for _ in 0..64 {
+            let Ok(msg) = self.rx.try_recv() else { break };
+            match handle_line(&mut s.sim, &s.world, company, &msg.line) {
+                Outcome::Now(r) => {
+                    let _ = msg.reply.send(r.line());
+                }
+                Outcome::WaitUntil(t) => {
+                    let since = s.sim.news.last().map_or(0, |n| n.id);
+                    self.waiting.push((t, since, msg.reply));
+                }
+            }
+        }
+        let now = s.sim.tick;
+        self.waiting.retain(|(t, since, reply)| {
+            if *t > now {
+                return true;
+            }
+            let r = crate::headless::waited(&s.sim, company, *since);
+            let _ = reply.send(r.line());
+            false
+        });
     }
 }

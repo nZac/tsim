@@ -149,6 +149,15 @@ impl Sim {
         &mut self.companies[id as usize]
     }
 
+    /// Makes sure company `id` exists (adding rivals up to it) and returns it.
+    pub fn ensure_company(&mut self, id: CompanyId) -> &mut Company {
+        while self.companies.len() <= id as usize {
+            let next = self.companies.len() as CompanyId;
+            self.companies.push(Company::new(next, true));
+        }
+        &mut self.companies[id as usize]
+    }
+
     /// Advances the world by one tick.
     pub fn step(&mut self, world: &World) {
         self.tick += 1;

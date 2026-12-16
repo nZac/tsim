@@ -1,0 +1,84 @@
+# Agent protocol
+
+How a program (such as Claude) plays a company. The protocol is the same in
+both modes: one JSON object per line in, one JSON reply per line out. Code:
+`src/agent.rs` (requests), `src/headless.rs`, `src/agent_server.rs`.
+
+## Modes
+
+**Headless** (no window; time moves only when the agent waits):
+
+```
+sim --headless [--seed HEX] [--size 0-4] [--water 0-4] [--flat] [--rivals N] [--as ID]
+```
+
+Reads requests on stdin, writes replies on stdout. The first line out is a
+hello. The agent plays company `--as` (default 1, a rival; 0 is the player's
+company, which sits idle). The default is one rival company.
+
+**Live** (an agent plays a rival in the game you are watching or playing):
+
+```
+sim --new-world --agent-port 7841 [--agent-company 1]
+```
+
+Listens on 127.0.0.1 only. Requests are handled between frames; time runs at
+the game's speed, so `wait` answers once that many game days have passed (never
+while paused). Several connections may share the company.
+
+## Replies
+
+```json
+{"ok": true, "data": {...}}
+{"ok": false, "error": "NEEDS A STRAIGHT ROAD AT 12,40", "data": {"tile": [12, 40]}}
+```
+
+## Requests
+
+| op | fields | answer |
+|---|---|---|
+| `observe` | | date, your money and books (this year, last year, last 6 months' net), every company's totals, every town (centre, radius, population, riders last month, your/rival stop counts), your stops in full, rival stops' positions, your buses, the latest news id, the price list |
+| `map` | `x`, `z`, `w`, `h` (max 128) | ASCII map with coordinate rulers, plus the legend |
+| `quote` | `command` | `cost` (negative = refund) or the refusal; changes nothing |
+| `do` | `command` | `cost`, `money`, and `station` / `vehicle` id when one was made |
+| `plan_road` | `from`, `to` ([x, z]) | a buildable `path` that reuses existing road where it can, `tiles`, `new_tiles`, `cost` |
+| `route` | `from`, `to` | whether buses can drive between the tiles now, and how far |
+| `news` | `since` (id) | news items after that id |
+| `wait` | `days` (1–365) | after the days pass: date, money, bankrupt, news meanwhile |
+| `help` | | this list, the commands and the rules |
+
+### Map legend
+
+`~` water, `.` land, `^` too steep for road, `#` town road, `=` your road,
+`r` rival road, `h` house, `H` big house (60+ people), `S` your stop,
+`s` rival stop, `*` town centre. Rows are z (north at top), columns x.
+
+## Commands
+
+The same commands the player's tools send (`src/sim/command.rs`):
+
+```json
+{"type": "build_road", "path": [[10, 4], [11, 4], [12, 4]]}
+{"type": "remove_road", "tiles": [[11, 4]]}
+{"type": "build_station", "tile": [12, 4]}
+{"type": "remove_station", "station": 3}
+{"type": "buy_bus", "route": [1, 2]}
+{"type": "sell_bus", "vehicle": 1}
+{"type": "set_route", "vehicle": 1, "route": [1, 2, 3]}
+```
+
+Road paths are adjacent tiles in order; existing road along the way is free.
+Stops go on a straight piece of road (anyone's) and gather passengers from
+houses in the 7×7 square around them, but only while one of your buses calls.
+A route needs two or more of your stops joined by road.
+
+## A first game
+
+1. `observe`; pick two big towns close together.
+2. `plan_road` between their centres, then `do` a `build_road` with the path.
+3. `map` around each centre; `do` `build_station` on straight street tiles
+   near the middle (the most `h`/`H` in the 7×7 square).
+4. `do` `buy_bus` with the two stop ids; add a second bus when stops show many
+   waiting.
+5. `wait` 30 days, `observe`, repeat. Watch `my_vehicles[].profit_this_year`
+   and sell buses that lose money.

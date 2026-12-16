@@ -97,6 +97,9 @@ pub struct Company {
     /// Consecutive month-ends spent in the red.
     pub red_months: u8,
     pub bankrupt: bool,
+    /// Played by an outside agent (over the agent protocol), not the built-in AI.
+    #[serde(default)]
+    pub agent: bool,
 }
 
 /// Names and colours handed out in order: the player first, then rivals.
@@ -119,6 +122,7 @@ impl Company {
             ai,
             red_months: 0,
             bankrupt: false,
+            agent: false,
         }
     }
 
