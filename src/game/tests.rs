@@ -40,7 +40,7 @@ fn corner_buttons_toggle_drawer_and_help() {
         g.mouse_button(false);
     };
     let open = |g: &Game| match &g.screen {
-        Screen::Play(s) => (s.debug_open, s.help_open),
+        Screen::Play(s) => (s.panels.debug, s.panels.help),
         _ => unreachable!(),
     };
     assert_eq!(open(&g), (false, false));
@@ -444,7 +444,7 @@ fn news_shows_on_the_ticker_and_the_panel_jumps_to_it() {
     let s = play(&mut g);
     assert_eq!(s.ticker().unwrap().text, "SOMEWHERE PASSES 500 PEOPLE");
     tap(&mut g, Key::L);
-    assert!(play(&mut g).news_open);
+    assert!(play(&mut g).panels.news);
     // Clicking the first row points the camera at the place.
     let l = Layout::new(g.view_w, g.view_h, &g.settings);
     let (x, y, _, _) = l.news_rect(true);
@@ -537,4 +537,23 @@ fn the_timetable_makes_a_route_and_buys_a_bus_and_assets_list_it() {
     let s = play(&mut g);
     assert_eq!(s.selected, Some(Selection::Vehicle(id)));
     assert!(s.window.is_none(), "it closes to show the bus");
+}
+
+#[test]
+fn opening_any_panel_changes_the_redraw_key() {
+    let mut g = flat_game();
+    let before = g.ui_state();
+    for open in [
+        |p: &mut Panels| p.debug = true,
+        |p: &mut Panels| p.help = true,
+        |p: &mut Panels| p.finance = true,
+        |p: &mut Panels| p.news = true,
+    ] {
+        let s = play(&mut g);
+        let saved = s.panels;
+        open(&mut s.panels);
+        assert_ne!(g.ui_state(), before);
+        play(&mut g).panels = saved;
+        assert_eq!(g.ui_state(), before);
+    }
 }

@@ -322,13 +322,13 @@ impl Game {
     /// The inspector's rectangle, if it is showing.
     pub(super) fn inspector_panel(&self, s: &Session, l: &Layout) -> Option<Rect> {
         let i = s.inspector()?;
-        Some(l.inspector_rect(s.debug_open, i.rows.len(), !i.actions.is_empty()))
+        Some(l.inspector_rect(s.panels.debug, i.rows.len(), !i.actions.is_empty()))
     }
 
     /// The inspector button under a point.
     pub(super) fn action_at(&self, s: &Session, l: &Layout, x: f32, y: f32) -> Option<Action> {
         let i = s.inspector()?;
-        let panel = l.inspector_rect(s.debug_open, i.rows.len(), !i.actions.is_empty());
+        let panel = l.inspector_rect(s.panels.debug, i.rows.len(), !i.actions.is_empty());
         let n = i.actions.len();
         i.actions
             .iter()
@@ -339,7 +339,7 @@ impl Game {
 
     pub(super) fn draw_inspector(&self, canvas: &mut Canvas, s: &Session, l: &Layout, alpha: u8) {
         let Some(i) = s.inspector() else { return };
-        let panel_r = l.inspector_rect(s.debug_open, i.rows.len(), !i.actions.is_empty());
+        let panel_r = l.inspector_rect(s.panels.debug, i.rows.len(), !i.actions.is_empty());
         let (x, y, w, h) = panel_r;
         panel(canvas, l, panel_r, alpha);
         let pad = l.t(8);
@@ -391,3 +391,30 @@ impl Game {
         }
     }
 }
+
+/// Details of the selection, and buttons to act on it.
+pub(super) const INSPECTOR: PanelDef = PanelDef {
+    draw: |g, c, s, l, x| {
+        if !x.preview {
+            g.draw_inspector(c, s, l, x.alpha);
+        }
+    },
+    redraw_key: |_, s, h| {
+        (s.selected, s.follow, s.panels.debug).hash(h);
+        if s.selected.is_some() {
+            (s.sim.version, s.sim.day()).hash(h);
+        }
+        if let Some(Selection::Vehicle(id)) = s.selected
+            && let Some(v) = s.sim.vehicle(id)
+        {
+            (
+                v.passengers(),
+                v.next,
+                format!("{:?}", v.state).len(),
+                v.profit_this_year,
+            )
+                .hash(h);
+        }
+    },
+    covers: |g, s, l, x, y| g.inspector_panel(s, l).is_some_and(|r| inside(r, x, y)),
+};

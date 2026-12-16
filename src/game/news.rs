@@ -87,7 +87,7 @@ impl Game {
         x: f32,
         y: f32,
     ) -> Option<Option<crate::sim::roads::Tile>> {
-        if s.news_open {
+        if s.panels.news {
             if !inside(l.news_rect(true), x, y) {
                 return None;
             }
@@ -118,7 +118,7 @@ impl Game {
             let ink = if hover { ACCENT } else { TEXT };
             canvas.text_f(tx, y, &n.text, l.text * 0.9, ink);
         };
-        if s.news_open {
+        if s.panels.news {
             let r = l.news_rect(true);
             panel(canvas, l, r, alpha);
             let (x, y, w, _) = r;
@@ -166,3 +166,36 @@ impl Game {
         canvas.text_f(w / 2 - hw / 2, y + l.t(44), hint, l.text, TEXT);
     }
 }
+
+/// The news ticker, or the panel when open.
+pub(super) const NEWS: PanelDef = PanelDef {
+    draw: |g, c, s, l, x| {
+        if !x.preview {
+            g.draw_news(c, s, l, x.alpha);
+        }
+    },
+    redraw_key: |g, s, h| {
+        (
+            s.panels.news,
+            s.ticker.map(|t| t.0),
+            s.sim.news.last().map(|n| n.id),
+        )
+            .hash(h);
+        // Rows light up under the mouse.
+        if s.panels.news || s.ticker.is_some() {
+            ((g.mouse.0 / 4.0) as i32, (g.mouse.1 / 4.0) as i32).hash(h);
+        }
+    },
+    covers: |g, s, l, x, y| g.news_at(s, l, x, y).is_some(),
+};
+
+/// The banner when the player's company has gone bankrupt.
+pub(super) const BANKRUPT: PanelDef = PanelDef {
+    draw: |g, c, s, l, x| {
+        if !x.preview {
+            g.draw_bankrupt(c, s, l);
+        }
+    },
+    redraw_key: |_, s, h| s.sim.company(PLAYER).bankrupt.hash(h),
+    covers: never,
+};

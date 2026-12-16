@@ -963,3 +963,19 @@ pub(super) fn vehicle_status(sim: &crate::sim::Sim, v: &crate::sim::vehicles::Ve
         State::Lost(_) => format!("NO ROAD TO {stop}"),
     }
 }
+
+/// The window open over the middle of the screen.
+pub(super) const WINDOW: PanelDef = PanelDef {
+    draw: |g, c, s, l, x| {
+        if !x.preview {
+            g.draw_window(c, s, l, x.alpha);
+        }
+    },
+    redraw_key: |_, s, h| {
+        s.window.hash(h);
+        if s.window.is_some() {
+            (s.sim.version, s.sim.day(), s.sim.company(PLAYER).money).hash(h);
+        }
+    },
+    covers: |_, s, l, x, y| s.window.is_some() && inside(l.window_rect(), x, y),
+};
