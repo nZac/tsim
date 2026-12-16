@@ -11,6 +11,7 @@
 use super::*;
 use crate::sim::command::Command as SimCommand;
 use crate::sim::industry::Cargo;
+use crate::sim::rail::CarKind;
 use crate::sim::routes::RouteId;
 use crate::sim::stations::StationId;
 use crate::sim::vehicles::VehicleId;
@@ -133,6 +134,12 @@ pub(super) enum Click {
     Save,
     BuyBus,
     BuyTruck(Cargo),
+    /// Train buying: open the consist builder, add or remove a car, buy, go back.
+    BuildTrain,
+    AddCar(CarKind),
+    RemoveCar(usize),
+    BuyTrain,
+    CloseTrain,
     DeleteRoute,
     /// Turn "load until full" on or off at the route's `i`th stop.
     WaitFull(usize),
@@ -444,10 +451,20 @@ impl Game {
 
 /// What a vehicle is doing, in a few words.
 pub(super) fn vehicle_status(sim: &crate::sim::Sim, v: &crate::sim::vehicles::Vehicle) -> String {
+    use crate::sim::rail::TrainStatus;
     use crate::sim::vehicles::{Carries, State};
     let stop = sim
         .station(v.target())
         .map_or("?".to_string(), |s| s.name.clone());
+    if let Some(view) = sim.train_view(v) {
+        return match view.status {
+            TrainStatus::AtStop => format!("AT {stop}"),
+            TrainStatus::Running => format!("TO {stop}"),
+            TrainStatus::WaitingAtSignal => "WAITING AT A SIGNAL".to_string(),
+            TrainStatus::WaitingForTrack => "WAITING FOR TRACK".to_string(),
+            TrainStatus::NoRoute => format!("NO TRACK TO {stop}"),
+        };
+    }
     match v.state {
         State::Driving => format!("TO {stop}"),
         State::Loading(_) => format!("AT {stop}"),

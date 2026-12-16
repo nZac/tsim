@@ -13,6 +13,18 @@ mod station;
 mod town;
 mod vehicle;
 
+/// `text` cut with ".." to fit `w` pixels.
+fn cut(text: &str, w: i32, scale: f32) -> String {
+    if font::text_width(text, scale) as i32 <= w {
+        return text.to_string();
+    }
+    let mut t = text.to_string();
+    while !t.is_empty() && font::text_width(&format!("{t}.."), scale) as i32 > w {
+        t.pop();
+    }
+    format!("{}..", t.trim_end())
+}
+
 /// A button in the inspector.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Action {
@@ -161,8 +173,14 @@ impl Game {
         let mut ry = y + l.t(28);
         for (label, value) in &i.rows {
             canvas.text_f(x + pad, ry, label, l.text, DIM);
+            // A long value (a stop's name) gives way to the label.
+            let room = w - pad * 2 - font::text_width(label, l.text) as i32 - l.t(8);
+            let value = &cut(value, room, l.text);
             let vw = font::text_width(value, l.text) as i32;
-            let color = if value.starts_with('-') || value.starts_with("NO ROAD") {
+            let color = if value.starts_with('-')
+                || value.starts_with("NO ROAD")
+                || value.starts_with("NO TRACK")
+            {
                 NEGATIVE
             } else if value.starts_with('>') {
                 ACCENT
@@ -225,6 +243,9 @@ pub(super) const INSPECTOR: PanelDef = PanelDef {
                 v.profit_this_year,
             )
                 .hash(h);
+            if let Some(t) = s.sim.train_view(v) {
+                (t.speed_kmh as i32, t.status as u8).hash(h);
+            }
         }
     },
     covers: |g, s, l, x, y| g.inspector_panel(s, l).is_some_and(|r| inside(r, x, y)),

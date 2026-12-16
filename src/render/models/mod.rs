@@ -18,6 +18,7 @@ pub mod preview;
 pub mod rail;
 pub mod road;
 pub mod shop;
+pub mod signal;
 pub mod stop;
 pub mod train;
 pub mod truck;

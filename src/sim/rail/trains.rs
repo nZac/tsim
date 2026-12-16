@@ -29,7 +29,6 @@ const OCCUPIED_M: u32 = 3_000;
 const REVERSE_M: u32 = 60;
 
 /// What a train is doing, for the UI.
-#[allow(dead_code)] // the train inspector (rail-ui)
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TrainStatus {
     /// Standing at a station, loading.
@@ -45,7 +44,6 @@ pub enum TrainStatus {
 }
 
 /// One car, for the inspector.
-#[allow(dead_code)] // rail-ui
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CarView {
     pub kind: CarKind,
@@ -54,7 +52,6 @@ pub struct CarView {
 }
 
 /// What the UI shows of a train.
-#[allow(dead_code)] // rail-ui
 #[derive(Clone, Debug)]
 pub struct TrainView {
     pub status: TrainStatus,
@@ -577,7 +574,6 @@ impl Sim {
     // ---- the UI ----
 
     /// What the inspector shows of a train.
-    #[allow(dead_code)] // rail-ui
     pub fn train_view(&self, v: &Vehicle) -> Option<TrainView> {
         let t = v.train.as_ref()?;
         let status = match v.state {

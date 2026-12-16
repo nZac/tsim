@@ -95,11 +95,12 @@ impl Session {
         let stops: Vec<_> = sim.stations.iter().filter(|s| s.owner == PLAYER).collect();
         let profit: i64 = vehicles.iter().map(|v| v.profit_this_year).sum();
         let summary = format!(
-            "{} ROUTES   {} VEHICLES   {} STOPS   {} ROAD TILES   VEHICLE PROFIT THIS YEAR {}",
+            "{} ROUTES   {} VEHICLES   {} STOPS   {} ROAD TILES   {} TRACK TILES   VEHICLE PROFIT THIS YEAR {}",
             routes.len(),
             vehicles.len(),
             stops.len(),
             sim.roads.count_owned(PLAYER),
+            sim.rail.count_owned(PLAYER),
             fmt_money(profit)
         );
         sheet.text(

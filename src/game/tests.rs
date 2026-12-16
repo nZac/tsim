@@ -750,3 +750,158 @@ fn rail_tool_plans_round_what_is_in_the_way() {
     s.tool_release();
     assert!(s.sim.rail.owner((a.0 + 8, a.1 + 4)) == Some(PLAYER));
 }
+
+/// A flat world with a rail line between two stations, for the train UI.
+fn rail_game() -> (
+    Game,
+    crate::sim::stations::StationId,
+    crate::sim::stations::StationId,
+) {
+    use crate::sim::command::Command;
+    use crate::sim::rail::TrackKind;
+    use crate::sim::stations::PlatformSpec;
+    let mut g = flat_game();
+    g.set_view(1280.0, 720.0);
+    let s = play(&mut g);
+    s.sim.towns.clear();
+    s.sim.industries.clear();
+    s.sim.houses.clear();
+    s.sim.after_load();
+    s.sim.company_mut(PLAYER).money = 50_000_000;
+    let path = (20..=120).map(|x| (x, 60)).collect();
+    let cmds = [
+        Command::BuildTrack {
+            path,
+            kind: TrackKind::Heavy,
+        },
+        Command::BuildRailStation {
+            runs: vec![PlatformSpec {
+                from: (24, 60),
+                to: (37, 60),
+            }],
+            station: None,
+        },
+        Command::BuildRailStation {
+            runs: vec![PlatformSpec {
+                from: (100, 60),
+                to: (113, 60),
+            }],
+            station: None,
+        },
+    ];
+    for c in cmds {
+        s.sim.apply(&s.world, PLAYER, &c).unwrap();
+    }
+    let (a, b) = (s.sim.stations[0].id, s.sim.stations[1].id);
+    (g, a, b)
+}
+
+#[test]
+fn signals_are_placed_and_taken_away_by_dragging_along_the_track() {
+    let (mut g, _, _) = rail_game();
+    tap(&mut g, Key::Tool(3));
+    // The rail menu: track, station, then the two signals.
+    for _ in 0..2 {
+        tap(&mut g, Key::Tool(3));
+    }
+    let s = play(&mut g);
+    assert_eq!(s.tools.tool, Tool::BlockSignal);
+    s.hover = Some((60, 60));
+    s.tool_press();
+    s.hover = Some((62, 60));
+    let p = s.preview().unwrap();
+    assert!(p.ok && p.detail.starts_with('$'), "{p:?}");
+    assert!(p.title.contains("EAST"), "{}", p.title);
+    assert!(s.ghost().is_some_and(|m| !m.vertices.is_empty()));
+    s.tool_release();
+    let node = ((61, 60), crate::sim::rail::Dir8::E);
+    assert_eq!(
+        s.sim.rail.signal(node),
+        Some(crate::sim::rail::SignalKind::Block)
+    );
+    // The same drag again takes it away; the path tool swaps the kind.
+    s.hover = Some((60, 60));
+    s.tool_press();
+    s.hover = Some((61, 60));
+    assert!(s.preview().unwrap().title.starts_with("TAKE AWAY"));
+    s.tool_release();
+    assert_eq!(s.sim.rail.signal(node), None);
+    tap(&mut g, Key::Tool(3));
+    let s = play(&mut g);
+    assert_eq!(s.tools.tool, Tool::PathSignal);
+    s.hover = Some((60, 60));
+    s.tool_press();
+    s.hover = Some((61, 60));
+    s.tool_release();
+    assert_eq!(
+        s.sim.rail.signal(node),
+        Some(crate::sim::rail::SignalKind::Path)
+    );
+    // A click that goes nowhere says what to do.
+    s.hover = Some((70, 60));
+    s.tool_press();
+    assert!(s.tool_release().unwrap().contains("DRAG"));
+    let mut canvas = Canvas::new(1280, 720);
+    g.draw(&mut canvas);
+}
+
+#[test]
+fn a_train_is_bought_from_the_timetable_and_inspected() {
+    use crate::sim::rail::CarKind;
+    let (mut g, a, b) = rail_game();
+    let s = play(&mut g);
+    s.sim
+        .apply(
+            &s.world,
+            PLAYER,
+            &crate::sim::command::Command::CreateRoute { stops: vec![a, b] },
+        )
+        .unwrap();
+    tap(&mut g, Key::T);
+    let l = Layout::new(g.view_w, g.view_h, &g.settings);
+    let click = |g: &mut Game, c: Click| {
+        let sheet = play(g).sheet(&l).unwrap();
+        let (x, y) = (sheet.rect.0..sheet.rect.0 + sheet.rect.2)
+            .step_by(2)
+            .flat_map(|x| {
+                (sheet.rect.1..sheet.rect.1 + sheet.rect.3)
+                    .step_by(2)
+                    .map(move |y| (x, y))
+            })
+            .find(|&(x, y)| sheet.click_at(x as f32, y as f32) == Some(c))
+            .unwrap_or_else(|| panic!("{c:?} not on screen"));
+        g.mouse_move(x as f32, y as f32);
+        g.mouse_button(true);
+        g.mouse_button(false);
+    };
+    click(&mut g, Click::BuildTrain);
+    click(&mut g, Click::AddCar(CarKind::Coach));
+    click(&mut g, Click::RemoveCar(0));
+    let mut canvas = Canvas::new(1280, 720);
+    g.draw(&mut canvas);
+    click(&mut g, Click::BuyTrain);
+    let s = play(&mut g);
+    assert_eq!(s.sim.vehicles.len(), 1);
+    let v = &s.sim.vehicles[0];
+    assert_eq!(v.train.as_ref().unwrap().cars.len(), 2);
+    let id = v.id;
+    // Too many cars is refused by the sim, shown by the sheet, not bought.
+    s.selected = Some(Selection::Vehicle(id));
+    let i = s.inspector().unwrap();
+    let has = |k: &str| i.rows.iter().any(|(l, _)| l.contains(k));
+    assert!(
+        has("SPEED") && has("LENGTH") && has("COACH"),
+        "{:?}",
+        i.rows
+    );
+    assert!(i.actions.contains(&Action::CloneBus));
+    // Add one like it: the one platform is taken, which the sim says.
+    let msg = s.do_action(Action::CloneBus).unwrap();
+    assert!(msg.contains("PLATFORM"), "{msg}");
+    // The station shows its platforms.
+    s.selected = Some(Selection::Station(a));
+    let i = s.inspector().unwrap();
+    assert!(i.rows.iter().any(|(l, v)| l == "PLATFORMS" && v == "1"));
+    assert!(i.rows.iter().any(|(_, v)| v.contains("14 TILES")));
+    g.draw(&mut canvas);
+}

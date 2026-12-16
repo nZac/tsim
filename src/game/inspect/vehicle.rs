@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::sim::command::Command as SimCommand;
+use crate::sim::rail::CarKind;
 use crate::sim::routes::RouteSpec;
 use crate::sim::vehicles::{Carries, VehicleId};
 
@@ -15,24 +16,49 @@ pub(super) fn rows(s: &Session, id: VehicleId) -> Option<Inspector> {
             .map(|s| s.name.clone())
             .unwrap_or_else(|| "?".into())
     };
-    let load = match v.carries() {
-        Carries::Cargo(c) => (
-            c.name().to_string(),
-            format!("{} / {} T", v.passengers(), v.capacity),
-        ),
-        Carries::Passengers => (
-            "PASSENGERS".into(),
-            format!("{} / {}", v.passengers(), v.capacity),
-        ),
-    };
+    let view = sim.train_view(v);
     let mut rows = vec![
         ("OWNER".into(), sim.company(v.owner).name.clone()),
         ("STATUS".into(), vehicle_status(sim, v)),
-        load,
+    ];
+    match &view {
+        // A train: speed, size and each car's load.
+        Some(t) => {
+            rows.push((
+                "SPEED".into(),
+                format!("{:.0} / {:.0} KM/H", t.speed_kmh, t.top_speed_kmh),
+            ));
+            rows.push((
+                "LENGTH".into(),
+                format!("{:.0} M, {} CARS", t.length_m, t.cars.len()),
+            ));
+            for (i, c) in t.cars.iter().enumerate() {
+                let (what, unit) = match c.kind {
+                    CarKind::Coach => ("COACH".to_string(), ""),
+                    CarKind::Wagon(cargo) => (format!("{} WAGON", cargo.name()), " T"),
+                };
+                rows.push((
+                    format!("  {} {what}", i + 1),
+                    format!("{} / {}{unit}", c.carried, c.capacity),
+                ));
+            }
+        }
+        None => rows.push(match v.carries() {
+            Carries::Cargo(c) => (
+                c.name().to_string(),
+                format!("{} / {} T", v.passengers(), v.capacity),
+            ),
+            Carries::Passengers => (
+                "PASSENGERS".into(),
+                format!("{} / {}", v.passengers(), v.capacity),
+            ),
+        }),
+    }
+    rows.extend([
         ("PROFIT THIS YEAR".into(), fmt_money(v.profit_this_year)),
         ("PROFIT LAST YEAR".into(), fmt_money(v.profit_last_year)),
         ("BOUGHT".into(), days_ago(sim.day(), v.bought_day)),
-    ];
+    ]);
     let route = sim.route(v.line);
     let route_name = route.map(|r| r.name()).unwrap_or_default();
     for (i, &sid) in v.route.iter().enumerate() {
@@ -81,9 +107,15 @@ pub(super) fn act(s: &mut Session, id: VehicleId, a: Action) -> Option<String> {
             let v = s.sim.vehicle(id)?;
             let route = RouteSpec::Id(v.line);
             let at = s.sim.station(v.route[0]).map(|s| s.tile);
-            let cmd = match v.carries() {
-                Carries::Cargo(cargo) => SimCommand::BuyTruck { route, cargo },
-                Carries::Passengers => SimCommand::BuyBus { route },
+            let cmd = match &v.train {
+                Some(t) => SimCommand::BuyTrain {
+                    route,
+                    cars: t.cars.iter().map(|c| c.kind).collect(),
+                },
+                None => match v.carries() {
+                    Carries::Cargo(cargo) => SimCommand::BuyTruck { route, cargo },
+                    Carries::Passengers => SimCommand::BuyBus { route },
+                },
             };
             match s.act_player(cmd, at) {
                 Ok(_) => {
