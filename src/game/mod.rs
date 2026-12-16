@@ -223,6 +223,8 @@ pub const MAX_RIVALS: usize = 3;
 
 const NEW_WORLD_ROWS: usize = 7; // terrain, size, water, seed, rivals, generate, back
 
+// Only one Screen exists at a time, so the size of `Play` doesn't matter.
+#[allow(clippy::large_enum_variant)]
 enum Screen {
     Main {
         sel: usize,
@@ -323,10 +325,6 @@ impl Game {
     pub fn load_settings(&mut self) {
         self.settings = settings::load();
         self.persist = true;
-    }
-
-    pub fn settings(&self) -> &Settings {
-        &self.settings
     }
 
     fn settings_changed(&mut self) {

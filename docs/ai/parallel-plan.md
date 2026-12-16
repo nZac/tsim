@@ -30,7 +30,21 @@ Report in `docs/ai/structure-review.md`: misplaced code, duplication, missing
 abstractions, oversized files, and a cut list grouped by A/B/C below. The user
 approves the list before 0.2 starts.
 
-### 0.2 Refactor (3 agents in parallel)
+### 0.2 Refactor
+
+The cut list and the exact contracts are in `docs/ai/structure-review.md`
+(sections 2 and 3); that document is the spec for A, B and C. Order:
+
+1. **B1** clippy clean on `3d` (done by the coordinator).
+2. **A0** contract commit: types only, as in review section 3. B and C branch
+   after it merges.
+3. **A, B, C in parallel**; merge A, then C, then B.
+
+Ownership changes from the review: B also owns `src/settings.rs`; A also owns
+`src/headless.rs`, `src/agent_server.rs` and the `Scale` type in `src/world.rs`.
+A must not put `#[deprecated]` on constants B still uses until B has merged.
+New `Sim` state goes in `Default` sub-structs (e.g. `rail: RailState`) so a new
+field is one line.
 
 | Track | Owns | Seams to deliver |
 |---|---|---|
@@ -45,9 +59,9 @@ Merge order: A, then B and C rebase onto it. A keeps old call sites compiling
 
 | Track | Owns | Delivers |
 |---|---|---|
-| **`rail-core`** | new `src/sim/rail/`, `src/render/rail.rs`, `src/game/tools/rail.rs` | Track network (straight, diagonal, curves, slopes, junctions), build/remove + costs, `TrackKind { Heavy, Tram, Monorail }` (only Heavy built now), rendering, save/load |
-| **`economy`** | `src/sim/economy.rs`, `Prices` | Realistic 1950 base prices tied to metres per tile; yearly inflation index applied to prices, running costs and fares; demolition priced by what is destroyed; finance panel shows nominal values |
-| **`scale`** | `src/world.rs`, `src/render/camera.rs`, terrain mesh, world-scale constant | Finer grid (~2x tiles per side for the same land), retune sizes S–2XL, smaller model scale, subtler grid lines, farther default camera |
+| **`rail-core`** | new `src/sim/rail/`, `src/render/rail.rs`, `src/game/tools/rail.rs` | Owns also `sim/command.rs` and `sim/mod.rs` for rail variants and fields. Track stored as its own per-tile layer (trams will share road tiles; `TileUse` allows road + tram). Track network (straight, diagonal, curves, slopes, junctions), build/remove + costs, `TrackKind { Heavy, Tram, Monorail }` (only Heavy built now), rendering, save/load |
+| **`economy`** | `src/sim/economy.rs`, `Prices` | Sets all `Price` values (other tracks add their own variants as hooks). Owns the demolition cost formula; cities owns the opinion/authority reaction. Realistic 1950 base prices tied to metres per tile; yearly inflation index applied to prices, running costs and fares; demolition priced by what is destroyed; finance panel shows nominal values |
+| **`scale`** | `src/world.rs`, `src/render/camera.rs`, terrain mesh, world-scale constant | Keeps legacy saves loading via the `grid=` save key; owns fixing coordinate-based tests across `sim/**` (update, don't delete). Finer grid (~2x tiles per side for the same land), retune sizes S–2XL, smaller model scale, subtler grid lines, farther default camera |
 | **`cities`** | `src/sim/towns.rs`, `src/sim/growth.rs`, new `src/sim/authority.rs`, city building meshes | Zones (residential, commercial, office, industrial) and building tiers; towns extend their own roads; town authority with a per-company rating: permits, refusals, fines; reaction to demolition by any company (rivals included); demand feeding passengers and freight |
 
 ## Wave 2: trains (after `rail-core` merges)
@@ -55,9 +69,9 @@ Merge order: A, then B and C rebase onto it. A keeps old call sites compiling
 | Track | Delivers |
 |---|---|
 | **`rail-signals`** | Blocks, block and path signals, path reservation; collisions impossible by construction; heavy test coverage |
-| **`rail-trains`** | Consists (loco + cars), acceleration/braking, curve and slope speed limits, follow reserved paths, depots |
-| **`rail-stations`** | Multi-tile platforms, catchment, passenger + freight loading (reuse freight cargo) |
-| **`rail-ui`** | Train routes on the shared route model, buy flow, train inspector |
+| **`rail-trains`** | Owns `sim/vehicles.rs`, `sim/routes.rs`. Trains are `VehicleKind::Train` in the existing vehicles list (consist and rail-motion state behind `#[serde(default)]`). Consists (loco + cars), acceleration/braking, curve and slope speed limits, follow reserved paths, depots |
+| **`rail-stations`** | Owns `sim/stations.rs`, `sim/freight.rs`. Multi-tile platforms, catchment, passenger + freight loading (reuse freight cargo) |
+| **`rail-ui`** | Owns the timetable window and vehicle inspector. Train routes on the shared route model, buy flow, train inspector |
 
 ## Wave 3
 Streetcars (tram track on roads) and monorail as new `TrackKind`s; built-in
@@ -72,6 +86,12 @@ rivals that build rail; balance pass.
 - **D2 Prices: 1950 nominal dollars + yearly inflation** on prices, running
   costs and fares.
 - **D3 Wave 0 is a gate.** No feature work until the refactor has merged.
+- **D5 Time: real speeds divided by one time-compression factor.** Vehicles
+  have real speeds (km/h) and the world has real metres per tile; a single
+  `TIME_SCALE` constant slows movement so trips take game days. Running costs
+  per year and fares per km stay realistic.
+- **D6 Wave 0 cut list approved** (`docs/ai/structure-review.md`): all MUST
+  items (A1–A7, B1–B5, C1–C4) plus NICE A8, A9, B6. Defer A10, A11, C5, C6.
 - **D4 Agent protocol is out of scope.** The user will extend it later.
   Agents only keep `src/agent.rs` compiling and its tests passing; no new
   ops, fields or legend entries.

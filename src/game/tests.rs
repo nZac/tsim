@@ -386,7 +386,7 @@ fn bus_tool_builds_a_route_and_the_inspector_acts_on_the_bus() {
     let mut g = flat_game();
     // A road with a stop at each end, clear of the towns' streets.
     let s = play(&mut g);
-    s.sim.towns.truncate(0);
+    s.sim.towns.clear();
     let road = crate::sim::command::Command::BuildRoad {
         path: crate::sim::roads::l_path((2, 60), (40, 60)),
     };
@@ -485,7 +485,7 @@ fn the_timetable_makes_a_route_and_buys_a_bus_and_assets_list_it() {
     let mut g = flat_game();
     g.set_view(1280.0, 720.0);
     let s = play(&mut g);
-    s.sim.towns.truncate(0);
+    s.sim.towns.clear();
     let road = crate::sim::command::Command::BuildRoad {
         path: crate::sim::roads::l_path((2, 60), (40, 60)),
     };
