@@ -60,7 +60,7 @@ impl Game {
                 nav(&mut o.sel, NEW_WORLD_ROWS, key);
                 let generated = o.terrain == Terrain::Generated;
                 match (key, o.sel) {
-                    (Key::Escape, _) | (Key::Enter, 5) => next = Some(Screen::Main { sel: 0 }),
+                    (Key::Escape, _) | (Key::Enter, 6) => next = Some(Screen::Main { sel: 0 }),
                     (Key::Left | Key::Right | Key::Enter, 0) => {
                         o.terrain = match o.terrain {
                             Terrain::Generated => Terrain::Flat,
@@ -75,14 +75,16 @@ impl Game {
                     }
                     (Key::Enter, 3) if generated => o.seed = world::random_seed(),
                     (Key::Backspace, 3) if generated => o.seed >>= 4,
-                    (Key::Enter, 4) => {
+                    (Key::Left, 4) => o.rivals = o.rivals.saturating_sub(1),
+                    (Key::Right, 4) => o.rivals = (o.rivals + 1).min(MAX_RIVALS),
+                    (Key::Enter, 5) => {
                         let world = match o.terrain {
                             Terrain::Generated => {
                                 World::generate(o.seed, o.size_step, o.water_step)
                             }
                             Terrain::Flat => World::flat_new(o.seed, o.size_step),
                         };
-                        next = Some(Screen::Play(Session::new(world)));
+                        next = Some(Screen::Play(Session::new(world, o.rivals)));
                     }
                     _ => {}
                 }
@@ -255,7 +257,7 @@ impl Game {
         if s.debug_open && x >= self.view_w - l.drawer_width() as f32 {
             return true;
         }
-        if s.finance_open && inside(l.finance_rect(), x, y) {
+        if s.finance_open && inside(l.finance_rect(s.sim.companies.len()), x, y) {
             return true;
         }
         if let Some(r) = self.inspector_panel(s, &l)

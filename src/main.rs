@@ -246,6 +246,7 @@ fn main() {
             seed,
             step("--size", world::DEFAULT_SIZE_STEP),
             step("--water", world::DEFAULT_WATER_STEP),
+            step("--rivals", game::DEFAULT_RIVALS),
         );
     }
     if args.iter().any(|a| a == "--list-towns") {

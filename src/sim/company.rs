@@ -100,6 +100,9 @@ pub struct Company {
     /// Played by an outside agent (over the agent protocol), not the built-in AI.
     #[serde(default)]
     pub agent: bool,
+    /// Built-in AI: town pairs it has already tried to link.
+    #[serde(default)]
+    pub tried: Vec<(u16, u16)>,
 }
 
 /// Names and colours handed out in order: the player first, then rivals.
@@ -123,6 +126,7 @@ impl Company {
             red_months: 0,
             bankrupt: false,
             agent: false,
+            tried: Vec::new(),
         }
     }
 

@@ -419,17 +419,13 @@ pub fn bus(
 ) {
     let g = world.mesh_height(pos[0], pos[1]) + 0.03;
     let (hl, hw) = (0.3, 0.12);
-    oriented_box(
-        buf,
-        pos,
-        heading,
-        hl,
-        hw,
-        g + 0.03,
-        g + 0.27,
-        color,
-        0xE6E6E6,
-    );
+    // The roof is the company colour, lightened, so buses read from above.
+    let ch = |shift: u32| {
+        let c = (color >> shift) & 0xFF;
+        c + (255 - c) * 2 / 5
+    };
+    let roof = (ch(16) << 16) | (ch(8) << 8) | ch(0);
+    oriented_box(buf, pos, heading, hl, hw, g + 0.03, g + 0.27, color, roof);
     // A band of windows, just proud of the body.
     oriented_box(
         buf,

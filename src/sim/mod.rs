@@ -12,6 +12,7 @@ pub mod economy;
 mod growth;
 pub mod news;
 pub mod planner;
+mod rival;
 pub mod rng;
 pub mod roads;
 pub mod stations;
@@ -170,6 +171,7 @@ impl Sim {
     fn new_day(&mut self, world: &World) {
         self.station_day();
         self.vehicles_day();
+        self.rivals_day(world);
         let date = self.date();
         if date.day == 1 {
             self.end_month();

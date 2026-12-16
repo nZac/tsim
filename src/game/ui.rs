@@ -128,12 +128,18 @@ impl Layout {
     }
 
     /// The finances panel, on the left under the top bar.
-    pub(super) fn finance_rect(&self) -> Rect {
+    /// The finance panel, with a row per company in the standings.
+    pub(super) fn finance_rect(&self, companies: usize) -> Rect {
+        let standings = if companies > 1 {
+            22 + companies as i32 * 13
+        } else {
+            0
+        };
         (
             self.margin,
             self.top_h() + self.margin,
             self.t(250),
-            self.t(232),
+            self.t(232 + standings),
         )
     }
 
@@ -245,13 +251,17 @@ impl Game {
                     } else {
                         "SEED  -".to_string()
                     },
+                    match o.rivals {
+                        0 => "RIVALS  NONE".to_string(),
+                        n => format!("RIVALS  {n}"),
+                    },
                     "GENERATE".to_string(),
                     "BACK".to_string(),
                 ];
                 let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
                 menu(canvas, &refs, o.sel, canvas.height as i32 / 3, ui);
                 let hint = match o.sel {
-                    0..=2 => "LEFT/RIGHT CHANGE   UP/DOWN MOVE   ESC BACK",
+                    0..=2 | 4 => "LEFT/RIGHT CHANGE   UP/DOWN MOVE   ESC BACK",
                     3 if generated => "TYPE HEX DIGITS   BACKSPACE DELETE   ENTER RANDOM",
                     _ => "UP/DOWN MOVE   ENTER SELECT   ESC BACK",
                 };
@@ -665,8 +675,9 @@ impl Game {
     /// monthly profit.
     pub(super) fn draw_finances(&self, canvas: &mut Canvas, s: &Session, l: &Layout, alpha: u8) {
         let me = s.sim.company(PLAYER);
-        let (x, y, w, h) = l.finance_rect();
-        panel(canvas, l, (x, y, w, h), alpha);
+        let (x, y, w, _) = l.finance_rect(s.sim.companies.len());
+        let h = l.t(232);
+        panel(canvas, l, l.finance_rect(s.sim.companies.len()), alpha);
         let pad = l.t(8);
         canvas.text_f(x + pad, y + l.t(9), "FINANCES", l.text, ACCENT);
         let hint = "C TO CLOSE";
@@ -756,6 +767,37 @@ impl Game {
                 l.text * 0.8,
                 DIM,
             );
+        }
+
+        // Standings: every company's cash and fleet, richest first.
+        if s.sim.companies.len() < 2 {
+            return;
+        }
+        let mut ry = y + h + l.t(4);
+        canvas.text_f(x + pad, ry, "COMPANIES", l.text, DIM);
+        right(canvas, c1, ry, "CASH", DIM);
+        right(canvas, c2, ry, "BUSES", DIM);
+        ry += l.t(14);
+        let mut order: Vec<_> = s.sim.companies.iter().collect();
+        order.sort_by_key(|c| std::cmp::Reverse(if c.bankrupt { i64::MIN } else { c.money }));
+        for c in order {
+            canvas.fill_rect(x + pad, ry + l.t(1), l.t(3), l.t(7), c.color);
+            let name = if c.agent {
+                format!("{} (AGENT)", c.name)
+            } else {
+                c.name.clone()
+            };
+            let ink = if c.id == PLAYER { ACCENT } else { TEXT };
+            canvas.text_f(x + pad + l.t(7), ry, &name, l.text, ink);
+            if c.bankrupt {
+                right(canvas, c2, ry, "BANKRUPT", NEGATIVE);
+            } else {
+                let buses = s.sim.vehicles.iter().filter(|v| v.owner == c.id).count();
+                let cash_color = if c.money < 0 { NEGATIVE } else { TEXT };
+                right(canvas, c1, ry, &fmt_money_short(c.money), cash_color);
+                right(canvas, c2, ry, &buses.to_string(), TEXT);
+            }
+            ry += l.t(13);
         }
     }
 

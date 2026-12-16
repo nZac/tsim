@@ -138,9 +138,9 @@ enum Selection {
 
 impl Session {
     /// Opens a world with the camera centred on it.
-    fn new(world: World) -> Self {
+    fn new(world: World, rivals: usize) -> Self {
         let mut camera = Camera::centered(world.size);
-        let sim = Sim::new(&world, 0);
+        let sim = Sim::new(&world, rivals);
         // Start over the town nearest the middle, close enough to see its streets.
         let mid = (world.size / 2, world.size / 2);
         match sim.nearest_town(mid) {
@@ -189,21 +189,27 @@ struct NewWorldOpts {
     size_step: usize,
     water_step: usize,
     seed: u64,
+    rivals: usize,
 }
 
 impl NewWorldOpts {
     fn new() -> Self {
         Self {
-            sel: 4, // Generate
+            sel: 5, // Generate
             terrain: Terrain::Generated,
             size_step: DEFAULT_SIZE_STEP,
             water_step: DEFAULT_WATER_STEP,
             seed: world::random_seed(),
+            rivals: DEFAULT_RIVALS,
         }
     }
 }
 
-const NEW_WORLD_ROWS: usize = 6; // terrain, size, water, seed, generate, back
+/// Built-in rival companies in a new world, by default and at most.
+pub const DEFAULT_RIVALS: usize = 2;
+pub const MAX_RIVALS: usize = 3;
+
+const NEW_WORLD_ROWS: usize = 7; // terrain, size, water, seed, rivals, generate, back
 
 enum Screen {
     Main {
@@ -332,12 +338,13 @@ impl Game {
         seed: u64,
         size_step: usize,
         water_step: usize,
+        rivals: usize,
     ) {
         let world = match terrain {
             Terrain::Generated => World::generate(seed, size_step, water_step),
             Terrain::Flat => World::flat_new(seed, size_step),
         };
-        self.screen = Screen::Play(Session::new(world));
+        self.screen = Screen::Play(Session::new(world, rivals));
     }
 
     /// Dev: carries out a sim command for the player in the open world.
@@ -413,6 +420,7 @@ impl Game {
             world::random_seed(),
             DEFAULT_SIZE_STEP,
             DEFAULT_WATER_STEP,
+            0,
         );
     }
 
