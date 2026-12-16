@@ -16,16 +16,18 @@
 //! (tile, heading) for trains; `plan` the planner for new track.
 
 mod build;
-// The train search is for Wave 2 (trains, signals); only tests use it yet.
-#[allow(dead_code)]
 pub mod graph;
 mod plan;
-// The reservation API is for Wave 2 trains; only tests use it yet.
-#[allow(dead_code)]
 pub mod signals;
+pub mod train;
+mod trains;
 
 pub use plan::track_lines;
 pub use signals::{SignalKind, SignalState};
+#[allow(unused_imports)] // the UI's way to the train API (rail-ui)
+pub use train::{CarKind, Train};
+#[allow(unused_imports)]
+pub use trains::{CarView, TrainStatus, TrainView};
 
 use super::company::CompanyId;
 use super::grid::{Dir, Tile};
@@ -241,7 +243,6 @@ impl RailState {
     /// The ways out of `t` for a train at its centre travelling `heading`:
     /// links that make a piece with the one behind it (whether or not that
     /// link exists, so a train can start from a dead end).
-    #[allow(dead_code)] // trains, Wave 2
     pub fn exits(&self, t: Tile, heading: Dir8) -> impl Iterator<Item = Dir8> {
         let back = heading.opposite();
         Dir8::in_bits(self.links(t)).filter(move |&l| joins(l, back))
@@ -249,7 +250,6 @@ impl RailState {
 
     /// The direction of a plain straight tile (exactly two opposite links),
     /// the shorter of the two: platforms and signals sit on these.
-    #[allow(dead_code)] // platforms and signals, Wave 2
     pub fn straight(&self, t: Tile) -> Option<Dir8> {
         let links = self.links(t);
         Dir8::ALL[..4]

@@ -18,6 +18,7 @@ use super::rail::{Dir8, SignalKind, TrackKind};
 use super::roads::Tile;
 use super::routes::{RouteId, RouteSpec};
 use super::stations::{PlatformSpec, StationId, StationKind};
+use super::rail::CarKind;
 use super::vehicles::{VehicleId, VehicleKind};
 use super::{Layer, Sim};
 use crate::world::World;
@@ -47,7 +48,14 @@ pub enum Command {
     BuyBus { route: RouteSpec },
     /// A new truck carrying `cargo` on a route of truck stops.
     BuyTruck { route: RouteSpec, cargo: Cargo },
-    /// Sells a bus or truck for part of its price; what it carries is lost.
+    /// A new train on a route of rail stations: a locomotive and these cars
+    /// (`"coach"` or `{"wagon": "ore"}`), standing at the route's first
+    /// station, which needs a free platform long enough.
+    BuyTrain {
+        route: RouteSpec,
+        cars: Vec<CarKind>,
+    },
+    /// Sells a bus, truck or train for part of its price; what it carries is lost.
     SellBus { vehicle: VehicleId },
     /// Moves a bus to another route (an id, or a list of stops).
     SetRoute {
@@ -113,6 +121,7 @@ impl Command {
             Command::DemolishHouse { .. } => Layer::Buildings,
             Command::BuyBus { .. }
             | Command::BuyTruck { .. }
+            | Command::BuyTrain { .. }
             | Command::SellBus { .. }
             | Command::SetRoute { .. }
             | Command::CreateRoute { .. }
@@ -142,6 +151,7 @@ impl Command {
             | Command::RemoveSignal { .. } => Category::Construction,
             Command::BuyBus { .. }
             | Command::BuyTruck { .. }
+            | Command::BuyTrain { .. }
             | Command::SellBus { .. }
             | Command::SetRoute { .. }
             | Command::CreateRoute { .. }
@@ -216,6 +226,7 @@ impl Sim {
             Command::BuyTruck { route, cargo } => {
                 self.quote_buy(company, VehicleKind::Truck, route, Some(*cargo))
             }
+            Command::BuyTrain { route, cars } => self.quote_buy_train(company, route, cars),
             Command::SellBus { vehicle } => self.quote_sell(company, *vehicle),
             Command::SetRoute { vehicle, route } => self.quote_set_route(company, *vehicle, route),
             Command::CreateRoute { stops } => self.quote_create_route(company, stops),
@@ -269,6 +280,7 @@ impl Sim {
             Command::BuyTruck { route, cargo } => {
                 self.apply_buy(company, VehicleKind::Truck, route, Some(*cargo))
             }
+            Command::BuyTrain { route, cars } => self.apply_buy_train(company, route, cars),
             Command::SellBus { vehicle } => self.apply_sell(*vehicle),
             Command::SetRoute { vehicle, route } => self.apply_set_route(company, *vehicle, route),
             Command::CreateRoute { stops } => self.apply_create_route(company, stops),

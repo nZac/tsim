@@ -36,6 +36,10 @@ company pays goes through `Sim::price`, `Sim::delivery_pay`,
 | Bus running | $8,000 / yr | $10,000 / yr | | Drivers (about $6,000 for the hours a bus is out), fuel (about 8,000 gallons at 20c), tyres and repairs, insurance |
 | Truck | $40,000 | $14,000 | | Tractor (about $9,000) plus semi-trailer (about $4,500) |
 | Truck running | $10,000 / yr | $10,000 / yr | | Driver about $3,600, fuel about $2,200, repairs and tyres $2,500, insurance, licences and taxes $1,700 |
+| Locomotive | | $120,000 | | A 1950 diesel-electric road switcher or freight unit cost $110-200k |
+| Locomotive running | | $40,000 / yr | | Crew, fuel and servicing |
+| Passenger coach | | $45,000 (60 seats) | | Running $4,000 / yr |
+| Freight wagon | | $6,000 (40 t) | | Running $800 / yr |
 | Resale | 60% of today's price | 75% new, minus 8 points a year, at least 10% | | Used vehicles follow today's (inflated) prices and lose value with age |
 | House demolition | $2,000 + $150 / resident | $800 + $1,500 / resident | | Wrecking plus buying out the property: the 1950 median home was worth $7,354 (Census) and held 3.4 people |
 | Passenger fare | $2 + 50c / tile | 10c + 1.1c / km x factor | 10c + 35c / tile | City fares were 10c; intercity coaches about 1.8c a mile |

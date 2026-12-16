@@ -38,9 +38,9 @@ const BALLAST_LIFT: f32 = 0.018;
 const CROSSING_LIFT: f32 = 0.035;
 
 /// A sampled centre line: points and unit tangents, in tiles.
-struct Spine {
-    points: Vec<[f32; 2]>,
-    tangents: Vec<[f32; 2]>,
+pub struct Spine {
+    pub points: Vec<[f32; 2]>,
+    pub tangents: Vec<[f32; 2]>,
 }
 
 /// Where a link leaves its tile, relative to the centre.
@@ -57,7 +57,7 @@ fn norm(v: [f32; 2]) -> [f32; 2] {
 /// The centre line of a piece from link `a` to link `b` on tile `t`: a
 /// quadratic curve from one port to the other with the centre as its control
 /// point (a straight line for straight pieces).
-fn piece_spine(t: Tile, a: Dir8, b: Dir8) -> Spine {
+pub fn piece_spine(t: Tile, a: Dir8, b: Dir8) -> Spine {
     let c = [t.0 as f32 + 0.5, t.1 as f32 + 0.5];
     let (pa, pb) = (port(a), port(b));
     let p0 = [c[0] + pa[0], c[1] + pa[1]];

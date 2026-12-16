@@ -2,7 +2,7 @@
 //! the next. One model per `VehicleKind`: a new kind (a train's consist) adds
 //! a model file and one arm in `build`.
 
-use super::{MeshBuf, bus, oriented_box, truck};
+use super::{MeshBuf, bus, oriented_box, train, truck};
 use crate::render::units;
 use crate::sim::Sim;
 use crate::sim::vehicles::{Vehicle, VehicleId, VehicleKind};
@@ -47,6 +47,14 @@ pub fn build(world: &World, sim: &Sim, alpha: f32, selected: Option<VehicleId>) 
     let mut buf = MeshBuf::default();
     let scale = world.scale();
     for v in &sim.vehicles {
+        if v.kind() == VehicleKind::Train {
+            if let Some(front) = train::draw(&mut buf, world, sim, v, alpha)
+                && selected == Some(v.id)
+            {
+                marker(&mut buf, &front);
+            }
+            continue;
+        }
         let (pos, heading) = Sim::vehicle_pose(v, alpha);
         let pose = Pose {
             pos,
@@ -68,6 +76,7 @@ fn model(kind: VehicleKind) -> fn(&mut MeshBuf, &Vehicle, &Pose) {
     match kind {
         VehicleKind::Bus => bus::model,
         VehicleKind::Truck => truck::model,
+        VehicleKind::Train => train::model,
     }
 }
 

@@ -316,6 +316,135 @@ squares show who it serves. A run parallel to and near one of your stations
 joins it (the title says `PLATFORM FOR <name>`); the bulldozer removes a
 station by a click on any platform tile.
 
+## Trains (Wave 2 `rail-trains`)
+
+Code: `src/sim/rail/train.rs` (consist, motion maths, geometry, `TrainGraph`;
+no `Sim`), `src/sim/rail/trains.rs` (buying, planning, reservations, stops, UI
+view; tests in `trains/tests.rs`), `src/sim/vehicles.rs` and `routes.rs` (the
+shared stop-call logic), `src/render/models/train.rs`.
+
+A train is one `Vehicle` of kind `VehicleKind::Train` in `Sim::vehicles`, with
+`Vehicle::train: Option<Box<Train>>` (`#[serde(default)]`, no save bump). It
+shares ids, routes, orders (`wait_full`), `State` (`Loading`, `Waiting`,
+`Driving`, `Lost`), profits and selling with buses and trucks. `Vehicle::pos`
+and `heading` are the locomotive's nose; `passengers()` counts everything on
+board and `capacity` is the whole consist.
+
+- **Consist.** A locomotive plus 1 to `MAX_CARS` (12) cars, each
+  `CarKind::Coach` (60 passengers, 20 m) or `CarKind::Wagon(Cargo)` (40 t,
+  20 m); the locomotive is 18 m. Cargo is per car (`TrainCar::cargo`, `Load`s
+  as for road vehicles). A train runs at its slowest part: locomotive 100 km/h,
+  coach 110, wagon 80.
+- **Buying: no depot.** `Command::BuyTrain { route, cars }` creates the train
+  standing at the route's first station, on a free platform stop
+  (`Sim::platform_stops` with the train's length plus a tile of slack, tiles
+  nobody holds). Refusals: `A TRAIN TAKES 1 TO 12 CARS BEHIND ITS LOCOMOTIVE`,
+  `TRAINS NEED RAIL STATIONS`, `NO TRACK FROM <a> TO <b>`, `NO PLATFORM AT <s>
+  FITS THIS TRAIN` (every stop must), `NO FREE PLATFORM AT <s>`, `NO STOP ON
+  THIS ROUTE BOTH GETS AND TAKES <cargo>` (a wagon's cargo). Cost
+  `Sim::train_price(cars)`: `Price::Vehicle(Train)` (locomotive, $120,000 in
+  1950) plus `Price::Car(CarClass::Coach | Wagon)` ($45,000, $6,000). Running:
+  `Price::Running(Train)` ($40,000 a year) plus `Price::CarRunning` per car
+  ($4,000, $800), charged daily like other vehicles (`Sim::running_cost`).
+  Selling (`SellBus`) pays `resale` of `Sim::vehicle_value` (locomotive and
+  cars) and lets the tiles go. `VehicleSpec::stop` is `Rail`, so route kinds
+  match rail stations and `SetRoute`/`EditRoute` only accept rail routes
+  every platform of which fits the train. `check_route` for rail stops asks
+  `Sim::rail_connected(a, b)` (track from a stop of a to a platform of b, as
+  it stands or turned round) instead of road paths.
+- **Where it is.** `Train::trail` is a list of `TrackNode`s: the tiles the body
+  covers, then the planned way to the stop. `head` is the nose in metres from
+  `trail[0]`'s centre (links are centre to centre: one tile straight, 1.41
+  diagonal); the body reaches back `length_m()`. `Train::point_at(scale, s)`
+  turns a distance into a position and direction, following the quadratic
+  pieces the track is drawn with (`piece_spine`, `train::piece_point`);
+  `car_poses` places every car (each between two points on the trail, so cars
+  bend round curves). `speed` is m/s.
+- **Time.** A tick is one game hour, which `TIME_SCALE` squeezes into
+  `DT_S` = 0.225 real seconds of motion, so real speeds and accelerations
+  just work: `speed * DT_S` metres a tick (100 km/h is 6.25 m a tick, the same
+  as `VehicleSpec::tiles_per_tick`). Acceleration 1.0 m/s^2, service braking
+  1.2 m/s^2: a run has to be a few hundred metres to reach top speed (456 m
+  of straight peaks at 80 km/h).
+- **Speed limits** (`Train::speed_cap`): top speed; the braking curve
+  `sqrt(2 * BRAKE * distance)` to the end of what is reserved (and to the stop);
+  `CURVE_KMH` (45) through every 45 degree curve (`Dir8::turn` between the
+  heading in and the link out), braked for ahead and held until the tail has
+  cleared it; uphill, top speed falls by `CLIMB_LOSS` (2.0) per unit of grade
+  (`rail::grade`, signed by the height difference) down to 20 km/h, again
+  braked for ahead. Downhill is no faster.
+- **Planning.** `Sim::train_depart` (from `depart`, so after the dwell or when
+  lost) runs `astar` over `TrainGraph` (the `TrackGraph` rules plus: a link
+  with a signal facing the other way can't be taken) from the last node of the
+  trail to the `node` of each `platform_stops` entry of the next stop, picks the
+  cheapest (a platform another train holds costs `OCCUPIED_M` more), and
+  appends the path. **Reversal:** if the train stands exactly at the end of its
+  trail (stopped at a platform) it may turn round on the spot, only on a
+  platform tile or a dead end (`RailState::reversed`); the planner tries the
+  turned-round train too and takes it if shorter than going on by more than
+  `REVERSE_M` (60 m). The turned-round train's front is where its tail was
+  (`Train::turned_round`). Reversal in mid-leg is not planned: a leg never
+  turns back. No path: `State::Lost` for a day, then again (shown as `NoRoute`).
+  Route and track changes under a train: `Train::check` on each change of
+  `versions.rail`; a planned path that is gone is replanned, but track missing
+  under the body or the reserved tiles **wrecks** the train (removed, news
+  line, tiles released). The track remover does not refuse that yet; a
+  `TRAIN IN THE WAY` refusal in `quote_remove_track` would be kinder.
+- **Reservation and signals** (`reserve_ahead`). Tiles are reserved with
+  `needed` / `try_reserve_with` from the tile the nose is in. The train asks for
+  the whole path to its stop; if that fails it takes the longest prefix ending
+  just before a signal (the only places it can wait for sure), stops at the exit
+  port of the last reserved tile (`Train::limit`) and asks again every tick. It
+  never lets go of reserved tiles ahead. As the tail passes an exit port the
+  tile is `release`d unless the trail still uses it, plus blocks entered through
+  block signals (`Train::blocks`) are held until no trail tile is in them. A
+  path that crosses a signal the wrong way, or leaves the track, makes the
+  train replan. A red aspect for display is `RailState::aspect`.
+- **Deadlock avoidance, best effort.** Collisions are impossible (tiles are held
+  by one train, checked in the tests by sampling every body against `held_by`).
+  Deadlock is not: (1) a train will not take a prefix when track on its route is
+  held by a train running the other way (`head_on`), so opposing trains do not
+  enter the same single-track section from both ends; (2) the whole-path ask is
+  all-or-nothing, so a train never holds half a route it cannot finish when
+  there are no signals. Still deadlocked: two trains with a single platform at
+  each end swapping places (each holds its platform and needs the other's); give
+  stations two platforms, or loop the line one way with signals. There is no
+  timeout or back-up manoeuvre, and the planner doesn't route around trains
+  (only prefers a free platform), so a passing loop is not used on its own.
+- **Stops.** On arrival (`front` at the stop node, stopped) `call_at` runs
+  `train_call_at`: per car, cargo from another station is delivered with
+  `station_unload` (paid, booked as income like `call_at`, `Event::Income`) if
+  the station takes that; then each car with room takes `station_load` for its
+  own kind. Dwell is `TRAIN_DWELL` (12 ticks, half a day). "Wait to fill" holds
+  the train while some car with room has more to come (`train_can_fill`,
+  `can_fill_what`).
+- **Rendering.** `models::train::draw` (called from `models::vehicles::build`):
+  locomotive in the company's colour, coaches silver with a stripe, wagons open
+  with their load. `piece_spine` in `models/rail.rs` is now public.
+
+### API for rail-ui
+
+```rust
+Command::BuyTrain { route: RouteSpec, cars: Vec<CarKind> } // {"type":"buy_train","route":[1,2],"cars":["coach",{"wagon":"ore"}]}
+Sim::quote(world, company, &cmd)                  // the price, or the refusal text to show
+Sim::train_price(&[CarKind]) -> Money             // for the buy dialog
+Sim::price(Price::Vehicle(VehicleKind::Train)), Price::Car(CarClass), Price::Running/CarRunning
+Sim::train_fits(station, length_m + tile)         // or just quote the command
+Sim::train_view(&Vehicle) -> Option<TrainView>    // inspector data
+// TrainView { status: AtStop | Running | WaitingAtSignal | WaitingForTrack | NoRoute,
+//             speed_kmh, top_speed_kmh, length_m, cars: Vec<CarView { kind, carried, capacity }> }
+Vehicle::{kind(), passengers() /* all cars */, capacity, train, profit_*}
+Train::{cars, length_m(), capacity(), carried(), speed_kmh(), top_speed()}
+CarKind::{Coach, Wagon(Cargo)}, ::name(), ::capacity(), ::carries()
+VehicleKind::ALL includes Train; `calls_at(StationKind::Rail)` gives Train.
+Sim::running_cost(&Vehicle), Sim::vehicle_value(&Vehicle)
+```
+
+Routes on rail stations use the ordinary route commands (`CreateRoute`,
+`EditRoute`, `SetWaitFull`). Wagons need a route whose stops get and take that
+cargo (`Sim::route_cargoes`). Not built: a depot (trains appear at the first
+station), a signal tool and signal drawing, timetables.
+
 ## How Wave 2 attaches
 
 - **Signals** sit on a link of a tile: `(Tile, Dir8)` facing a heading, i.e.
@@ -326,11 +455,9 @@ station by a click on any platform tile.
   signals on it (`RailState::remove` is the one place).
 - **Platforms** (done, see "Stations"): runs of plain straight tiles in one
   line; a station is a set of parallel runs; track edits under them are refused.
-- **Trains** are `VehicleKind::Train` in `Sim::vehicles`; their position is a
-  `TrackNode` plus progress along the piece. Piece geometry for drawing
-  trains is `piece_spine` in `models/rail.rs` (make it public); for speed
-  limits, the turn between heading and link (`Dir8::turn`) and
-  `rail::grade`.
+- **Trains** (done, see "Trains"): `VehicleKind::Train` in `Sim::vehicles`,
+  a trail of `TrackNode`s plus distance along it; speed limits from
+  `Dir8::turn` and `rail::grade`.
 - **Trams** (Wave 3): `TrackKind::Tram` on road tiles. Lift the "not
   available" refusal, and in `check_links` and `road_over_track` let trams
   follow any road links instead of the crossing rule. Monorail: elevated, so
