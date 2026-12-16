@@ -29,14 +29,16 @@ const HEIGHT_M: f32 = 5.0;
 pub fn draw(buf: &mut MeshBuf, world: &World, sim: &Sim) {
     for (node, kind) in sim.rail.signals() {
         let aspect = sim.rail.aspect(node, None);
-        signal(buf, world, node, kind, Some(aspect));
+        let lift = super::monorail::lift_at(world, sim, node.0);
+        signal(buf, world, node, kind, Some(aspect), lift);
     }
 }
 
 /// A signal as it would stand at `node` (for the tool's ghost), lit green.
-pub fn ghost(world: &World, node: TrackNode, kind: SignalKind) -> MeshBuf {
+pub fn ghost(world: &World, sim: &Sim, node: TrackNode, kind: SignalKind) -> MeshBuf {
     let mut buf = MeshBuf::default();
-    signal(&mut buf, world, node, kind, Some(Aspect::Green));
+    let lift = super::monorail::lift_at(world, sim, node.0);
+    signal(&mut buf, world, node, kind, Some(Aspect::Green), lift);
     buf
 }
 
@@ -48,6 +50,7 @@ fn signal(
     node: TrackNode,
     kind: SignalKind,
     aspect: Option<Aspect>,
+    lift: f32,
 ) {
     let scale = world.scale();
     let m = |metres: f32| units::m(scale, metres);
@@ -65,7 +68,7 @@ fn signal(
         c[1] - f[1] * back + right[1] * m(SIDE_M),
     ];
     let angle = f[1].atan2(f[0]);
-    let g = world.mesh_height(p[0], p[1]);
+    let g = world.mesh_height(p[0], p[1]) + lift;
     let (post_w, head_w) = (m(0.18), m(0.5));
     oriented_box(
         buf,
@@ -73,7 +76,7 @@ fn signal(
         angle,
         post_w,
         post_w,
-        g,
+        g - lift, // a mast from the ground beside an elevated beam
         g + m(HEIGHT_M),
         POST,
         POST,
@@ -158,7 +161,7 @@ mod tests {
         let mut b = MeshBuf::default();
         draw(&mut b, &w, &sim);
         assert!(!b.vertices.is_empty());
-        let g = ghost(&w, ((25, 20), Dir8::E), SignalKind::Block);
+        let g = ghost(&w, &sim, ((25, 20), Dir8::E), SignalKind::Block);
         assert!(!g.vertices.is_empty());
     }
 }

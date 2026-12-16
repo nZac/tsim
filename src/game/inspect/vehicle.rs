@@ -36,6 +36,7 @@ pub(super) fn rows(s: &Session, id: VehicleId) -> Option<Inspector> {
                 let (what, unit) = match c.kind {
                     CarKind::Coach => ("COACH".to_string(), ""),
                     CarKind::Wagon(cargo) => (format!("{} WAGON", cargo.name()), " T"),
+                    CarKind::Monorail => ("MONORAIL CAR".to_string(), ""),
                 };
                 rows.push((
                     format!("  {} {what}", i + 1),

@@ -44,12 +44,12 @@ pub struct Spine {
 }
 
 /// Where a link leaves its tile, relative to the centre.
-fn port(d: Dir8) -> [f32; 2] {
+pub(super) fn port(d: Dir8) -> [f32; 2] {
     let (dx, dz) = d.offset();
     [dx as f32 * 0.5, dz as f32 * 0.5]
 }
 
-fn norm(v: [f32; 2]) -> [f32; 2] {
+pub(super) fn norm(v: [f32; 2]) -> [f32; 2] {
     let l = (v[0] * v[0] + v[1] * v[1]).sqrt().max(1e-6);
     [v[0] / l, v[1] / l]
 }
@@ -85,7 +85,7 @@ pub fn piece_spine(t: Tile, a: Dir8, b: Dir8) -> Spine {
 
 /// A straight centre line along link `d` of tile `t`, from `from` to `to`
 /// (fractions of the way from the centre to the port).
-fn link_spine(t: Tile, d: Dir8, from: f32, to: f32) -> Spine {
+pub(super) fn link_spine(t: Tile, d: Dir8, from: f32, to: f32) -> Spine {
     let c = [t.0 as f32 + 0.5, t.1 as f32 + 0.5];
     let p = port(d);
     let n = 6;
@@ -101,7 +101,7 @@ fn link_spine(t: Tile, d: Dir8, from: f32, to: f32) -> Spine {
 }
 
 /// Left of a tangent, in the ground plane.
-fn left(t: [f32; 2]) -> [f32; 2] {
+pub(super) fn left(t: [f32; 2]) -> [f32; 2] {
     [t[1], -t[0]]
 }
 
@@ -135,7 +135,14 @@ fn ribbon(buf: &mut MeshBuf, world: &World, s: &Spine, half: f32, lift: f32, col
 
 /// A box over four ground points (counter-clockwise seen from above), from
 /// `y0` to `y1` above the ground at each corner: a top and four sides.
-fn ground_box(buf: &mut MeshBuf, world: &World, c: [[f32; 2]; 4], y0: f32, y1: f32, color: u32) {
+pub(super) fn ground_box(
+    buf: &mut MeshBuf,
+    world: &World,
+    c: [[f32; 2]; 4],
+    y0: f32,
+    y1: f32,
+    color: u32,
+) {
     let col = rgb(color);
     let side = [col[0] * 0.8, col[1] * 0.8, col[2] * 0.8];
     let lo: Vec<_> = c.iter().map(|&p| ground(world, p, y0)).collect();
@@ -150,7 +157,7 @@ fn ground_box(buf: &mut MeshBuf, world: &World, c: [[f32; 2]; 4], y0: f32, y1: f
 /// The four corners of a rectangle centred on `p`, `along` long in direction
 /// `t` and `across` wide, counter-clockwise seen from above (y up, so with
 /// x east and z south that is clockwise on a map).
-fn rect(p: [f32; 2], t: [f32; 2], along: f32, across: f32) -> [[f32; 2]; 4] {
+pub(super) fn rect(p: [f32; 2], t: [f32; 2], along: f32, across: f32) -> [[f32; 2]; 4] {
     let l = left(t);
     let (a, w) = (along / 2.0, across / 2.0);
     let at = |i: f32, j: f32| {
@@ -282,7 +289,7 @@ fn tile(
 }
 
 fn all_tiles(world: &World, sim: &Sim, buf: &mut MeshBuf, bed: bool) {
-    for (t, k) in sim.rail.tiles() {
+    for (t, k) in sim.rail.tiles().filter(|(_, k)| !k.kind.elevated()) {
         tile(buf, world, world.scale(), t, k.links, sim.roads.has(t), bed);
     }
 }

@@ -27,6 +27,8 @@ company pays goes through `Sim::price`, `Sim::delivery_pay`,
 | Rail removal | | $12,000 / km | $144 / tile | Lifting rail and sleepers |
 | Rail upkeep | | $2,500 / km / yr | $30 / tile / yr | Track gangs, ballast and sleeper renewal; roughly twice a road's |
 | Rail station | | $25,000 building + $400,000 / km of platform | $2,400 / platform tile | Booking hall, shelters, signage, then edge, surfacing and canopy by length |
+| Monorail track | | $400,000 / km | $2,400 / 6 m tile | Elevated beam on pillars, over roads; dearer than heavy rail to lay (`Price::MonoTrack`). Slope extra 30%, removal $40,000 / km, upkeep $1,500 / km / yr (cheaper than rail) |
+| Monorail station | | $60,000 building + $900,000 / km of platform | $5,400 / platform tile | Elevated platform (`Price::MonoStation`, `MonoPlatform`); removal $90,000 / km |
 | Platform removal | | $40,000 / km | $240 / tile | Taking up the platform; the station also pays `Stop removal` |
 | Bus stop | $5,000 | $1,500 | | Sign, shelter and a paved bay |
 | Truck stop | $6,000 | $5,000 | | A paved loading yard with a small dock |
@@ -38,6 +40,8 @@ company pays goes through `Sim::price`, `Sim::delivery_pay`,
 | Truck running | $10,000 / yr | $10,000 / yr | | Driver about $3,600, fuel about $2,200, repairs and tyres $2,500, insurance, licences and taxes $1,700 |
 | Locomotive | | $120,000 | | A 1950 diesel-electric road switcher or freight unit cost $110-200k |
 | Locomotive running | | $40,000 / yr | | Crew, fuel and servicing |
+| Monorail driving car | | $150,000 | | `Price::MonoPower`; running $24,000 / yr (`MonoPowerRunning`) |
+| Monorail car | | $60,000 | | `Price::Car(CarClass::Monorail)`; 80 passengers; running $2,500 / yr |
 | Passenger coach | | $45,000 (60 seats) | | Running $4,000 / yr |
 | Freight wagon | | $6,000 (40 t) | | Running $800 / yr |
 | Resale | 60% of today's price | 75% new, minus 8 points a year, at least 10% | | Used vehicles follow today's (inflated) prices and lose value with age |

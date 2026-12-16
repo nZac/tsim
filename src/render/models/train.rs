@@ -2,6 +2,7 @@
 //! `Train::car_poses` (so they bend round curves) and drawn as boxes.
 //! Locomotive 18 m, cars 20 m, all 3 m wide, about 4 m high.
 
+use super::monorail;
 use super::vehicles::Pose;
 use super::{MeshBuf, oriented_box};
 use crate::render::units;
@@ -22,9 +23,12 @@ pub fn draw(buf: &mut MeshBuf, world: &World, sim: &Sim, v: &Vehicle, alpha: f32
     let scale = world.scale();
     let color = sim.company(v.owner).color;
     let head = t.prev_head + (t.head - t.prev_head) * alpha;
+    let mono = t.track().elevated();
+    // A monorail rides on top of its beam.
+    let lift = if mono { monorail::lift(scale) } else { 0.0 };
     let mut first = None;
     for c in t.car_poses(scale, head) {
-        let ground = world.mesh_height(c.pos[0], c.pos[1]) + units::m(scale, CLEARANCE_M);
+        let ground = world.mesh_height(c.pos[0], c.pos[1]) + lift + units::m(scale, CLEARANCE_M);
         let pose = Pose {
             pos: c.pos,
             heading: c.heading,
@@ -32,7 +36,11 @@ pub fn draw(buf: &mut MeshBuf, world: &World, sim: &Sim, v: &Vehicle, alpha: f32
             color,
             scale,
         };
-        car(buf, &c, &pose);
+        if mono {
+            monorail_car(buf, &c, &pose);
+        } else {
+            car(buf, &c, &pose);
+        }
         first.get_or_insert(pose);
     }
     first
@@ -127,6 +135,8 @@ fn car(buf: &mut MeshBuf, c: &CarPose, p: &Pose) {
                 p.color,
             );
         }
+        // Monorail cars are drawn by `monorail_car`.
+        Some(crate::sim::rail::CarKind::Monorail) => {}
         Some(crate::sim::rail::CarKind::Wagon(cargo)) => {
             // An open wagon showing its load.
             let rim = g + p.m(2.6);
@@ -157,6 +167,80 @@ fn car(buf: &mut MeshBuf, c: &CarPose, p: &Pose) {
                 );
             }
         }
+    }
+}
+
+/// A monorail car (the driving car has a cab at the front): a streamlined
+/// body in white with the company's stripe, its skirts straddling the beam.
+fn monorail_car(buf: &mut MeshBuf, c: &CarPose, p: &Pose) {
+    let (g, hl, hw) = (p.ground, p.m(c.length_m / 2.0 - 0.25), p.m(WIDTH_M / 2.0));
+    let skirt = hw * 0.35;
+    for side in [-1.0f32, 1.0] {
+        let at = [
+            p.pos[0] - p.heading.sin() * side * (hw - skirt),
+            p.pos[1] + p.heading.cos() * side * (hw - skirt),
+        ];
+        oriented_box(
+            buf,
+            at,
+            p.heading,
+            hl,
+            skirt,
+            g - p.m(0.9),
+            g + p.m(0.6),
+            0x3A3F45,
+            0x3A3F45,
+        );
+    }
+    let body = if c.kind.is_none() { p.color } else { 0xE6E8EA };
+    oriented_box(
+        buf,
+        p.pos,
+        p.heading,
+        hl,
+        hw,
+        g + p.m(0.6),
+        g + p.m(3.2),
+        body,
+        0xA9AEB4,
+    );
+    // Windows and the company's stripe.
+    oriented_box(
+        buf,
+        p.pos,
+        p.heading,
+        hl - p.m(0.4),
+        hw + p.m(0.04),
+        g + p.m(1.6),
+        g + p.m(2.6),
+        0x26303A,
+        0x26303A,
+    );
+    if c.kind.is_some() {
+        oriented_box(
+            buf,
+            p.pos,
+            p.heading,
+            hl + p.m(0.02),
+            hw + p.m(0.06),
+            g + p.m(0.9),
+            g + p.m(1.3),
+            p.color,
+            p.color,
+        );
+    } else {
+        // The driving car: a dark cab glass at the front.
+        oriented_box(
+            buf,
+            p.ahead(c.length_m / 2.0 - 1.6),
+            p.heading,
+            p.m(1.4),
+            hw + p.m(0.05),
+            g + p.m(1.3),
+            g + p.m(2.8),
+            0x1B242D,
+            0x1B242D,
+        );
     }
 }
 

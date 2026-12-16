@@ -303,17 +303,15 @@ impl Sim {
     fn end_month(&mut self) {
         self.station_month();
         self.industry_month();
-        let (road_upkeep, stop_upkeep, rail_upkeep) = (
+        let (road_upkeep, stop_upkeep) = (
             self.price(economy::Price::RoadUpkeep),
             self.price(economy::Price::StopUpkeep),
-            self.price(economy::Price::RailUpkeep),
         );
         for i in 0..self.companies.len() {
             let id = i as CompanyId;
             let roads = self.roads.count_owned(id) as i64;
             let stops = self.stations.iter().filter(|s| s.owner == id).count() as i64;
-            let track = self.rail.count_owned(id) as i64;
-            let upkeep = (roads * road_upkeep + stops * stop_upkeep + track * rail_upkeep) / 12;
+            let upkeep = (roads * road_upkeep + stops * stop_upkeep + self.track_upkeep(id)) / 12;
             if upkeep > 0 {
                 self.companies[i].book(Category::Property, -upkeep);
             }

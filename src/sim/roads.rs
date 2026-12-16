@@ -139,7 +139,11 @@ impl Sim {
         if here.road {
             return Ok(0);
         }
-        if here.rail.is_some() {
+        if here.rail_station.is_some() {
+            return Err(Refusal::at("STATION IN THE WAY", t));
+        }
+        // A monorail is overhead: the road passes under it.
+        if here.rail.is_some_and(|k| !k.elevated()) {
             // Level crossings are made by `quote_build_road`, which knows the
             // road's direction.
             return Err(Refusal::at("TRACK IN THE WAY", t));

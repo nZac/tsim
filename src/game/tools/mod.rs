@@ -35,6 +35,7 @@ pub(super) enum Tool {
     RailStation,
     BlockSignal,
     PathSignal,
+    Monorail,
     Bulldoze,
 }
 
@@ -49,6 +50,7 @@ pub(super) static TOOLS: &[ToolDef] = &[
     rail_station::TOOL,
     signal::BLOCK,
     signal::PATH,
+    rail::MONORAIL,
     bulldoze::TOOL,
 ];
 

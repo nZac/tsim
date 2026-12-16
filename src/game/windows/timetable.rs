@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::sim::economy::Price;
-use crate::sim::rail::train::{LOCO_LEN_M, MAX_CARS};
+use crate::sim::rail::train::{MAX_CARS, monorail_preset};
 use crate::sim::rail::{CarKind, Train};
 use crate::sim::routes::{Route, RouteSpec};
 use crate::sim::vehicles::VehicleKind;
@@ -102,6 +102,7 @@ fn car_name(c: CarKind) -> String {
     match c {
         CarKind::Coach => "COACH".to_string(),
         CarKind::Wagon(cargo) => format!("{} WAGON", cargo.name()),
+        CarKind::Monorail => "MONORAIL CAR".to_string(),
     }
 }
 
@@ -119,10 +120,16 @@ impl Session {
         let (rx, top, rw, bottom) = area;
         let sim = &self.sim;
         let row_h = l.t(13);
+        // A monorail is a fixed set: no adding or removing cars.
+        let mono = cars.first().is_some_and(|c| c.track().elevated());
         sheet.text(
             rx,
             top,
-            format!("BUY A TRAIN FOR {}", route.name()),
+            format!(
+                "BUY A {} FOR {}",
+                if mono { "MONORAIL" } else { "TRAIN" },
+                route.name()
+            ),
             l.text,
             ACCENT,
         );
@@ -141,11 +148,23 @@ impl Session {
             sheet,
             y,
             vec![
-                cell(l.t(3), "LOCOMOTIVE", TEXT),
-                cell(l.t(120), format!("{LOCO_LEN_M:.0} M"), DIM),
+                cell(
+                    l.t(3),
+                    if mono { "DRIVING CAR" } else { "LOCOMOTIVE" },
+                    TEXT,
+                ),
+                cell(
+                    l.t(120),
+                    format!("{:.0} M", Train::new(cars).loco_len_m()),
+                    DIM,
+                ),
                 cell_r(
                     price_x,
-                    fmt_money(sim.price(Price::Vehicle(VehicleKind::Train))),
+                    fmt_money(sim.price(if mono {
+                        Price::MonoPower
+                    } else {
+                        Price::Vehicle(VehicleKind::Train)
+                    })),
                     DIM,
                 ),
             ],
@@ -165,6 +184,7 @@ impl Session {
             let what = match c {
                 CarKind::Coach => format!("{} PASSENGERS", c.capacity()),
                 CarKind::Wagon(_) => format!("{} T", c.capacity()),
+                CarKind::Monorail => format!("{} PASSENGERS", c.capacity()),
             };
             row(
                 sheet,
@@ -176,12 +196,14 @@ impl Session {
                 ],
             );
             let by = y + l.t(1);
-            sheet.button(
-                (rx + rw - bw, by, bw, row_h - l.t(2)),
-                "X",
-                Click::RemoveCar(i),
-                Tone::Danger,
-            );
+            if !mono {
+                sheet.button(
+                    (rx + rw - bw, by, bw, row_h - l.t(2)),
+                    "X",
+                    Click::RemoveCar(i),
+                    Tone::Danger,
+                );
+            }
             y += row_h;
         }
 
@@ -191,14 +213,20 @@ impl Session {
         let full = cars.len() >= MAX_CARS;
         let mut kinds = vec![CarKind::Coach];
         kinds.extend(cargoes.iter().map(|&c| CarKind::Wagon(c)));
+        if mono {
+            kinds.clear();
+        }
         let gap = l.t(3);
         let n = kinds.len() as i32 + 1;
         let w1 = (rw - gap * (n - 1)) / n;
-        sheet.text(rx, adds_y - l.t(11), "ADD A CAR", l.text * 0.85, DIM);
+        if !mono {
+            sheet.text(rx, adds_y - l.t(11), "ADD A CAR", l.text * 0.85, DIM);
+        }
         for (k, &c) in kinds.iter().enumerate() {
             let label = match c {
                 CarKind::Coach => "+ COACH".to_string(),
                 CarKind::Wagon(cargo) => format!("+ {}", cargo.name()),
+                CarKind::Monorail => "+ CAR".to_string(),
             };
             sheet.button(
                 (rx + k as i32 * (w1 + gap), adds_y, w1, l.t(16)),
@@ -207,7 +235,15 @@ impl Session {
                 if full { Tone::Off } else { Tone::Normal },
             );
         }
-        if cargoes.is_empty() {
+        if mono {
+            sheet.text(
+                rx,
+                adds_y + l.t(4),
+                "A MONORAIL IS A FIXED SET OF CARS, PASSENGERS ONLY",
+                l.text * 0.85,
+                DIM,
+            );
+        } else if cargoes.is_empty() {
             let x = rx + kinds.len() as i32 * (w1 + gap);
             sheet.text(
                 x,
@@ -222,7 +258,7 @@ impl Session {
         let t = Train::new(cars);
         let passengers: u32 = cars
             .iter()
-            .filter(|c| matches!(c, CarKind::Coach))
+            .filter(|c| matches!(c, CarKind::Coach | CarKind::Monorail))
             .map(|c| c.capacity())
             .sum();
         let mut load = vec![];
@@ -246,11 +282,14 @@ impl Session {
             t.length_m() + sim.scale.metres(1.0),
             t.top_speed() * 3.6
         );
-        let running = sim.price(Price::Running(VehicleKind::Train))
-            + cars
-                .iter()
-                .map(|c| sim.price(Price::CarRunning(c.class())))
-                .sum::<i64>();
+        let running = sim.price(if mono {
+            Price::MonoPowerRunning
+        } else {
+            Price::Running(VehicleKind::Train)
+        }) + cars
+            .iter()
+            .map(|c| sim.price(Price::CarRunning(c.class())))
+            .sum::<i64>();
         let sum_y = bottom - l.t(16 + 14 + 28);
         sheet.text(rx, sum_y, fit(&size, rw, l.text), l.text, TEXT);
         let carry = if load.is_empty() {
@@ -643,21 +682,35 @@ fn click(s: &mut Session, c: Click) -> Option<String> {
             }
         }
         Click::BuildTrain => {
-            let t = tt?;
-            t.consist.get_or_insert_with(|| vec![CarKind::Coach; 2]);
+            // A route of monorail stations gets the monorail's fixed set.
+            let mono = tt.as_ref().and_then(|t| t.route).is_some_and(|id| {
+                s.sim
+                    .route(id)
+                    .and_then(|r| r.stops.first().copied())
+                    .and_then(|st| s.sim.station_track(st))
+                    .is_some_and(|k| k.elevated())
+            });
+            let tt = tt?;
+            tt.consist.get_or_insert_with(|| {
+                if mono {
+                    monorail_preset()
+                } else {
+                    vec![CarKind::Coach; 2]
+                }
+            });
         }
         Click::CloseTrain => {
             tt?.consist = None;
         }
         Click::AddCar(kind) => {
             let cars = tt?.consist.as_mut()?;
-            if cars.len() < MAX_CARS {
+            if cars.len() < MAX_CARS && kind.track() == cars[0].track() {
                 cars.push(kind);
             }
         }
         Click::RemoveCar(i) => {
             let cars = tt?.consist.as_mut()?;
-            if i < cars.len() {
+            if i < cars.len() && !cars[i].track().elevated() {
                 cars.remove(i);
             }
         }

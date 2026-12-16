@@ -18,7 +18,7 @@
 //! the next tile.
 
 use super::graph::{TrackNode, octile_m};
-use super::{Dir8, RailState, step8};
+use super::{Dir8, RailState, TrackKind, step8};
 use crate::sim::economy::*;
 use crate::sim::grid::Tile;
 use crate::sim::industry::Cargo;
@@ -50,6 +50,20 @@ pub const CURVE_KMH: f32 = 45.0;
 pub const CLIMB_LOSS: f32 = 2.0;
 pub const CLIMB_MIN_KMH: f32 = 20.0;
 
+/// Monorail lengths in metres: the driving car and each passenger car.
+pub const MONO_LOCO_LEN_M: f32 = 15.0;
+pub const MONO_CAR_LEN_M: f32 = 15.0;
+/// A monorail is the fixed set of its driving car and this many cars.
+pub const MONO_CARS: usize = 3;
+/// Monorail top speed, acceleration, braking (m/s^2), curve speed and
+/// climbing loss: lighter and grippier than a diesel train, so it accelerates
+/// harder, rounds the 45 degree pieces faster and slows less on grades.
+pub const MONO_SPEED_KMH: f32 = 110.0;
+pub const MONO_ACCEL: f32 = 1.5;
+pub const MONO_BRAKE: f32 = 1.4;
+pub const MONO_CURVE_KMH: f32 = 70.0;
+pub const MONO_CLIMB_LOSS: f32 = 1.0;
+
 /// What a train car is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +72,8 @@ pub enum CarKind {
     Coach,
     /// Carries tonnes of one cargo.
     Wagon(Cargo),
+    /// A monorail passenger car (monorail trains are a fixed set of these).
+    Monorail,
 }
 
 /// Coaches and wagons, for prices.
@@ -65,6 +81,7 @@ pub enum CarKind {
 pub enum CarClass {
     Coach,
     Wagon,
+    Monorail,
 }
 
 impl CarClass {
@@ -72,6 +89,7 @@ impl CarClass {
         match self {
             CarClass::Coach => COACH_PRICE,
             CarClass::Wagon => WAGON_PRICE,
+            CarClass::Monorail => MONO_CAR_PRICE,
         }
     }
 
@@ -79,6 +97,7 @@ impl CarClass {
         match self {
             CarClass::Coach => COACH_RUNNING,
             CarClass::Wagon => WAGON_RUNNING,
+            CarClass::Monorail => MONO_CAR_RUNNING,
         }
     }
 }
@@ -88,12 +107,13 @@ impl CarKind {
         match self {
             CarKind::Coach => CarClass::Coach,
             CarKind::Wagon(_) => CarClass::Wagon,
+            CarKind::Monorail => CarClass::Monorail,
         }
     }
 
     pub fn carries(self) -> Carries {
         match self {
-            CarKind::Coach => Carries::Passengers,
+            CarKind::Coach | CarKind::Monorail => Carries::Passengers,
             CarKind::Wagon(c) => Carries::Cargo(c),
         }
     }
@@ -103,6 +123,7 @@ impl CarKind {
         match self {
             CarKind::Coach => COACH_CAPACITY,
             CarKind::Wagon(_) => WAGON_CAPACITY,
+            CarKind::Monorail => MONO_CAR_CAPACITY,
         }
     }
 
@@ -111,6 +132,7 @@ impl CarKind {
         match self {
             CarKind::Coach => 110.0,
             CarKind::Wagon(_) => 80.0,
+            CarKind::Monorail => MONO_SPEED_KMH,
         }
     }
 
@@ -119,8 +141,30 @@ impl CarKind {
         match self {
             CarKind::Coach => "COACH",
             CarKind::Wagon(_) => "WAGON",
+            CarKind::Monorail => "MONORAIL CAR",
         }
     }
+
+    /// Length in metres.
+    pub fn length_m(self) -> f32 {
+        match self {
+            CarKind::Monorail => MONO_CAR_LEN_M,
+            _ => CAR_LEN_M,
+        }
+    }
+
+    /// The track it runs on.
+    pub fn track(self) -> TrackKind {
+        match self {
+            CarKind::Monorail => TrackKind::Monorail,
+            _ => TrackKind::Heavy,
+        }
+    }
+}
+
+/// The cars of a monorail train: always this set.
+pub fn monorail_preset() -> Vec<CarKind> {
+    vec![CarKind::Monorail; MONO_CARS]
 }
 
 /// One car and what is on board.
@@ -208,17 +252,45 @@ impl Train {
         }
     }
 
+    /// The track it runs on: a monorail's cars are monorail cars.
+    pub fn track(&self) -> TrackKind {
+        self.cars
+            .first()
+            .map_or(TrackKind::Heavy, |c| c.kind.track())
+    }
+
+    /// Length of the locomotive (or driving car), metres.
+    pub fn loco_len_m(&self) -> f32 {
+        match self.track() {
+            TrackKind::Monorail => MONO_LOCO_LEN_M,
+            _ => LOCO_LEN_M,
+        }
+    }
+
+    /// Acceleration, service braking (m/s^2), speed through a 45 degree
+    /// curve (km/h) and speed lost climbing, for this kind of train.
+    fn dynamics(&self) -> (f32, f32, f32, f32) {
+        match self.track() {
+            TrackKind::Monorail => (MONO_ACCEL, MONO_BRAKE, MONO_CURVE_KMH, MONO_CLIMB_LOSS),
+            _ => (ACCEL, BRAKE, CURVE_KMH, CLIMB_LOSS),
+        }
+    }
+
     /// Locomotive and cars, nose to tail.
     pub fn length_m(&self) -> f32 {
-        LOCO_LEN_M + self.cars.len() as f32 * CAR_LEN_M
+        self.loco_len_m() + self.cars.iter().map(|c| c.kind.length_m()).sum::<f32>()
     }
 
     /// Top speed in m/s: the slowest part.
     pub fn top_speed(&self) -> f32 {
+        let loco = match self.track() {
+            TrackKind::Monorail => MONO_SPEED_KMH,
+            _ => LOCO_SPEED_KMH,
+        };
         self.cars
             .iter()
             .map(|c| c.kind.speed_kmh())
-            .fold(LOCO_SPEED_KMH, f32::min)
+            .fold(loco, f32::min)
             / 3.6
     }
 
@@ -294,8 +366,9 @@ impl Train {
     /// from a tile in a direction (rise over run, uphill positive).
     pub fn speed_cap(&self, d: &[f32], stop_at: f32, climb: &dyn Fn(Tile, Dir8) -> f32) -> f32 {
         let top = self.top_speed();
+        let (_, brake, curve_kmh, climb_loss) = self.dynamics();
         let room = (stop_at - self.head).max(0.0);
-        let mut cap = top.min((2.0 * BRAKE * room).sqrt());
+        let mut cap = top.min((2.0 * brake * room).sqrt());
         let tail = self.head - self.length_m();
         let n = self.trail.len();
         // Slow until `at` metres, then hold it while the body is within
@@ -305,7 +378,7 @@ impl Train {
                 return;
             }
             let ahead = (from - self.head).max(0.0);
-            cap = cap.min((limit * limit + 2.0 * BRAKE * ahead).sqrt());
+            cap = cap.min((limit * limit + 2.0 * brake * ahead).sqrt());
         };
         for i in 0..n.saturating_sub(1) {
             if d[i + 1] < tail {
@@ -313,11 +386,11 @@ impl Train {
             }
             // The curve at node i: arriving one way, leaving another.
             if Dir8::turn(self.trail[i].1, self.trail[i + 1].1) > 0 {
-                slow(CURVE_KMH / 3.6, d[i], d[i]);
+                slow(curve_kmh / 3.6, d[i], d[i]);
             }
             let g = climb(self.trail[i].0, self.trail[i + 1].1);
             if g > 0.0 {
-                let v = (top * (1.0 - CLIMB_LOSS * g)).max(CLIMB_MIN_KMH / 3.6);
+                let v = (top * (1.0 - climb_loss * g)).max(CLIMB_MIN_KMH / 3.6);
                 slow(v.min(top), d[i], d[i + 1]);
             }
         }
@@ -327,10 +400,11 @@ impl Train {
     /// One tick of motion towards `stop_at`: speed up or brake to the cap,
     /// then move (never past `stop_at`). Returns the metres moved.
     pub fn advance(&mut self, cap: f32, stop_at: f32) -> f32 {
+        let (accel, brake, _, _) = self.dynamics();
         let v = if self.speed < cap {
-            (self.speed + ACCEL * DT_S).min(cap)
+            (self.speed + accel * DT_S).min(cap)
         } else {
-            cap.max(self.speed - 1.5 * BRAKE * DT_S)
+            cap.max(self.speed - 1.5 * brake * DT_S)
         };
         let room = (stop_at - self.head).max(0.0);
         let step = v * DT_S;
@@ -397,11 +471,11 @@ impl Train {
             });
             front -= len;
         };
-        place(None, LOCO_LEN_M, 0.0);
+        place(None, self.loco_len_m(), 0.0);
         for c in &self.cars {
             place(
                 Some(c.kind),
-                CAR_LEN_M,
+                c.kind.length_m(),
                 c.carried() as f32 / c.kind.capacity() as f32,
             );
         }

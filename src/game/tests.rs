@@ -905,3 +905,84 @@ fn a_train_is_bought_from_the_timetable_and_inspected() {
     assert!(i.rows.iter().any(|(_, v)| v.contains("14 TILES")));
     g.draw(&mut canvas);
 }
+
+#[test]
+fn monorail_tool_crosses_a_road_and_a_monorail_is_bought_in_the_timetable() {
+    use crate::sim::command::Command;
+    use crate::sim::rail::TrackKind;
+    use crate::sim::stations::PlatformSpec;
+    let mut g = flat_game();
+    g.set_view(1280.0, 720.0);
+    let s = play(&mut g);
+    s.sim.towns.clear();
+    s.sim.industries.clear();
+    s.sim.houses.clear();
+    s.sim.after_load();
+    s.sim.company_mut(PLAYER).money = 50_000_000;
+    let road = (50..=70).map(|z| (60, z)).collect();
+    s.sim
+        .apply(&s.world, PLAYER, &Command::BuildRoad { path: road })
+        .unwrap();
+    // The monorail tool: drag along z=60 across the road at x=60.
+    tap(&mut g, Key::Tool(3));
+    let s = play(&mut g);
+    s.tools.tool = Tool::Monorail;
+    s.hover = Some((24, 60));
+    s.tool_press();
+    s.hover = Some((100, 60));
+    let p = s.preview().unwrap();
+    assert!(p.ok && p.detail.starts_with('$'), "{p:?}");
+    assert!(p.title.starts_with("MONORAIL"), "{}", p.title);
+    assert!(s.ghost().is_some_and(|m| !m.vertices.is_empty()));
+    s.tool_release();
+    assert_eq!(s.sim.tile_use((60, 60)).rail, Some(TrackKind::Monorail));
+    assert!(s.sim.tile_use((60, 60)).road);
+    // Two stations and a route, then the buy flow.
+    for (from, to) in [((26, 60), (37, 60)), ((84, 60), (95, 60))] {
+        s.sim
+            .apply(
+                &s.world,
+                PLAYER,
+                &Command::BuildRailStation {
+                    runs: vec![PlatformSpec { from, to }],
+                    station: None,
+                },
+            )
+            .unwrap();
+    }
+    let (a, b) = (s.sim.stations[0].id, s.sim.stations[1].id);
+    s.sim
+        .apply(
+            &s.world,
+            PLAYER,
+            &Command::CreateRoute { stops: vec![a, b] },
+        )
+        .unwrap();
+    tap(&mut g, Key::T);
+    let l = Layout::new(g.view_w, g.view_h, &g.settings);
+    let click = |g: &mut Game, c: Click| {
+        let sheet = play(g).sheet(&l).unwrap();
+        let (x, y) = (sheet.rect.0..sheet.rect.0 + sheet.rect.2)
+            .step_by(2)
+            .flat_map(|x| {
+                (sheet.rect.1..sheet.rect.1 + sheet.rect.3)
+                    .step_by(2)
+                    .map(move |y| (x, y))
+            })
+            .find(|&(x, y)| sheet.click_at(x as f32, y as f32) == Some(c))
+            .unwrap_or_else(|| panic!("{c:?} not on screen"));
+        g.mouse_move(x as f32, y as f32);
+        g.mouse_button(true);
+        g.mouse_button(false);
+    };
+    click(&mut g, Click::BuildTrain);
+    let mut canvas = Canvas::new(1280, 720);
+    g.draw(&mut canvas);
+    click(&mut g, Click::BuyTrain);
+    let s = play(&mut g);
+    let v = s.sim.vehicles.last().unwrap();
+    let t = v.train.as_ref().unwrap();
+    assert_eq!(t.track(), TrackKind::Monorail);
+    assert_eq!(t.cars.len(), crate::sim::rail::train::MONO_CARS);
+    g.draw(&mut canvas);
+}

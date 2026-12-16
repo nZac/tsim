@@ -17,6 +17,7 @@
 
 mod build;
 pub mod graph;
+mod monorail;
 mod plan;
 pub mod signals;
 pub mod train;
@@ -57,9 +58,9 @@ impl TrackKind {
         }
     }
 
-    /// Whether companies can build it yet.
+    /// Whether companies can build it yet (trams: Wave 3 `trams`).
     pub fn buildable(self) -> bool {
-        self == TrackKind::Heavy
+        matches!(self, TrackKind::Heavy | TrackKind::Monorail)
     }
 }
 

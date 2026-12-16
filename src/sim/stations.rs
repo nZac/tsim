@@ -465,8 +465,11 @@ impl Sim {
                     return Err(Refusal::at("VEHICLES STILL CALL HERE", s.tile));
                 }
                 let platform_tiles: Money = s.platforms.iter().map(|p| p.len as Money).sum();
-                Ok(self.price(Price::StopRemove)
-                    + platform_tiles * self.price(Price::RailPlatformRemove))
+                let per_tile = match self.station_track(station) {
+                    Some(TrackKind::Monorail) => Price::MonoPlatformRemove,
+                    _ => Price::RailPlatformRemove,
+                };
+                Ok(self.price(Price::StopRemove) + platform_tiles * self.price(per_tile))
             }
             Some(s) => Err(Refusal::at("NOT YOUR STOP", s.tile)),
             None => Err(Refusal::new("NO SUCH STOP")),
@@ -638,8 +641,18 @@ impl Sim {
                     let name = &self.company(k.owner).name;
                     return Err(Refusal::at(format!("OWNED BY {name}"), t));
                 }
-                if k.kind != TrackKind::Heavy {
+                if !matches!(k.kind, TrackKind::Heavy | TrackKind::Monorail) {
                     return Err(Refusal::at("PLATFORMS GO ON RAIL", t));
+                }
+                // One station is all one kind of track.
+                let first = existing
+                    .first()
+                    .map(|p| p.start)
+                    .or_else(|| runs.first().map(|r| r.from))
+                    .and_then(|t| self.rail.get(t))
+                    .map(|f| f.kind);
+                if first.is_some_and(|f| f != k.kind) {
+                    return Err(Refusal::at("A STATION IS ALL RAIL OR ALL MONORAIL", t));
                 }
                 if self.roads.has(t) {
                     return Err(Refusal::at("NO STATIONS ON LEVEL CROSSINGS", t));
@@ -696,12 +709,18 @@ impl Sim {
         };
         let new = self.plan_platforms(world, company, runs, &existing)?;
         let tiles: Money = new.iter().map(|p| p.len as Money).sum();
+        let mono = self.rail.get(new[0].start).map(|k| k.kind) == Some(TrackKind::Monorail);
+        let (stop, platform) = if mono {
+            (Price::MonoStation, Price::MonoPlatform)
+        } else {
+            (Price::Stop(StationKind::Rail), Price::RailPlatform)
+        };
         let building = if station.is_none() {
-            self.price(Price::Stop(StationKind::Rail))
+            self.price(stop)
         } else {
             0
         };
-        Ok(building + tiles * self.price(Price::RailPlatform))
+        Ok(building + tiles * self.price(platform))
     }
 
     pub(super) fn apply_build_rail_station(
@@ -781,6 +800,15 @@ impl Sim {
             }
         }
         out
+    }
+
+    /// The kind of track a rail station's platforms stand on.
+    pub fn station_track(&self, id: StationId) -> Option<TrackKind> {
+        let s = self.station(id).filter(|s| s.is_rail())?;
+        s.platforms
+            .first()
+            .and_then(|p| self.rail.get(p.start))
+            .map(|k| k.kind)
     }
 
     /// Whether a train `length_m` metres long fits at least one platform of

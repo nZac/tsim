@@ -7,37 +7,63 @@
 use super::*;
 use crate::sim::rail::{TrackKind, track_lines};
 
-pub(super) const TOOL: ToolDef = ToolDef {
-    tool: Tool::Rail,
-    group: Group::Rail,
-    name: "BUILD TRACK",
-    icon: Icon::Track,
-    hint: "DRAG, OR CLICK POINT TO POINT. RIGHT-CLICK ENDS",
-    preview,
-    press: Some(press),
-    release,
-    enter: None,
-    ghost: Some(ghost),
-};
+pub(super) const TOOL: ToolDef = def(Tool::Rail, TrackKind::Heavy);
+pub(super) const MONORAIL: ToolDef = def(Tool::Monorail, TrackKind::Monorail);
 
-fn build(path: Vec<Tile>) -> SimCommand {
-    SimCommand::BuildTrack {
-        path,
-        kind: TrackKind::Heavy,
+const fn def(tool: Tool, kind: TrackKind) -> ToolDef {
+    // Plain `fn` pointers can't capture `kind`, so each kind has its own.
+    match kind {
+        TrackKind::Monorail => ToolDef {
+            tool,
+            group: Group::Rail,
+            name: "MONORAIL",
+            icon: Icon::Track,
+            hint: "ELEVATED BEAM, OVER ROADS. DRAG, OR CLICK POINT TO POINT. RIGHT-CLICK ENDS",
+            preview: |s, h| preview(s, h, TrackKind::Monorail),
+            press: Some(press),
+            release: |s, a, b| release(s, a, b, TrackKind::Monorail),
+            enter: None,
+            ghost: Some(|s, h| ghost(s, h, TrackKind::Monorail)),
+        },
+        _ => ToolDef {
+            tool,
+            group: Group::Rail,
+            name: "BUILD TRACK",
+            icon: Icon::Track,
+            hint: "DRAG, OR CLICK POINT TO POINT. RIGHT-CLICK ENDS",
+            preview: |s, h| preview(s, h, TrackKind::Heavy),
+            press: Some(press),
+            release: |s, a, b| release(s, a, b, TrackKind::Heavy),
+            enter: None,
+            ghost: Some(|s, h| ghost(s, h, TrackKind::Heavy)),
+        },
     }
+}
+
+fn build(path: Vec<Tile>, kind: TrackKind) -> SimCommand {
+    SimCommand::BuildTrack { path, kind }
 }
 
 /// The track a click on `hover` would lay: the first line that can be
 /// built, else a planned way round, else the first line (to show why not).
-fn path(s: &Session, hover: Tile) -> Vec<Tile> {
+fn path(s: &Session, hover: Tile, kind: TrackKind) -> Vec<Tile> {
     let start = s.tools.anchor.unwrap_or(hover);
     if start == hover {
         return vec![hover];
     }
     let lines = track_lines(start, hover);
-    let ok = |p: &Vec<Tile>| s.sim.quote(&s.world, PLAYER, &build(p.clone())).is_ok();
+    let ok = |p: &Vec<Tile>| {
+        s.sim
+            .quote(&s.world, PLAYER, &build(p.clone(), kind))
+            .is_ok()
+    };
     if let Some(p) = lines.iter().find(|p| ok(p)) {
         return p.clone();
+    }
+    // The planner knows heavy rail's rules only; a monorail is laid in
+    // straight and diagonal runs.
+    if kind.elevated() {
+        return lines[0].clone();
     }
     s.sim
         .plan_track(&s.world, PLAYER, start, hover)
@@ -45,14 +71,14 @@ fn path(s: &Session, hover: Tile) -> Vec<Tile> {
         .unwrap_or_else(|| lines[0].clone())
 }
 
-fn preview(s: &Session, hover: Tile) -> Option<Preview> {
-    let path = path(s, hover);
+fn preview(s: &Session, hover: Tile, kind: TrackKind) -> Option<Preview> {
+    let path = path(s, hover, kind);
     let tiles = path
         .iter()
         .map(|&t| {
             let tint = if s.sim.rail.owner(t) == Some(PLAYER) {
                 REUSE_TINT
-            } else if s.sim.track_tile_cost(&s.world, PLAYER, t).is_ok() {
+            } else if s.sim.track_tile_cost_of(&s.world, PLAYER, kind, t).is_ok() {
                 OK_TINT
             } else {
                 BAD_TINT
@@ -66,7 +92,7 @@ fn preview(s: &Session, hover: Tile) -> Option<Preview> {
         } else {
             "CLICK AGAIN TO FINISH"
         };
-        let (detail, ok) = match s.sim.track_tile_cost(&s.world, PLAYER, hover) {
+        let (detail, ok) = match s.sim.track_tile_cost_of(&s.world, PLAYER, kind, hover) {
             Ok(_) => (String::new(), true),
             Err(r) => (r.to_string(), false),
         };
@@ -78,8 +104,8 @@ fn preview(s: &Session, hover: Tile) -> Option<Preview> {
         });
     }
     let new = path.iter().filter(|&&t| !s.sim.rail.has(t)).count();
-    let title = format!("TRACK  {} TILES ({new} NEW)", path.len());
-    let (detail, ok) = quote_line(s, &build(path));
+    let title = format!("{}  {} TILES ({new} NEW)", kind.name(), path.len());
+    let (detail, ok) = quote_line(s, &build(path, kind));
     Some(Preview {
         tiles,
         title,
@@ -90,11 +116,15 @@ fn preview(s: &Session, hover: Tile) -> Option<Preview> {
 
 /// The track the preview would build, drawn. Reads the (cached) preview, whose
 /// tiles are the path in order, rather than planning again every frame.
-fn ghost(s: &Session, _hover: Tile) -> MeshBuf {
+fn ghost(s: &Session, _hover: Tile, kind: TrackKind) -> MeshBuf {
     match s.preview() {
         Some(p) if p.ok && p.tiles.len() > 1 => {
             let path: Vec<Tile> = p.tiles.iter().map(|&(t, _)| t).collect();
-            crate::render::models::rail::ghost(&s.world, &s.sim, &path)
+            if kind.elevated() {
+                crate::render::models::monorail::ghost(&s.world, &s.sim, &path)
+            } else {
+                crate::render::models::rail::ghost(&s.world, &s.sim, &path)
+            }
         }
         _ => MeshBuf::default(),
     }
@@ -107,7 +137,7 @@ fn press(s: &mut Session, t: Tile) {
     }
 }
 
-fn release(s: &mut Session, _pressed: Tile, t: Tile) -> Option<String> {
+fn release(s: &mut Session, _pressed: Tile, t: Tile, kind: TrackKind) -> Option<String> {
     let a = s.tools.anchor?;
     if t == a {
         // Clicking the end of the track again finishes it.
@@ -116,7 +146,7 @@ fn release(s: &mut Session, _pressed: Tile, t: Tile) -> Option<String> {
         }
         return None;
     }
-    let r = s.act_player(build(path(s, t)), s.hover);
+    let r = s.act_player(build(path(s, t, kind), kind), s.hover);
     if r.is_ok() {
         s.tools.anchor = Some(t);
     }

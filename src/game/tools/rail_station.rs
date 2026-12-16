@@ -87,6 +87,9 @@ fn preview(s: &Session, hover: Tile) -> Option<Preview> {
             "PLATFORM FOR {}",
             s.sim.station(*id).map_or("", |st| &st.name)
         ),
+        _ if s.sim.rail.get(from).is_some_and(|k| k.kind.elevated()) => {
+            "MONORAIL STATION".to_string()
+        }
         _ => "RAIL STATION".to_string(),
     };
     Some(Preview {

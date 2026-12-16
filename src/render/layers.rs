@@ -120,6 +120,12 @@ pub static LAYERS: &[Layer] = &[
         build: models::rail::build,
     },
     Layer {
+        name: "monorail",
+        pass: Pass::Solid,
+        version: rail,
+        build: models::monorail::build,
+    },
+    Layer {
         name: "platforms",
         pass: Pass::Solid,
         version: stops,
@@ -160,6 +166,14 @@ mod tests {
             &Command::BuildTrack {
                 path: track,
                 kind: Default::default(),
+            },
+        );
+        let _ = sim.apply(
+            &w,
+            0,
+            &Command::BuildTrack {
+                path: (20..26).map(|x| (x, 16)).collect(),
+                kind: crate::sim::rail::TrackKind::Monorail,
             },
         );
         for layer in LAYERS {
