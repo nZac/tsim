@@ -1,7 +1,7 @@
 //! The Assets window (V): every route, vehicle and stop the company owns.
 
 use super::*;
-use crate::sim::stations::StationKind;
+use crate::sim::vehicles::Carries;
 
 pub(super) const WINDOW: WindowDef = WindowDef {
     kind: WindowKind::Assets,
@@ -98,9 +98,11 @@ impl Session {
                     cell(col(0.28), status, TEXT),
                     cell_r(
                         col(0.80),
-                        match v.freight {
-                            Some(c) => format!("{}/{}T {}", v.passengers(), v.capacity, c.name()),
-                            None => format!("{}/{}", v.passengers(), v.capacity),
+                        match v.carries() {
+                            Carries::Cargo(c) => {
+                                format!("{}/{}T {}", v.passengers(), v.capacity, c.name())
+                            }
+                            Carries::Passengers => format!("{}/{}", v.passengers(), v.capacity),
                         },
                         TEXT,
                     ),
@@ -127,14 +129,7 @@ impl Session {
                 Some(Click::Stop(st.id)),
                 vec![
                     cell(0, fit(&st.name, col(0.45), l.text), TEXT),
-                    cell_r(
-                        col(0.58),
-                        match st.kind {
-                            StationKind::Bus => st.waiting.to_string(),
-                            StationKind::Truck => format!("{}T", st.waiting_total()),
-                        },
-                        ACCENT,
-                    ),
+                    cell_r(col(0.58), waiting_label(st), ACCENT),
                     cell_r(col(0.72), format!("{}%", st.rating), TEXT),
                     cell_r(col(0.86), on_routes.to_string(), TEXT),
                     cell_r(iw, sim.vehicles_calling_at(st.id).to_string(), TEXT),

@@ -18,7 +18,7 @@ use std::hash::{Hash, Hasher};
 
 mod hud;
 mod input;
-mod inspector;
+mod inspect;
 mod labels;
 mod layout;
 mod menus;
@@ -30,7 +30,7 @@ mod tools;
 mod windows;
 
 use input::{inside, nav};
-use inspector::*;
+use inspect::*;
 use labels::*;
 use layout::*;
 use menus::*;

@@ -58,7 +58,7 @@ pub(super) fn never(_: &Game, _: &Session, _: &Layout, _: f32, _: f32) -> bool {
 pub(super) static PANELS: &[PanelDef] = &[
     labels::LABELS,
     labels::POPUPS,
-    inspector::INSPECTOR,
+    inspect::INSPECTOR,
     hud::TOP_BAR,
     hud::TOOLBAR,
     hud::CURSOR_TIP,

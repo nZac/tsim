@@ -112,10 +112,7 @@ impl Game {
             };
             let selected = s.selected == Some(Selection::Station(st.id));
             let scale = l.text * 0.85;
-            let count = match st.kind {
-                crate::sim::stations::StationKind::Bus => st.waiting.to_string(),
-                crate::sim::stations::StationKind::Truck => format!("{}T", st.waiting_total()),
-            };
+            let count = waiting_label(st);
             let nw = font::text_width(&st.name, scale) as i32;
             let cw = font::text_width(&count, scale) as i32;
             let w = nw + cw + l.t(16);
@@ -220,3 +217,12 @@ pub(super) const POPUPS: PanelDef = PanelDef {
     },
     covers: never,
 };
+
+/// What waits at a stop, short: "12" passengers, or "30T" of cargo.
+pub(super) fn waiting_label(st: &crate::sim::stations::Station) -> String {
+    if st.kind.gathers_passengers() {
+        st.waiting.to_string()
+    } else {
+        format!("{}T", st.waiting_total())
+    }
+}

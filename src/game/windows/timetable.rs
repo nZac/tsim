@@ -1,9 +1,9 @@
 //! The Timetable window (T): make and edit routes, and buy vehicles for them.
 
 use super::*;
-use crate::sim::economy::{BUS_PRICE, TRUCK_PRICE};
+use crate::sim::economy::Price;
 use crate::sim::routes::RouteSpec;
-use crate::sim::stations::StationKind;
+use crate::sim::vehicles::VehicleKind;
 
 pub(super) const WINDOW: WindowDef = WindowDef {
     kind: WindowKind::Timetable,
@@ -238,10 +238,12 @@ impl Session {
         );
         let can_buy = route.is_some() && !dirty;
         let mid = (rx + b3 + gap, bar_y, b3, l.t(16));
-        if sim.stops_kind(&t.draft) != Some(StationKind::Truck) {
+        let kind = route_vehicle(sim, &t.draft);
+        let (what, price) = (kind.spec().name, sim.price(Price::Vehicle(kind)));
+        if kind.spec().stop.gathers_passengers() {
             sheet.button(
                 mid,
-                format!("BUY BUS {}", fmt_money(BUS_PRICE)),
+                format!("BUY {what} {}", fmt_money(price)),
                 Click::BuyBus,
                 if can_buy { Tone::Normal } else { Tone::Off },
             );
@@ -255,9 +257,9 @@ impl Session {
             let w1 = (mid.2 - gap * (n - 1)) / n;
             for (k, &c) in cargoes.iter().enumerate() {
                 let label = if n == 1 {
-                    format!("BUY {} TRUCK {}", c.name(), fmt_money(TRUCK_PRICE))
+                    format!("BUY {} {what} {}", c.name(), fmt_money(price))
                 } else {
-                    format!("+{} TRUCK", c.name())
+                    format!("+{} {what}", c.name())
                 };
                 sheet.button(
                     (mid.0 + k as i32 * (w1 + gap), mid.1, w1, mid.3),
@@ -321,9 +323,11 @@ impl Session {
                     ),
                     cell_r(
                         rw - l.t(60),
-                        match st.kind {
-                            StationKind::Bus => format!("{} WAITING", st.waiting),
-                            StationKind::Truck => format!("TRUCK STOP {}T", st.waiting_total()),
+                        if st.kind.gathers_passengers() {
+                            format!("{} WAITING", st.waiting)
+                        } else {
+                            let what = calls_at(st.kind).spec().name;
+                            format!("{what} STOP {}T", st.waiting_total())
                         },
                         DIM,
                     ),
@@ -413,14 +417,14 @@ fn click(s: &mut Session, c: Click) -> Option<String> {
     None
 }
 
+/// The kind of vehicle that runs between these stops (a bus if none yet).
+fn route_vehicle(sim: &crate::sim::Sim, stops: &[StationId]) -> VehicleKind {
+    sim.stops_kind(stops).map_or(VehicleKind::Bus, calls_at)
+}
+
 /// "3 BUSES" or "1 TRUCK", by the kind of stops.
 fn vehicle_count(sim: &crate::sim::Sim, stops: &[StationId], n: usize) -> String {
-    let truck = sim.stops_kind(stops) == Some(StationKind::Truck);
-    let what = if truck { "TRUCK" } else { "BUS" };
-    let plural = match (n, truck) {
-        (1, _) => "",
-        (_, false) => "ES",
-        (_, true) => "S",
-    };
-    format!("{n} {what}{plural}")
+    let spec = route_vehicle(sim, stops).spec();
+    let what = if n == 1 { spec.name } else { spec.plural };
+    format!("{n} {what}")
 }

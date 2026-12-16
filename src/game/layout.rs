@@ -134,29 +134,6 @@ impl Layout {
             h,
         )
     }
-
-    /// The inspector panel, on the right under the top bar (left of the debug
-    /// drawer when that is open), tall enough for `rows` lines and a row of buttons.
-    pub(super) fn inspector_rect(&self, debug_open: bool, rows: usize, actions: bool) -> Rect {
-        let w = self.t(220);
-        let right = self.w as i32 - self.margin - if debug_open { self.drawer_width() } else { 0 };
-        let h = self.t(30 + rows as i32 * 13 + if actions { 28 } else { 12 });
-        (right - w, self.top_h() + self.margin, w, h)
-    }
-
-    /// The `i`th of `n` buttons along the bottom of the inspector.
-    pub(super) fn action_rect(&self, panel: Rect, i: usize, n: usize) -> Rect {
-        let pad = self.t(8);
-        let gap = self.t(4);
-        let h = self.t(16);
-        let w = (panel.2 - pad * 2 - gap * (n as i32 - 1)) / n as i32;
-        (
-            panel.0 + pad + i as i32 * (w + gap),
-            panel.1 + panel.3 - pad - h,
-            w,
-            h,
-        )
-    }
 }
 
 pub(super) const BACKGROUND: u32 = 0x0B0F1A;
