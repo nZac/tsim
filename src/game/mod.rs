@@ -495,35 +495,12 @@ impl Game {
             shadows: self.settings.frac(5),
             overlay,
             ghost: None,
-            dynamic: Some(self.vehicle_mesh(s)),
+            alpha: s.clock.alpha(),
+            selected_vehicle: match s.selected {
+                Some(Selection::Vehicle(id)) => Some(id),
+                _ => None,
+            },
         })
-    }
-
-    /// Every bus, where it is between the last tick and the next.
-    fn vehicle_mesh(&self, s: &Session) -> crate::render::structures::MeshBuf {
-        let mut buf = crate::render::structures::MeshBuf::default();
-        let alpha = s.clock.alpha();
-        for v in &s.sim.vehicles {
-            let (p, heading) = crate::sim::Sim::vehicle_pose(v, alpha);
-            let color = s.sim.company(v.owner).color;
-            let selected = s.selected == Some(Selection::Vehicle(v.id));
-            match v.freight {
-                Some(c) => crate::render::structures::truck(
-                    &mut buf,
-                    &s.world,
-                    p,
-                    heading,
-                    color,
-                    c.color(),
-                    v.passengers() as f32 / v.capacity as f32,
-                    selected,
-                ),
-                None => {
-                    crate::render::structures::bus(&mut buf, &s.world, p, heading, color, selected)
-                }
-            }
-        }
-        buf
     }
 
     pub fn update(&mut self, dt: f32) {

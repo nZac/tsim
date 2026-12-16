@@ -221,14 +221,23 @@ fn terrain_color(world: &World, x: i64, z: i64, h: f32, n: [f32; 3]) -> [f32; 3]
     );
     // Meadow patches: some drier and yellower, some lusher.
     let grass = smoothstep(0.05, 0.08, rel) * (1.0 - smoothstep(0.5, 0.62, rel));
-    c = lerp3(c, rgb(0x8A9150), grass * smoothstep(0.55, 0.85, patch) * 0.5);
-    c = lerp3(c, rgb(0x3F7A3A), grass * (1.0 - smoothstep(0.15, 0.45, patch)) * 0.5);
+    c = lerp3(
+        c,
+        rgb(0x8A9150),
+        grass * smoothstep(0.55, 0.85, patch) * 0.5,
+    );
+    c = lerp3(
+        c,
+        rgb(0x3F7A3A),
+        grass * (1.0 - smoothstep(0.15, 0.45, patch)) * 0.5,
+    );
     // Steep ground is bare: dirt on gentle cliffs, rock on sheer ones.
     let slope = 1.0 - n[1];
     let rock = lerp3(rgb(0x7A6A55), rgb(0x857F72), smoothstep(0.2, 0.45, slope));
     c = lerp3(c, rock, smoothstep(0.10, 0.30, slope));
     // Snow settles on the highest ground, but not on steep faces.
-    let snow = smoothstep(0.88, 0.95, rel + (patch - 0.5) * 0.06) * (1.0 - smoothstep(0.15, 0.3, slope));
+    let snow =
+        smoothstep(0.88, 0.95, rel + (patch - 0.5) * 0.06) * (1.0 - smoothstep(0.15, 0.3, slope));
     c = lerp3(c, rgb(0xEEF1F4), snow);
     // Per-corner speckle: about 5% brighter or darker.
     let k = 0.95 + 0.1 * speckle;
@@ -243,7 +252,16 @@ fn terrain_color(world: &World, x: i64, z: i64, h: f32, n: [f32; 3]) -> [f32; 3]
 /// floor or the foot of a cliff scores less. Baked once per corner.
 pub fn terrain_ao(world: &World, x: i64, z: i64, h: f32) -> f32 {
     const AO_REACH: i64 = 3;
-    const DIRS: [(i64, i64); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
+    const DIRS: [(i64, i64); 8] = [
+        (1, 0),
+        (1, 1),
+        (0, 1),
+        (-1, 1),
+        (-1, 0),
+        (-1, -1),
+        (0, -1),
+        (1, -1),
+    ];
     let n = world.size as i64;
     let mut hidden = 0.0;
     for (dx, dz) in DIRS {
@@ -455,7 +473,11 @@ mod tests {
         let (a, b) = (build_chunk(&world(), 0, 0), build_chunk(&world(), 0, 0));
         for (va, vb) in a.vertices.iter().zip(&b.vertices) {
             assert_eq!(va.color, vb.color);
-            assert!(va.color.iter().all(|&c| (0.0..=1.0).contains(&c)), "{:?}", va.color);
+            assert!(
+                va.color.iter().all(|&c| (0.0..=1.0).contains(&c)),
+                "{:?}",
+                va.color
+            );
         }
         // Not one flat colour: the noise varies it.
         assert!(a.vertices.iter().any(|v| v.color != a.vertices[0].color));
@@ -467,7 +489,9 @@ mod tests {
         let n = chunks_per_side(&w);
         let mut shore = false;
         for (cx, cz) in (0..n).flat_map(|cx| (0..n).map(move |cz| (cx, cz))) {
-            let Some(water) = build_chunk(&w, cx, cz).water else { continue };
+            let Some(water) = build_chunk(&w, cx, cz).water else {
+                continue;
+            };
             for v in &water {
                 assert_eq!(v.pos[1], w.sea_level);
                 let ground = w.corner(v.pos[0] as i64, v.pos[2] as i64);
