@@ -41,7 +41,10 @@ draws the 3D scene, then alpha-blends the canvas over it.
 | `agent.rs`    | The agent protocol: JSON requests (observe, map, quote, do, plan_road, wait...) handled against a `Sim` for one company. |
 | `headless.rs`, `agent_server.rs` | `--headless` (stdin/stdout, time moves on `wait`) and `--agent-port` (TCP, served between frames by `game::AgentLink`). |
 | `game/tools.rs`, `game/inspector.rs`, `game/news.rs` | Building tools and their previews; the inspector panel and its buttons; the news ticker, panel and bankruptcy banner. |
-| `render/structures.rs` | Meshes for roads (decals), houses, stop shelters, buses, and tile overlays. |
+| `render/models/` | One file per model: `road`, `stop`, `house`, `industry`, `bus`, `truck`, `preview` (tile tints); `vehicles.rs` builds every vehicle each frame, picking the model by `VehicleKind`. `mod.rs` holds `MeshBuf` and shape helpers (`cuboid`, `wall`, `drape`, `oriented_box`). |
+| `render/layers.rs` | `LAYERS`, the registry of static layers (one GPU buffer each, rebuilt when the layer's version changes). |
+| `render/units.rs` | World-to-render units: `m(scale, metres)` turns metres into tiles with `World::scale()`. |
+| `render/structures.rs` | Re-exports `MeshBuf` for code still on the old path. |
 
 ## Key ideas
 
@@ -130,9 +133,13 @@ ratings drift, buses pay running costs, rivals whose turn it is act. Every
 month figures roll over, upkeep is charged, towns grow and solvency is
 checked. Every year the books roll over and results make the news.
 
-**Render invalidation.** `Sim::changed()` bumps a global version counter; the
-GPU side rebuilds road and building meshes only when it changes. Buses are
-rebuilt every frame (`Frame::dynamic`).
+**Render invalidation.** `Sim::changed()` bumps a global version counter.
+Each entry of `render::layers::LAYERS` has its own GPU buffer and a
+`version: fn(&Sim) -> u64`; `gpu.rs` rebuilds a layer only when that value
+(or the world) changes. Today every layer uses the whole-sim version; point a
+layer at a per-layer version once the sim tracks one. Vehicles are rebuilt
+every frame from the sim (`models::vehicles::build`, using `Frame::alpha` and
+`Frame::selected_vehicle`).
 
 **Events and news.** `Sim::events` are transient (fare popups; drained by the
 UI, not saved). `Sim::news` is the saved feed the ticker, panel and agents read.
@@ -157,8 +164,27 @@ changes with it).
 - **A new action**: a `Command` variant (`sim/command.rs`), a tool or inspector
   button that sends it, and a line in `docs/ai/agent-protocol.md`.
 - **A new price**: a constant in `sim/economy.rs`; add it to `agent::prices`.
-- **Rendering new things**: add geometry in `render/mesh.rs`; UI goes through the
-  `Canvas` primitives.
+- **A new static model** (rail track, city buildings): write
+  `render/models/<name>.rs` with a `pub fn build(world: &World, sim: &Sim, buf:
+  &mut MeshBuf)` that appends every instance, add `pub mod <name>;` in
+  `models/mod.rs`, and add a `Layer { name, pass, version, build }` to
+  `render/layers.rs`. `pass` is `Pass::Decal` for flat things on the ground
+  (pulled forward in depth, no shadow) or `Pass::Solid` for standing things
+  (lit, cast shadows); within a pass layers draw in list order. A model with
+  both (industry: yard and buildings) registers two layers. `gpu.rs` needs no
+  change.
+- **A new vehicle model**: write `render/models/<name>.rs` with `pub fn
+  model(buf: &mut MeshBuf, v: &Vehicle, p: &Pose)` and add its
+  `VehicleKind` arm in `models::vehicles::model`. `Pose` gives the position,
+  heading, ground height, company colour and `p.m(metres)` / `p.ahead(metres)`.
+- **Units in models**: render units are tiles. Author real objects
+  (buildings, vehicles, heights) in metres through `units::m(world.scale(),
+  ..)` (or `Pose::m`); keep per-tile pieces (road widths, plot insets,
+  placement on a tile, decal lifts) as tile fractions so they shrink with the
+  tile. Camera and look distances (`camera.rs`, `look.rs`) are in tiles.
+- **Previews**: tile tints go in `Frame::overlay`; other translucent
+  geometry in `Frame::ghost`. Terrain geometry is in `render/mesh.rs`; UI goes
+  through the `Canvas` primitives.
 - **A new world setting**: add it to `World::generate_with_id`, the new-world
   screen in `game/`, and `save.rs` (bump `VERSION`, keep old saves loading).
 
