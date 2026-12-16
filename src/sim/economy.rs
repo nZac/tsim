@@ -40,6 +40,11 @@ pub const CATCHMENT_M: f32 = 36.0;
 pub const HOUSE_DEMOLISH: Money = 2_000;
 pub const HOUSE_DEMOLISH_PER_RESIDENT: Money = 150;
 
+/// A town council's fine for demolition, per 20 residents or workers (plus
+/// one), at a rating just above refusing it. Placeholder value (cities hook;
+/// economy tunes it).
+pub const DEMOLITION_FINE: Money = 2_500;
+
 /// Public opinion of a company, 0 to 100. New companies start here, and it
 /// drifts back up to here (or `OPINION_SERVING` while it runs buses) by a
 /// point a month.
@@ -143,6 +148,8 @@ pub struct Prices {
     pub house_demolish: Money,
     #[serde(skip)]
     pub house_demolish_per_resident: Money,
+    #[serde(skip)]
+    pub demolition_fine: Money,
     /// Passenger fares: cents per trip and per kilometre.
     #[serde(skip)]
     pub fare_base_cents: i64,
@@ -164,6 +171,7 @@ impl Default for Prices {
             stop_upkeep: STATION_UPKEEP,
             house_demolish: HOUSE_DEMOLISH,
             house_demolish_per_resident: HOUSE_DEMOLISH_PER_RESIDENT,
+            demolition_fine: DEMOLITION_FINE,
             fare_base_cents: FARE_BASE_CENTS,
             fare_per_km_cents: FARE_PER_KM_CENTS,
         }
@@ -199,6 +207,8 @@ pub enum Price {
     /// Knocking down a house: a base plus a rate per resident.
     HouseDemolish,
     HouseDemolishPerResident,
+    /// A town council's demolition fine (see `Sim::demolition_fine`).
+    DemolitionFine,
 }
 
 impl super::Sim {
@@ -218,6 +228,7 @@ impl super::Sim {
             Price::Running(k) => k.spec().running,
             Price::HouseDemolish => t.house_demolish,
             Price::HouseDemolishPerResident => t.house_demolish_per_resident,
+            Price::DemolitionFine => t.demolition_fine,
         };
         t.inflate(base)
     }

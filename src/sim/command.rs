@@ -157,6 +157,7 @@ impl Sim {
         if me.bankrupt {
             return Err(Refusal::new("BANKRUPT"));
         }
+        self.command_permit(company, cmd)?;
         match cmd {
             Command::BuildRoad { path } => self.quote_build_road(world, path),
             Command::RemoveRoad { tiles } => self.quote_remove_road(company, tiles),
@@ -165,7 +166,7 @@ impl Sim {
                 self.quote_build_stop(world, StationKind::Truck, *tile)
             }
             Command::RemoveStation { station } => self.quote_remove_stop(company, *station),
-            Command::DemolishHouse { tile } => self.quote_demolish(*tile),
+            Command::DemolishHouse { tile } => self.quote_demolish(company, *tile),
             Command::BuyBus { route } => self.quote_buy(company, VehicleKind::Bus, route, None),
             Command::BuyTruck { route, cargo } => {
                 self.quote_buy(company, VehicleKind::Truck, route, Some(*cargo))
@@ -192,6 +193,7 @@ impl Sim {
         if cost > 0 && !self.company(company).can_afford(cost) {
             return Err(Refusal::new(format!("NEED {}", fmt_money(cost))));
         }
+        let acts = self.command_acts(cmd);
         match cmd {
             Command::BuildRoad { path } => self.apply_build_road(company, path),
             Command::RemoveRoad { tiles } => self.apply_remove_road(company, tiles),
@@ -218,6 +220,9 @@ impl Sim {
         }
         if cost != 0 {
             self.company_mut(company).book(cmd.category(), -cost);
+        }
+        for (t, act) in acts {
+            self.authority_record(company, t, act);
         }
         self.changed_layer(cmd.layer());
         if matches!(cmd, Command::RemoveStation { .. }) {
@@ -385,7 +390,10 @@ mod tests {
         let h = s.houses[0].clone();
         let pop = s.towns[h.town as usize].population;
         let cmd = Command::DemolishHouse { tile: h.tile };
-        assert_eq!(s.quote(&w, PLAYER, &cmd), Ok(s.demolish_cost(h.population)));
+        // Residents and workers both count; the town council adds its fine.
+        let people = h.people() as u16;
+        let fine = s.demolition_fine(PLAYER, &h);
+        assert_eq!(s.quote(&w, PLAYER, &cmd), Ok(s.demolish_cost(people) + fine));
         s.apply(&w, PLAYER, &cmd).unwrap();
         assert!(s.house_at(h.tile).is_none());
         assert_eq!(
@@ -394,7 +402,7 @@ mod tests {
         );
         assert_eq!(
             s.company(PLAYER).opinion,
-            OPINION_START - demolish_opinion(h.population)
+            OPINION_START - demolish_opinion(people)
         );
         assert_eq!(
             s.quote(&w, PLAYER, &cmd).unwrap_err().reason,
@@ -402,8 +410,14 @@ mod tests {
         );
         assert!(s.road_tile_cost(&w, h.tile).is_ok(), "room for a road now");
         // Knock down enough and the public turns: news, and fewer riders.
+        // (Councils refuse after a few in one town, so spread them around.)
         while s.company(PLAYER).opinion >= OPINION_LOW {
-            let t = s.houses[0].tile;
+            let t = s
+                .houses
+                .iter()
+                .map(|h| h.tile)
+                .find(|&t| s.quote(&w, PLAYER, &Command::DemolishHouse { tile: t }).is_ok())
+                .expect("somewhere still lets us demolish");
             s.apply(&w, PLAYER, &Command::DemolishHouse { tile: t })
                 .unwrap();
         }

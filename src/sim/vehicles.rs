@@ -789,6 +789,7 @@ mod tests {
                 town: 0,
                 population: 40,
                 style: 0,
+                ..Default::default()
             });
         }
         let (a, b) = (s.stations[0].id, s.stations[1].id);

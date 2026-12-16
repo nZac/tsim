@@ -4,6 +4,7 @@
 //! world forward by exactly one tick, and the same state plus the same commands
 //! always gives the same result.
 
+pub mod authority;
 pub mod calendar;
 pub mod clock;
 pub mod command;
@@ -159,6 +160,9 @@ pub struct Sim {
     /// What things cost (the inflation index; base values are game data).
     #[serde(default)]
     pub prices: economy::Prices,
+    /// Town councils' ratings of companies.
+    #[serde(default)]
+    pub authority: authority::Authority,
     rng: Rng,
     /// Changes whenever any layer changes: the largest of `versions`. Not
     /// saved: every state gets a fresh number.
@@ -202,6 +206,7 @@ impl Sim {
         self.rebuild_house_grid();
         self.rebuild_industry_grid();
         self.recount_population();
+        self.adopt_buildings();
         self.adopt_kinds();
         self.adopt_routes();
     }
@@ -278,6 +283,7 @@ impl Sim {
         if date.day == 1 {
             self.end_month();
             self.grow_towns(world);
+            self.authority_month();
             if date.month == 1 {
                 self.end_year();
             }
