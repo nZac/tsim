@@ -107,6 +107,9 @@ pub struct Sim {
     /// Things that just happened, for the UI to show (drained by it; not saved).
     #[serde(skip)]
     pub events: Vec<Event>,
+    /// What things cost (the inflation index; base values are game data).
+    #[serde(default)]
+    pub prices: economy::Prices,
     rng: Rng,
     /// Changes whenever anything that is drawn as a structure (roads, buildings,
     /// stops) changes. Not saved: every state gets a fresh number.
@@ -141,6 +144,7 @@ impl Sim {
             next_industry_id: 1,
             industries_placed: false,
             industry_grid: vec![0; (world.size * world.size) as usize],
+            prices: economy::Prices::default(),
             rng: Rng::new(world.seed),
             version: next_version(),
         };
@@ -231,11 +235,15 @@ impl Sim {
     fn end_month(&mut self) {
         self.station_month();
         self.industry_month();
+        let (road_upkeep, stop_upkeep) = (
+            self.price(economy::Price::RoadUpkeep),
+            self.price(economy::Price::StopUpkeep),
+        );
         for i in 0..self.companies.len() {
             let id = i as CompanyId;
             let roads = self.roads.count_owned(id) as i64;
             let stops = self.stations.iter().filter(|s| s.owner == id).count() as i64;
-            let upkeep = (roads * economy::ROAD_UPKEEP + stops * economy::STATION_UPKEEP) / 12;
+            let upkeep = (roads * road_upkeep + stops * stop_upkeep) / 12;
             if upkeep > 0 {
                 self.companies[i].book(Category::Property, -upkeep);
             }
@@ -373,4 +381,3 @@ mod tests {
         assert_eq!(r.unwrap_err().reason, "BANKRUPT");
     }
 }
-

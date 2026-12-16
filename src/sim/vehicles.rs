@@ -450,16 +450,19 @@ impl Sim {
                 .iter()
                 .map(|s| (s.id, self.distance_m(s.tile, here)))
                 .collect();
-            let v = &mut self.vehicles[i];
-            v.cargo.retain(|l| {
+            let mut cargo = std::mem::take(&mut self.vehicles[i].cargo);
+            cargo.retain(|l| {
                 if l.from == sid {
                     return true;
                 }
                 let dist = metres.get(&l.from).copied().unwrap_or(0);
-                income += fare(dist, today - l.day) * l.count as Money;
+                income +=
+                    self.delivery_pay(Carries::Passengers, dist, today - l.day) * l.count as Money;
                 delivered += l.count;
                 false
             });
+            let v = &mut self.vehicles[i];
+            v.cargo = cargo;
             v.profit_this_year += income;
         }
         let room = {
@@ -518,10 +521,7 @@ impl Sim {
     pub(super) fn vehicles_day(&mut self) {
         for i in 0..self.vehicles.len() {
             let owner = self.vehicles[i].owner;
-            let daily = match self.vehicles[i].freight {
-                Some(_) => TRUCK_RUNNING / 365,
-                None => BUS_RUNNING / 365,
-            };
+            let daily = self.price(Price::Running(self.vehicles[i].kind())) / 365;
             self.vehicles[i].profit_this_year -= daily;
             self.company_mut(owner).book(Category::Running, -daily);
         }

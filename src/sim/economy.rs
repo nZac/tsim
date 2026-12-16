@@ -1,8 +1,14 @@
 //! Prices and rates. Every number that balances the game lives here so it can be
 //! tuned in one place. Money is whole dollars.
+//!
+//! The constants are base (1950) values. What a company pays goes through the
+//! `Prices` table on `Sim` (`Sim::price`, `Sim::delivery_pay`), which applies
+//! the inflation index; sim code never reads a price constant directly.
 
+use crate::sim::industry::Cargo;
 use crate::sim::stations::StationKind;
-use crate::sim::vehicles::VehicleKind;
+use crate::sim::vehicles::{Carries, VehicleKind};
+use serde::{Deserialize, Serialize};
 
 pub type Money = i64;
 
@@ -55,11 +61,6 @@ pub fn ridership(opinion: u8) -> f32 {
     }
 }
 
-/// What knocking down a house with `residents` people costs.
-pub fn demolish_cost(residents: u16) -> Money {
-    HOUSE_DEMOLISH + HOUSE_DEMOLISH_PER_RESIDENT * residents as Money
-}
-
 /// Opinion points lost for knocking down a house with `residents` people.
 pub fn demolish_opinion(residents: u16) -> u8 {
     OPINION_PER_HOUSE + (residents / OPINION_RESIDENTS_PER_POINT).min(20) as u8
@@ -89,21 +90,13 @@ pub const TRUCK_CAPACITY: u32 = 20;
 
 /// What a tonne of cargo pays on delivery: a base plus a rate per kilometre,
 /// in cents. (The old per-tile rates times 1000 / 12 m.)
-pub fn freight_rates(c: crate::sim::industry::Cargo) -> (i64, i64) {
-    use crate::sim::industry::Cargo;
+pub fn freight_rates(c: Cargo) -> (i64, i64) {
     match c {
         Cargo::Food => (400, 10_000),
         Cargo::Ore => (300, 8_333),
         Cargo::Steel => (500, 12_500),
         Cargo::Goods => (600, 15_000),
     }
-}
-
-/// What a tonne of `c` pays for a trip of `metres` that took `days` days (the
-/// same allowance for lateness as passengers).
-pub fn freight_pay(c: crate::sim::industry::Cargo, metres: u32, days: u64) -> Money {
-    let (base, per_km) = freight_rates(c);
-    pay(base, per_km, metres, days)
 }
 
 /// Fare paid per passenger on delivery: a base plus a rate per kilometre, in
@@ -118,24 +111,73 @@ pub const FARE_METRES_PER_DAY: u32 = 72;
 pub const FARE_LATE_PCT_PER_DAY: i64 = 4;
 pub const FARE_MIN_PCT: i64 = 30;
 
-/// What a passenger pays for a trip of `metres` (Manhattan distance between
-/// the stops) that took `days` days.
-pub fn fare(metres: u32, days: u64) -> Money {
-    pay(FARE_BASE_CENTS, FARE_PER_KM_CENTS, metres, days)
+/// Inflation index meaning "1950 prices": basis points, 10 000 = 1.0.
+pub const NO_INFLATION_BP: u32 = 10_000;
+
+/// What things cost in this game: base values plus the inflation index. Only
+/// the index is saved; the base values are game data and come from the
+/// constants above (so retuning them reaches old saves too).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prices {
+    /// Inflation since 1950 in basis points (10 000 = 1.0). An integer, so
+    /// every machine gets the same prices.
+    pub inflation_bp: u32,
+    #[serde(skip)]
+    pub road_tile: Money,
+    #[serde(skip)]
+    pub road_slope: Money,
+    #[serde(skip)]
+    pub road_remove: Money,
+    #[serde(skip)]
+    pub road_upkeep: Money,
+    #[serde(skip)]
+    pub bus_stop: Money,
+    #[serde(skip)]
+    pub truck_stop: Money,
+    #[serde(skip)]
+    pub stop_remove: Money,
+    #[serde(skip)]
+    pub stop_upkeep: Money,
+    #[serde(skip)]
+    pub house_demolish: Money,
+    #[serde(skip)]
+    pub house_demolish_per_resident: Money,
+    /// Passenger fares: cents per trip and per kilometre.
+    #[serde(skip)]
+    pub fare_base_cents: i64,
+    #[serde(skip)]
+    pub fare_per_km_cents: i64,
 }
 
-/// Whole dollars for one passenger or tonne: `base` cents plus `per_km` cents
-/// a kilometre, less for each day over the allowance. Integer maths only.
-fn pay(base: i64, per_km: i64, metres: u32, days: u64) -> Money {
-    let full = base + (per_km * metres as i64 + 500) / 1000;
-    let allowed = FARE_GRACE_DAYS + (metres / FARE_METRES_PER_DAY) as u64;
-    let late = days.saturating_sub(allowed) as i64;
-    let pct = (100 - late * FARE_LATE_PCT_PER_DAY).max(FARE_MIN_PCT);
-    full * pct / 100 / 100
+impl Default for Prices {
+    fn default() -> Self {
+        Self {
+            inflation_bp: NO_INFLATION_BP,
+            road_tile: ROAD_TILE,
+            road_slope: ROAD_SLOPE,
+            road_remove: ROAD_REMOVE,
+            road_upkeep: ROAD_UPKEEP,
+            bus_stop: STATION,
+            truck_stop: TRUCK_STOP,
+            stop_remove: STATION_REMOVE,
+            stop_upkeep: STATION_UPKEEP,
+            house_demolish: HOUSE_DEMOLISH,
+            house_demolish_per_resident: HOUSE_DEMOLISH_PER_RESIDENT,
+            fare_base_cents: FARE_BASE_CENTS,
+            fare_per_km_cents: FARE_PER_KM_CENTS,
+        }
+    }
+}
+
+impl Prices {
+    /// A base value at today's prices.
+    pub fn inflate(&self, base: Money) -> Money {
+        base * self.inflation_bp as Money / NO_INFLATION_BP as Money
+    }
 }
 
 /// Something a company pays for. `Sim::price` gives what it costs today.
-#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Price {
     /// Building a road on a level tile.
@@ -159,24 +201,49 @@ pub enum Price {
     HouseDemolishPerResident,
 }
 
-#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
 impl super::Sim {
-    /// What `p` costs. For now these are the fixed constants in this file.
+    /// What `p` costs today.
     pub fn price(&self, p: Price) -> Money {
-        match p {
-            Price::RoadTile => ROAD_TILE,
-            Price::RoadSlope => ROAD_SLOPE,
-            Price::RoadRemove => ROAD_REMOVE,
-            Price::RoadUpkeep => ROAD_UPKEEP,
-            Price::Stop(StationKind::Bus) => STATION,
-            Price::Stop(StationKind::Truck) => TRUCK_STOP,
-            Price::StopRemove => STATION_REMOVE,
-            Price::StopUpkeep => STATION_UPKEEP,
+        let t = &self.prices;
+        let base = match p {
+            Price::RoadTile => t.road_tile,
+            Price::RoadSlope => t.road_slope,
+            Price::RoadRemove => t.road_remove,
+            Price::RoadUpkeep => t.road_upkeep,
+            Price::Stop(StationKind::Bus) => t.bus_stop,
+            Price::Stop(StationKind::Truck) => t.truck_stop,
+            Price::StopRemove => t.stop_remove,
+            Price::StopUpkeep => t.stop_upkeep,
             Price::Vehicle(k) => k.spec().price,
             Price::Running(k) => k.spec().running,
-            Price::HouseDemolish => HOUSE_DEMOLISH,
-            Price::HouseDemolishPerResident => HOUSE_DEMOLISH_PER_RESIDENT,
-        }
+            Price::HouseDemolish => t.house_demolish,
+            Price::HouseDemolishPerResident => t.house_demolish_per_resident,
+        };
+        t.inflate(base)
+    }
+
+    /// What knocking down a house with `residents` people costs.
+    pub fn demolish_cost(&self, residents: u16) -> Money {
+        self.price(Price::HouseDemolish)
+            + self.price(Price::HouseDemolishPerResident) * residents as Money
+    }
+
+    /// What one passenger or tonne pays on delivery after a trip of `metres`
+    /// (Manhattan distance between the stops) that took `days` days: a base
+    /// plus a rate per kilometre, less for each day over the allowance.
+    /// Integer maths only.
+    pub fn delivery_pay(&self, what: Carries, metres: u32, days: u64) -> Money {
+        let (base, per_km) = match what {
+            Carries::Passengers => (self.prices.fare_base_cents, self.prices.fare_per_km_cents),
+            Carries::Cargo(c) => freight_rates(c),
+        };
+        let full = self
+            .prices
+            .inflate(base + (per_km * metres as i64 + 500) / 1000);
+        let allowed = FARE_GRACE_DAYS + (metres / FARE_METRES_PER_DAY) as u64;
+        let late = days.saturating_sub(allowed) as i64;
+        let pct = (100 - late * FARE_LATE_PCT_PER_DAY).max(FARE_MIN_PCT);
+        full * pct / 100 / 100
     }
 }
 
@@ -246,16 +313,46 @@ mod tests {
     }
 
     #[test]
+    fn inflation_scales_every_price() {
+        let w = crate::world::World::flat(1, 1, 0);
+        let mut sim = crate::sim::Sim::new(&w, 0);
+        sim.prices.inflation_bp = 15_000;
+        assert_eq!(sim.price(Price::RoadTile), ROAD_TILE * 3 / 2);
+        assert_eq!(
+            sim.price(Price::Vehicle(VehicleKind::Bus)),
+            BUS_PRICE * 3 / 2
+        );
+        let fare = |s: &crate::sim::Sim| s.delivery_pay(Carries::Passengers, 4800, 0);
+        let before = fare(&crate::sim::Sim::new(&w, 0));
+        assert_eq!(fare(&sim), before * 3 / 2);
+        // Only the index is saved.
+        let json = serde_json::to_string(&sim.prices).unwrap();
+        assert_eq!(json, r#"{"inflation_bp":15000}"#);
+        let back: Prices = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, sim.prices);
+        let old: Prices = serde_json::from_str("{}").unwrap();
+        assert_eq!(old, Prices::default());
+    }
+
+    #[test]
     fn fares_grow_with_distance_and_fall_when_late() {
+        let w = crate::world::World::flat(1, 1, 0);
+        let sim = crate::sim::Sim::new(&w, 0);
+        let fare = |m, d| sim.delivery_pay(Carries::Passengers, m, d);
         // 40 legacy tiles is 480 m.
         assert_eq!(fare(0, 0), 2);
         assert_eq!(fare(480, 0), 22);
         assert!(fare(480, 30) < fare(480, 5));
         assert!(fare(480, 1000) >= 22 * FARE_MIN_PCT / 100);
+        // A tonne of food: $4 plus $1.20 a tile.
+        assert_eq!(sim.delivery_pay(Carries::Cargo(Cargo::Food), 120, 0), 16);
         // Per-km rates give the old per-tile cents at 12 m a tile.
         for tiles in [1u32, 10, 40, 100] {
             let m = tiles * 12;
-            assert_eq!((FARE_PER_KM_CENTS * m as i64 + 500) / 1000, 50 * tiles as i64);
+            assert_eq!(
+                (FARE_PER_KM_CENTS * m as i64 + 500) / 1000,
+                50 * tiles as i64
+            );
         }
     }
 }

@@ -420,7 +420,9 @@ mod tests {
         // A 48 km/h bus under TIME_SCALE drives today's 0.25 tiles an hour.
         let per_hour = s.tiles(48_000.0 / TIME_SCALE);
         assert_eq!(per_hour, 0.25);
-        let fine = w.with_scale(Scale { metres_per_tile: 6.0 });
+        let fine = w.with_scale(Scale {
+            metres_per_tile: 6.0,
+        });
         assert_eq!(fine.scale().tiles(12.0), 2.0);
     }
 

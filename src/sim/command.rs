@@ -10,7 +10,7 @@ use super::industry::Cargo;
 use super::roads::{Dir, Owner, Tile};
 use super::routes::{RouteId, RouteSpec};
 use super::stations::{START_RATING, Station, StationId, StationKind, straight};
-use super::vehicles::VehicleId;
+use super::vehicles::{VehicleId, VehicleKind};
 use crate::world::World;
 use serde::{Deserialize, Serialize};
 
@@ -158,7 +158,8 @@ impl Sim {
         if slope > ROAD_MAX_SLOPE {
             return Err(Refusal::at("TOO STEEP", t));
         }
-        Ok(ROAD_TILE + (slope * ROAD_SLOPE as f32).round() as Money)
+        Ok(self.price(Price::RoadTile)
+            + (slope * self.price(Price::RoadSlope) as f32).round() as Money)
     }
 
     /// The cost of a command for a company (negative for income), or why it is refused.
@@ -212,7 +213,7 @@ impl Sim {
                 if count == 0 {
                     return Err(last_refusal.unwrap_or_else(|| Refusal::new("NO ROAD HERE")));
                 }
-                Ok(ROAD_REMOVE * count)
+                Ok(self.price(Price::RoadRemove) * count)
             }
             Command::BuildStation { tile } | Command::BuildTruckStop { tile } => {
                 let t = *tile;
@@ -228,23 +229,23 @@ impl Sim {
                 if !straight(self.roads.links(t)) {
                     return Err(Refusal::at("NEEDS A STRAIGHT ROAD", t));
                 }
-                Ok(match cmd {
-                    Command::BuildTruckStop { .. } => TRUCK_STOP,
-                    _ => STATION,
-                })
+                Ok(self.price(Price::Stop(match cmd {
+                    Command::BuildTruckStop { .. } => StationKind::Truck,
+                    _ => StationKind::Bus,
+                })))
             }
             Command::RemoveStation { station } => match self.station(*station) {
                 Some(s) if s.owner == company => {
                     if self.vehicles_calling_at(*station) > 0 {
                         return Err(Refusal::at("VEHICLES STILL CALL HERE", s.tile));
                     }
-                    Ok(STATION_REMOVE)
+                    Ok(self.price(Price::StopRemove))
                 }
                 Some(s) => Err(Refusal::at("NOT YOUR STOP", s.tile)),
                 None => Err(Refusal::new("NO SUCH STOP")),
             },
             Command::DemolishHouse { tile } => match self.house_at(*tile) {
-                Some(h) => Ok(demolish_cost(h.population)),
+                Some(h) => Ok(self.demolish_cost(h.population)),
                 None => Err(Refusal::at("NO HOUSE HERE", *tile)),
             },
             Command::BuyBus { route } => {
@@ -253,7 +254,7 @@ impl Sim {
                 if self.stops_kind(&stops) != Some(StationKind::Bus) {
                     return Err(Refusal::new("BUSES NEED BUS STOPS"));
                 }
-                Ok(BUS_PRICE)
+                Ok(self.price(Price::Vehicle(VehicleKind::Bus)))
             }
             Command::BuyTruck { route, cargo } => {
                 let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
@@ -267,16 +268,11 @@ impl Sim {
                         cargo.name()
                     )));
                 }
-                Ok(TRUCK_PRICE)
+                Ok(self.price(Price::Vehicle(VehicleKind::Truck)))
             }
             Command::SellBus { vehicle } => match self.vehicle(*vehicle) {
                 Some(v) if v.owner == company => {
-                    let price = if v.freight.is_some() {
-                        TRUCK_PRICE
-                    } else {
-                        BUS_PRICE
-                    };
-                    Ok(-price * BUS_RESALE_PCT / 100)
+                    Ok(-self.price(Price::Vehicle(v.kind())) * BUS_RESALE_PCT / 100)
                 }
                 Some(_) => Err(Refusal::new("NOT YOUR BUS")),
                 None => Err(Refusal::new("NO SUCH BUS")),
@@ -587,7 +583,7 @@ mod tests {
         let h = s.houses[0].clone();
         let pop = s.towns[h.town as usize].population;
         let cmd = Command::DemolishHouse { tile: h.tile };
-        assert_eq!(s.quote(&w, PLAYER, &cmd), Ok(demolish_cost(h.population)));
+        assert_eq!(s.quote(&w, PLAYER, &cmd), Ok(s.demolish_cost(h.population)));
         s.apply(&w, PLAYER, &cmd).unwrap();
         assert!(s.house_at(h.tile).is_none());
         assert_eq!(

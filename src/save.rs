@@ -256,7 +256,9 @@ mod tests {
 
     #[test]
     fn the_grid_key_round_trips_and_defaults_to_legacy() {
-        let fine = Scale { metres_per_tile: 6.0 };
+        let fine = Scale {
+            metres_per_tile: 6.0,
+        };
         let world = World::flat(5, 9, 0).with_scale(fine);
         let sim = Sim::new(&world, 0);
         let text = encode(&SaveData {

@@ -4,11 +4,11 @@
 
 use super::Sim;
 use super::company::Category;
-use super::economy::{Money, freight_pay};
+use super::economy::Money;
 use super::industry::{Cargo, IndustryKind};
 use super::roads::Tile;
 use super::stations::{StationId, StationKind};
-use super::vehicles::{Load, State};
+use super::vehicles::{Carries, Load, State};
 use std::collections::HashMap;
 
 /// Tonnes of cargo waiting at a stop beyond which it starts to spoil or be
@@ -53,7 +53,11 @@ impl Sim {
 
     /// A name for a truck stop: the industry it serves, if any, else its town.
     pub(super) fn truck_stop_name(&self, t: Tile) -> String {
-        let base = match self.industries.iter().find(|i| i.near(t, self.catchment_reach())) {
+        let base = match self
+            .industries
+            .iter()
+            .find(|i| i.near(t, self.catchment_reach()))
+        {
             Some(i) => format!("{} YARD", i.name),
             None => match self.nearest_town(t) {
                 Some((id, _)) => format!("{} FREIGHT", self.towns[id as usize].name),
@@ -171,16 +175,19 @@ impl Sim {
                 .iter()
                 .map(|s| (s.id, self.distance_m(s.tile, here)))
                 .collect();
-            let v = &mut self.vehicles[i];
-            v.cargo.retain(|l| {
+            let mut cargo = std::mem::take(&mut self.vehicles[i].cargo);
+            cargo.retain(|l| {
                 if l.from == sid {
                     return true;
                 }
                 let dist = metres.get(&l.from).copied().unwrap_or(0);
-                income += freight_pay(c, dist, today - l.day) * l.count as Money;
+                income +=
+                    self.delivery_pay(Carries::Cargo(c), dist, today - l.day) * l.count as Money;
                 delivered += l.count;
                 false
             });
+            let v = &mut self.vehicles[i];
+            v.cargo = cargo;
             v.profit_this_year += income;
         }
         if delivered > 0 {

@@ -3,9 +3,9 @@
 //! tools; the player draws roads by hand.
 
 use super::Sim;
+use super::path::{Graph, astar, cap_for};
 use super::roads::{Dir, Tile, step};
 use crate::world::World;
-use super::path::{Graph, astar, cap_for};
 
 /// Relative cost of a step onto a tile that already has road.
 const REUSE: u32 = 2;
