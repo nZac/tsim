@@ -4,8 +4,9 @@
 use super::Sim;
 use super::company::{Category, CompanyId};
 use super::economy::*;
+use super::industry::Cargo;
 use super::roads::Tile;
-use super::stations::StationId;
+use super::stations::{StationId, StationKind};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -14,6 +15,84 @@ pub type VehicleId = u32;
 
 /// How far right of the road's centre line buses drive, in tiles.
 pub const LANE_OFFSET: f32 = 0.14;
+
+/// What sort of vehicle something is. Buses carry passengers; trucks carry
+/// one cargo.
+#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VehicleKind {
+    #[default]
+    Bus,
+    Truck,
+}
+
+/// The fixed facts about a kind of vehicle. Prices here are base values; read
+/// what a company actually pays through `Sim::price`.
+#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VehicleSpec {
+    /// "BUS": names vehicles ("BUS 3") and labels the UI.
+    pub name: &'static str,
+    /// "BUSES".
+    pub plural: &'static str,
+    /// Buying one.
+    pub price: Money,
+    /// Yearly running cost, charged daily.
+    pub running: Money,
+    /// Passengers or tonnes it holds.
+    pub capacity: u32,
+    /// Tiles it drives per tick (one hour).
+    pub speed: f32,
+    /// Ticks it stands at a stop to unload and load.
+    pub dwell: u32,
+    /// The kind of stop it calls at.
+    pub stop: StationKind,
+}
+
+#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+const BUS: VehicleSpec = VehicleSpec {
+    name: "BUS",
+    plural: "BUSES",
+    price: BUS_PRICE,
+    running: BUS_RUNNING,
+    capacity: BUS_CAPACITY,
+    speed: BUS_SPEED,
+    dwell: BUS_DWELL,
+    stop: StationKind::Bus,
+};
+
+#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+const TRUCK: VehicleSpec = VehicleSpec {
+    name: "TRUCK",
+    plural: "TRUCKS",
+    price: TRUCK_PRICE,
+    running: TRUCK_RUNNING,
+    capacity: TRUCK_CAPACITY,
+    speed: BUS_SPEED,
+    dwell: BUS_DWELL,
+    stop: StationKind::Truck,
+};
+
+#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+impl VehicleKind {
+    pub const ALL: [VehicleKind; 2] = [VehicleKind::Bus, VehicleKind::Truck];
+
+    pub fn spec(self) -> &'static VehicleSpec {
+        match self {
+            VehicleKind::Bus => &BUS,
+            VehicleKind::Truck => &TRUCK,
+        }
+    }
+}
+
+/// What a vehicle carries: passengers, or tonnes of one cargo.
+#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Carries {
+    Passengers,
+    Cargo(Cargo),
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum State {
@@ -68,6 +147,24 @@ pub struct Vehicle {
 }
 
 impl Vehicle {
+    /// What sort of vehicle it is (a truck if it carries freight).
+    #[allow(dead_code)] // A0 contract; drop once a caller lands.
+    pub fn kind(&self) -> VehicleKind {
+        match self.freight {
+            Some(_) => VehicleKind::Truck,
+            None => VehicleKind::Bus,
+        }
+    }
+
+    /// Passengers, or the one cargo it is set to carry.
+    #[allow(dead_code)] // A0 contract; drop once a caller lands.
+    pub fn carries(&self) -> Carries {
+        match self.freight {
+            Some(c) => Carries::Cargo(c),
+            None => Carries::Passengers,
+        }
+    }
+
     pub fn passengers(&self) -> u32 {
         self.cargo.iter().map(|l| l.count).sum()
     }
@@ -624,6 +721,52 @@ mod tests {
         assert!(
             s.station(b).unwrap().last_pickup.is_some(),
             "got there in the end"
+        );
+    }
+
+    #[test]
+    fn kind_and_carries_follow_freight() {
+        let (w, mut s, a, b) = line();
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuyBus {
+                route: RouteSpec::Stops(vec![a, b]),
+            },
+        )
+        .unwrap();
+        let bus = &s.vehicles[0];
+        assert_eq!(bus.kind(), VehicleKind::Bus);
+        assert_eq!(bus.carries(), Carries::Passengers);
+        assert_eq!(bus.capacity, bus.kind().spec().capacity);
+        assert!(bus.name.starts_with(bus.kind().spec().name));
+        let mut truck = bus.clone();
+        truck.freight = Some(Cargo::Ore);
+        assert_eq!(truck.kind(), VehicleKind::Truck);
+        assert_eq!(truck.carries(), Carries::Cargo(Cargo::Ore));
+    }
+
+    #[test]
+    fn specs_hold_todays_values() {
+        let bus = VehicleKind::Bus.spec();
+        assert_eq!((bus.name, bus.plural), ("BUS", "BUSES"));
+        assert_eq!(
+            (bus.price, bus.running, bus.capacity),
+            (BUS_PRICE, BUS_RUNNING, BUS_CAPACITY)
+        );
+        assert_eq!(
+            (bus.speed, bus.dwell, bus.stop),
+            (BUS_SPEED, BUS_DWELL, StationKind::Bus)
+        );
+        let truck = VehicleKind::Truck.spec();
+        assert_eq!((truck.name, truck.plural), ("TRUCK", "TRUCKS"));
+        assert_eq!(
+            (truck.price, truck.running, truck.capacity),
+            (TRUCK_PRICE, TRUCK_RUNNING, TRUCK_CAPACITY)
+        );
+        assert_eq!(
+            (truck.speed, truck.dwell, truck.stop),
+            (BUS_SPEED, BUS_DWELL, StationKind::Truck)
         );
     }
 
