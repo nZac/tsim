@@ -90,7 +90,7 @@ valleys and contours. Wave 2's slope speed limits can read `rail::grade`.
 - `BuildTrack { path, kind }`: tiles in order, each a neighbour of the last
   (diagonals count), turning at most 45 degrees per tile. Links already there
   are free. Cost: each new link is half its centre-to-centre length on each of
-  its two tiles, at `Price::RailTrack` per metre, plus `Price::RailSlope` times
+  its two tiles, at `Price::RailTrack` per kilometre, plus `Price::RailSlope` times
   the tile slope for each tile getting its first track. `kind` defaults to
   heavy; others are refused ("NOT AVAILABLE YET").
 - `RemoveTrack { tiles }`: the company's own track on those tiles, at
@@ -102,8 +102,12 @@ valleys and contours. Wave 2's slope speed limits can read `rail::grade`.
   (crossing diagonals), `CROSS ROADS STRAIGHT, AT RIGHT ANGLES`,
   `TRACK TILES MUST BE NEIGHBOURS`, `TRACK NEEDS TWO TILES OR MORE`.
 - Upkeep: `Price::RailUpkeep` per tile a year, charged monthly with roads.
-- Prices are placeholders in `economy.rs` (`RAIL_*`); the economy track sets
-  real values.
+- Prices are per km in 1950 dollars (`RAIL_*` in `economy.rs`, table in
+  `docs/ai/economy.md`): $120,000/km to lay, $12,000/km to lift,
+  $2,500/km/yr upkeep, slope extra 50% of a level tile per height unit.
+- Town councils: new track tiles inside town limits need a build permit and
+  lower the company's rating (`Act::BuildRail`); lifting track needs a
+  demolition permit (`command_permit` / `command_acts` in `authority.rs`).
 - Both commands bump `Layer::Rail` (`Sim::versions.rail`).
 
 ## Graph for trains (`rail::graph`)

@@ -348,8 +348,8 @@ mod tests {
         // A diagonal link is longer.
         let diag = vec![(a.0 + 4, a.1), (a.0 + 5, a.1 + 1), (a.0 + 6, a.1 + 2)];
         let c = s.quote(&w, PLAYER, &build(&diag)).unwrap();
-        let want = (2.0 * std::f32::consts::SQRT_2 * PER_TILE as f32).round();
-        assert_eq!(c, want as Money);
+        let want = (2.0 * std::f32::consts::SQRT_2 * PER_TILE as f32).round() as Money;
+        assert!((c - want).abs() <= 2, "{c} vs {want}: rounded per tile");
     }
 
     #[test]
@@ -497,7 +497,10 @@ mod tests {
                 .starts_with("OWNED BY")
         );
         let all = Command::RemoveTrack { tiles: east(a, 6) };
-        assert_eq!(s.apply(&w, PLAYER, &all), Ok(2 * s.price(Price::RailRemove)));
+        assert_eq!(
+            s.apply(&w, PLAYER, &all),
+            Ok(2 * s.price(Price::RailRemove))
+        );
         assert!(s.rail.has(a), "the rival's track stays");
         assert!(!s.rail.has((a.0 + 5, a.1)));
         // The tile left beyond the cut is now a dead end.
@@ -554,5 +557,42 @@ mod tests {
         }
         let upkeep = 4 * sim.price(Price::RailUpkeep) / 12;
         assert_eq!(sim.company(PLAYER).money, before - upkeep);
+    }
+
+    #[test]
+    fn town_councils_rate_and_permit_track() {
+        use crate::sim::authority::PERMIT_BUILD;
+        let w = World::flat(1, 77, 1);
+        let mut s = Sim::new(&w, 1);
+        // Two free neighbouring tiles inside a town's limits.
+        let path = (1..s.size - 2)
+            .flat_map(|z| (1..s.size - 2).map(move |x| vec![(x, z), (x + 1, z)]))
+            .find(|p| {
+                s.town_at(p[0]).is_some()
+                    && s.town_at(p[1]) == s.town_at(p[0])
+                    && s.quote(&w, PLAYER, &build(p)).is_ok()
+            })
+            .expect("room for track in town");
+        let town = s.town_at(path[0]).unwrap();
+        let before = s.rating(town, PLAYER);
+        s.apply(&w, PLAYER, &build(&path)).unwrap();
+        assert!(s.rating(town, PLAYER) < before, "the council noticed");
+        s.adjust_rating(town, PLAYER, -1000);
+        assert!(s.rating(town, PLAYER) < PERMIT_BUILD);
+        let more = vec![path[1], (path[1].0 + 1, path[1].1)];
+        let r = s.quote(&w, PLAYER, &build(&more));
+        if s.town_at(more[1]) == Some(town) && !s.rail.has(more[1]) {
+            assert!(r.unwrap_err().reason.contains("COUNCIL REFUSES"));
+        }
+        // Lifting track needs a demolition permit.
+        let lift = Command::RemoveTrack {
+            tiles: path.clone(),
+        };
+        assert!(
+            s.quote(&w, PLAYER, &lift)
+                .unwrap_err()
+                .reason
+                .contains("COUNCIL REFUSES")
+        );
     }
 }

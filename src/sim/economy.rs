@@ -34,15 +34,15 @@ pub const ROAD_REMOVE_PER_KM: Money = 6_000;
 pub const ROAD_UPKEEP_PER_KM: Money = 1_000;
 
 /// Laying single heavy-rail track, per kilometre: grading, ballast, sleepers
-/// and rail. Placeholders until the economy track sets rail prices.
-pub const RAIL_PER_KM: Money = 60_000;
+/// and rail (a 1950 single-track main line ran about $100k-150k a km).
+pub const RAIL_PER_KM: Money = 120_000;
 /// Extra for a sloping tile getting track, in percent of a level tile's price
 /// per unit of height difference across the tile.
 pub const RAIL_SLOPE_PCT: Money = 50;
 /// Lifting track, per kilometre.
-pub const RAIL_REMOVE_PER_KM: Money = 8_000;
+pub const RAIL_REMOVE_PER_KM: Money = 12_000;
 /// Yearly upkeep of track, per kilometre, charged monthly.
-pub const RAIL_UPKEEP_PER_KM: Money = 1_500;
+pub const RAIL_UPKEEP_PER_KM: Money = 2_500;
 
 /// Building a bus stop: sign, shelter and a paved bay.
 pub const STATION: Money = 1_500;
@@ -451,9 +451,9 @@ mod tests {
             (Price::HouseDemolish, HOUSE_DEMOLISH),
             (Price::HouseDemolishPerResident, HOUSE_DEMOLISH_PER_RESIDENT),
             (Price::RailTrack, RAIL_PER_KM),
-            (Price::RailSlope, 360),
-            (Price::RailRemove, 96),
-            (Price::RailUpkeep, 18),
+            (Price::RailSlope, 720),
+            (Price::RailRemove, 144),
+            (Price::RailUpkeep, 30),
         ];
         for (p, want) in cases {
             assert_eq!(sim.price(p), want, "{p:?}");
