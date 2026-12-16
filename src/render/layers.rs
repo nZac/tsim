@@ -48,6 +48,11 @@ fn town_buildings(sim: &Sim) -> u64 {
     sim.versions.buildings.max(sim.versions.roads)
 }
 
+/// Track is drawn differently where it crosses a road.
+fn rail(sim: &Sim) -> u64 {
+    sim.versions.rail.max(sim.versions.roads)
+}
+
 /// Stops face along their road, so road edits can turn them too.
 fn stops(sim: &Sim) -> u64 {
     sim.versions.stations.max(sim.versions.roads)
@@ -65,6 +70,12 @@ pub static LAYERS: &[Layer] = &[
         pass: Pass::Decal,
         version: roads,
         build: models::road::build,
+    },
+    Layer {
+        name: "track beds",
+        pass: Pass::Decal,
+        version: rail,
+        build: models::rail::beds,
     },
     Layer {
         name: "stop bays",
@@ -103,6 +114,12 @@ pub static LAYERS: &[Layer] = &[
         build: models::industry::build,
     },
     Layer {
+        name: "track",
+        pass: Pass::Solid,
+        version: rail,
+        build: models::rail::build,
+    },
+    Layer {
         name: "stops",
         pass: Pass::Solid,
         version: stops,
@@ -130,6 +147,8 @@ mod tests {
         let path = l_path((10, 10), (14, 10));
         sim.apply(&w, 0, &Command::BuildRoad { path }).unwrap();
         let _ = sim.apply(&w, 0, &Command::BuildStation { tile: (12, 10) });
+        let track = (20..26).map(|x| (x, 12)).collect();
+        let _ = sim.apply(&w, 0, &Command::BuildTrack { path: track, kind: Default::default() });
         for layer in LAYERS {
             let m = build(layer, &w, &sim);
             assert_eq!(m.indices.len() % 3, 0, "{}", layer.name);
