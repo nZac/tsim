@@ -384,10 +384,9 @@ fn prices(sim: &Sim) -> Value {
         "freight_cents_per_tonne_base_and_per_tile": crate::sim::industry::Cargo::ALL
             .iter()
             .map(|&c| {
-                let (base, per_km) = freight_rates(c);
+                let (base, per_km) = sim.rate_cents(Carries::Cargo(c));
                 let per_tile = (per_km as f32 * sim.scale.metres_per_tile / 1000.0).round() as i64;
-                let inflate = |cents| sim.prices.inflate(cents);
-                (c.name().to_lowercase(), (inflate(base), inflate(per_tile)))
+                (c.name().to_lowercase(), (base, per_tile))
             })
             .collect::<std::collections::BTreeMap<_, _>>(),
         "demolish_house_base": sim.price(Price::HouseDemolish),

@@ -17,8 +17,8 @@ use crate::world::World;
 
 /// Days between a rival's turns.
 const TURN_DAYS: u64 = 7;
-/// Money a rival keeps back before building anything new.
-const RESERVE: Money = 120_000;
+/// Money a rival keeps back before building anything new, in 1950 dollars.
+const RESERVE: Money = 60_000;
 /// Waiting passengers at a stop that call for another bus.
 const CROWDED: u32 = 70;
 const MAX_BUSES_PER_ROUTE: usize = 5;
@@ -76,7 +76,9 @@ impl Sim {
             };
             let on_route = routes.iter().filter(|r| **r == route).count();
             let bus = self.price(Price::Vehicle(VehicleKind::Bus));
-            if on_route < MAX_BUSES_PER_ROUTE && self.company(me).money > RESERVE / 2 + bus {
+            if on_route < MAX_BUSES_PER_ROUTE
+                && self.company(me).money > self.prices.inflate(RESERVE) / 2 + bus
+            {
                 let _ = self.apply(
                     world,
                     me,
@@ -91,7 +93,7 @@ impl Sim {
     /// Links the best pair of towns it can afford with a road, two stops and buses.
     fn rival_expand(&mut self, world: &World, me: CompanyId) {
         let money = self.company(me).money;
-        if money < RESERVE + self.link_cost() {
+        if money < self.prices.inflate(RESERVE) + self.link_cost() {
             return;
         }
         let served: Vec<TownId> = self
@@ -148,7 +150,7 @@ impl Sim {
             return false;
         };
         let money = self.company(me).money;
-        if road_cost + self.link_cost() > money - RESERVE / 2 {
+        if road_cost + self.link_cost() > money - self.prices.inflate(RESERVE) / 2 {
             return false;
         }
         // Stops first (so a failure costs little), then the road, then buses.

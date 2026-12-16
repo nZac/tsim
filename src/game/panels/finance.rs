@@ -1,7 +1,10 @@
-//! The finances panel (C): the books by category, cash, monthly profit and the
-//! standings.
+//! The finances panel (C): the books by category, cash, the price level,
+//! monthly profit and the standings. Money is nominal: the dollars of the day.
 
 use super::*;
+
+/// Height of the panel above the standings, in UI units.
+const BODY_H: i32 = 248;
 
 impl Layout {
     /// The finances panel, on the left under the top bar.
@@ -16,7 +19,7 @@ impl Layout {
             self.margin,
             self.top_h() + self.margin,
             self.t(250),
-            self.t(232 + standings),
+            self.t(BODY_H + standings),
         )
     }
 }
@@ -27,7 +30,7 @@ impl Game {
     pub(super) fn draw_finances(&self, canvas: &mut Canvas, s: &Session, l: &Layout, alpha: u8) {
         let me = s.sim.company(PLAYER);
         let (x, y, w, _) = l.finance_rect(s.sim.companies.len());
-        let h = l.t(232);
+        let h = l.t(BODY_H);
         panel(canvas, l, l.finance_rect(s.sim.companies.len()), alpha);
         let pad = l.t(8);
         canvas.text_f(x + pad, y + l.t(9), "FINANCES", l.text, ACCENT);
@@ -80,6 +83,19 @@ impl Game {
             &fmt_money(me.money),
             if me.money < 0 { NEGATIVE } else { TEXT },
         );
+        ry += l.t(14);
+        // Prices are nominal: show how far they have risen since 1950 and by
+        // how much over the last year.
+        let year_bp = crate::sim::economy::inflation_bp(year - 1);
+        canvas.text_f(x + pad, ry, "PRICES VS 1950", l.text, DIM);
+        let rate = if year > 1950 {
+            format!("{:+.1}%/YR", year_bp as f64 / 100.0)
+        } else {
+            String::new()
+        };
+        right(canvas, c1, ry, &rate, DIM);
+        let level = format!("x{:.2}", s.sim.prices.level());
+        right(canvas, c2, ry, &level, TEXT);
         ry += l.t(20);
 
         // Monthly profit, oldest on the left; this month (so far) last.
@@ -162,7 +178,13 @@ pub(super) const FINANCE: PanelDef = PanelDef {
     redraw_key: |_, s, h| {
         if s.panels.finance {
             let me = s.sim.company(PLAYER);
-            (s.sim.day(), me.money, s.sim.companies.len()).hash(h);
+            (
+                s.sim.day(),
+                me.money,
+                s.sim.companies.len(),
+                s.sim.prices.inflation_bp,
+            )
+                .hash(h);
         }
     },
     covers: |_, s, l, x, y| s.panels.finance && inside(l.finance_rect(s.sim.companies.len()), x, y),
