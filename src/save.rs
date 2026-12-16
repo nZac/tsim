@@ -357,7 +357,8 @@ mod golden {
         // Pins behaviour: a refactor must leave this alone. A track that means
         // to change prices or the sim's rules updates it on purpose. (Was
         // [900_258, 735_600] before the 1950 price list: lower fares and road
-        // upkeep, higher bus running costs.)
-        assert_eq!(after, vec![898_900, 730_785]);
+        // upkeep, higher bus running costs; then [898_900, 730_785] until the
+        // fare rebalance raised TRAFFIC_FACTOR.)
+        assert_eq!(after, vec![899_830, 733_531]);
     }
 }
