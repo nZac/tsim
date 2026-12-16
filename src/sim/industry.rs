@@ -24,7 +24,8 @@ pub enum Cargo {
 }
 
 impl Cargo {
-    pub const ALL: [Cargo; 4] = [Cargo::Food, Cargo::Ore, Cargo::Steel, Cargo::Goods];
+    pub const COUNT: usize = 4;
+    pub const ALL: [Cargo; Cargo::COUNT] = [Cargo::Food, Cargo::Ore, Cargo::Steel, Cargo::Goods];
 
     pub fn name(self) -> &'static str {
         match self {

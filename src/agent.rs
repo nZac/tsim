@@ -185,7 +185,7 @@ fn news_json(n: &News) -> Value {
 /// The game state from one company's point of view.
 pub fn observe(sim: &Sim, me: CompanyId) -> Value {
     let c = sim.company(me);
-    let cat = |l: &[Money; 5]| {
+    let cat = |l: &[Money; crate::sim::company::Category::COUNT]| {
         json!({
             "income": l[Category::Income as usize],
             "running": l[Category::Running as usize],

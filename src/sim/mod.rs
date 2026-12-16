@@ -8,6 +8,7 @@ pub mod calendar;
 pub mod clock;
 pub mod command;
 pub mod company;
+mod compat;
 pub mod economy;
 pub mod freight;
 pub mod grid;
@@ -356,3 +357,4 @@ mod tests {
         assert_eq!(r.unwrap_err().reason, "BANKRUPT");
     }
 }
+

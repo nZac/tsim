@@ -5,6 +5,7 @@
 use super::Sim;
 use super::company::CompanyId;
 use super::economy::CATCHMENT;
+use super::industry::Cargo;
 use super::roads::{Dir, Tile};
 use super::towns::TownId;
 use serde::{Deserialize, Serialize};
@@ -54,9 +55,10 @@ pub struct Station {
     pub delivered_last_month: u32,
     #[serde(default)]
     pub kind: StationKind,
-    /// Truck stops: tonnes of each cargo waiting (by `Cargo::index`).
-    #[serde(default)]
-    pub cargo: [u32; 4],
+    /// Truck stops: tonnes of each cargo waiting (by `Cargo::index`). Saves
+    /// with fewer cargoes load padded.
+    #[serde(default, deserialize_with = "super::compat::pad")]
+    pub cargo: [u32; Cargo::COUNT],
 }
 
 impl Station {

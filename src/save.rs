@@ -254,3 +254,35 @@ mod tests {
         assert!(decode("version=99\n").is_err());
     }
 }
+
+#[cfg(test)]
+mod golden {
+    use super::*;
+    use crate::sim::TICKS_PER_DAY;
+
+    /// A version 5 save written by the build before the Wave 0 refactor: a
+    /// generated world with a rival's buses, the player's bus and food truck,
+    /// routes, news and cargo waiting. It must always load.
+    const GOLDEN: &str = include_str!("sim/testdata/v5_save.sav");
+
+    #[test]
+    fn the_golden_save_loads_and_runs_a_month() {
+        let mut d = decode(GOLDEN).expect("the golden save loads");
+        assert_eq!(d.world.size, 64);
+        let s = &d.sim;
+        assert_eq!(s.companies.len(), 2);
+        assert_eq!(s.vehicles.len(), 9);
+        assert_eq!(s.vehicles.iter().filter(|v| v.freight.is_some()).count(), 1);
+        assert!(s.routes.len() >= 4);
+        assert!(s.news.len() >= 10);
+        let money: Vec<_> = s.companies.iter().map(|c| c.money).collect();
+        for _ in 0..31 * TICKS_PER_DAY {
+            d.sim.step(&d.world);
+        }
+        let after: Vec<_> = d.sim.companies.iter().map(|c| c.money).collect();
+        assert_eq!(money, vec![897_845, 730_164]);
+        // Pins behaviour: a refactor must leave this alone. A track that means
+        // to change prices or the sim's rules updates it on purpose.
+        assert_eq!(after, vec![900_258, 735_600]);
+    }
+}

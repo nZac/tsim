@@ -369,7 +369,7 @@ impl Sim {
                     } else {
                         StationKind::Bus
                     },
-                    cargo: [0; 4],
+                    cargo: [0; Cargo::COUNT],
                 });
             }
             Command::RemoveStation { station } => {
