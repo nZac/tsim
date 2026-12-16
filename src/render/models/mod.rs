@@ -8,14 +8,18 @@
 //! such as road widths are tile fractions, so they shrink with the tile; real
 //! objects (buildings, vehicles) are authored in metres through `units::m`.
 
+pub mod building;
 pub mod bus;
 pub mod house;
 pub mod industry;
+pub mod office;
 pub mod preview;
 pub mod road;
+pub mod shop;
 pub mod stop;
 pub mod truck;
 pub mod vehicles;
+pub mod works;
 
 use crate::render::mesh::{Vertex, rgb};
 use crate::world::World;

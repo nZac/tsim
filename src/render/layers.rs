@@ -43,6 +43,11 @@ fn buildings(sim: &Sim) -> u64 {
     sim.versions.buildings
 }
 
+/// Town buildings face their street, so road edits can turn them too.
+fn town_buildings(sim: &Sim) -> u64 {
+    sim.versions.buildings.max(sim.versions.roads)
+}
+
 /// Stops face along their road, so road edits can turn them too.
 fn stops(sim: &Sim) -> u64 {
     sim.versions.stations.max(sim.versions.roads)
@@ -70,8 +75,26 @@ pub static LAYERS: &[Layer] = &[
     Layer {
         name: "houses",
         pass: Pass::Solid,
-        version: buildings,
+        version: town_buildings,
         build: models::house::build,
+    },
+    Layer {
+        name: "shops",
+        pass: Pass::Solid,
+        version: town_buildings,
+        build: models::shop::build,
+    },
+    Layer {
+        name: "offices",
+        pass: Pass::Solid,
+        version: town_buildings,
+        build: models::office::build,
+    },
+    Layer {
+        name: "works",
+        pass: Pass::Solid,
+        version: town_buildings,
+        build: models::works::build,
     },
     Layer {
         name: "industry buildings",
