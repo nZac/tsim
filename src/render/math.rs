@@ -37,6 +37,21 @@ pub fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
     m
 }
 
+/// Right-handed orthographic projection of the view-space box `l..r`, `b..t`,
+/// `-near..-far`, with depth mapped to 0..1. No perspective: parallel rays, as
+/// from the sun.
+pub fn orthographic(l: f32, r: f32, b: f32, t: f32, near: f32, far: f32) -> Mat4 {
+    let mut m = [[0.0; 4]; 4];
+    m[0][0] = 2.0 / (r - l);
+    m[1][1] = 2.0 / (t - b);
+    m[2][2] = 1.0 / (near - far);
+    m[3][0] = -(r + l) / (r - l);
+    m[3][1] = -(t + b) / (t - b);
+    m[3][2] = near / (near - far);
+    m[3][3] = 1.0;
+    m
+}
+
 /// Right-handed view matrix looking from `eye` at `target`.
 pub fn look_at(eye: Vec3, target: Vec3, up: Vec3) -> Mat4 {
     let f = normalize(sub(target, eye));

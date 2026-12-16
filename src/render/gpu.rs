@@ -140,6 +140,11 @@ pub struct Gpu {
     water_index: wgpu::Buffer,
     globals: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
+    /// Renders the shadow map from the sun.
+    shadow_pipeline: wgpu::RenderPipeline,
+    shadow_view: wgpu::TextureView,
+    /// The shadow map and its sampler, for the scene shaders (group 1).
+    shadow_bind_group: wgpu::BindGroup,
     depth: wgpu::TextureView,
     /// Samples per pixel for the 3D scene (4 = 4x MSAA, 1 = off).
     samples: u32,
@@ -235,9 +240,116 @@ impl Gpu {
             }],
         });
         let scene_shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
+
+        // --- shadow map ---
+        // A depth texture the shadow pass renders into from the sun, then the
+        // scene reads through a comparison sampler: each lookup answers "is this
+        // point farther from the sun than what the map recorded?", already
+        // blended across the 2x2 nearest texels.
+        let shadow_view = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("shadow map"),
+                size: wgpu::Extent3d {
+                    width: look::SHADOW_SIZE,
+                    height: look::SHADOW_SIZE,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("shadow sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("shadow layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
+        });
+        let shadow_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow"),
+            layout: &shadow_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&shadow_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&shadow_sampler),
+                },
+            ],
+        });
+        // The shadow pass only needs the globals; it can't also bind the map it
+        // is writing.
+        let shadow_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("shadow pass layout"),
+                bind_group_layouts: &[Some(&globals_layout)],
+                immediate_size: 0,
+            });
+        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("shadow pass"),
+            layout: Some(&shadow_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &scene_shader,
+                entry_point: Some("vs_shadow"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+                })],
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                // Recorded depths are pushed slightly away from the sun, more on
+                // surfaces seen edge-on, so a lit surface doesn't shadow itself.
+                bias: wgpu::DepthBiasState {
+                    constant: 2,
+                    slope_scale: 2.0,
+                    clamp: 0.0,
+                },
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scene layout"),
-            bind_group_layouts: &[Some(&globals_layout)],
+            bind_group_layouts: &[Some(&globals_layout), Some(&shadow_layout)],
             immediate_size: 0,
         });
         // Pulls ground decals towards the camera so they win against the terrain
@@ -467,6 +579,9 @@ impl Gpu {
             water_index,
             globals,
             globals_bind_group,
+            shadow_pipeline,
+            shadow_view,
+            shadow_bind_group,
             depth,
             samples,
             msaa,
@@ -563,6 +678,7 @@ impl Gpu {
         }
 
         let mut frustum = None;
+        let mut sun_frustum = None;
         let mut highlight = false;
         if let Some(f) = &frame {
             let (world, camera) = (f.world, f.camera);
@@ -585,7 +701,10 @@ impl Gpu {
             }
             let (hover, outline_width) = (f.hover, f.outline_width);
             let aspect = self.config.width as f32 / self.config.height as f32;
-            let globals = Globals::new(camera, aspect);
+            let globals = Globals::new(camera, aspect, world.size as f32, f.shadows);
+            if f.shadows > 0.0 {
+                sun_frustum = Some(math::frustum_planes(&globals.light_view_proj));
+            }
             let vp = globals.view_proj;
             self.queue
                 .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
@@ -657,6 +776,42 @@ impl Gpu {
                 label: Some("frame"),
             });
         {
+            // The shadow pass: draw everything that casts a shadow (terrain,
+            // buildings, vehicles; not flat roads or water) as seen from the sun,
+            // keeping only depth. With shadows off it just clears the map, so
+            // every lookup finds the sun unblocked.
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if let (Some(planes), Some(s)) = (sun_frustum, &self.scene) {
+                pass.set_pipeline(&self.shadow_pipeline);
+                pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                for c in s
+                    .chunks
+                    .iter()
+                    .filter(|c| math::aabb_in_frustum(&planes, c.min, c.max))
+                {
+                    pass.set_vertex_buffer(0, c.vertex.slice(..));
+                    pass.set_index_buffer(c.index.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..c.index_count, 0, 0..1);
+                }
+                self.solids.draw(&mut pass);
+                self.dynamic.draw(&mut pass);
+            }
+        }
+        {
             // With MSAA the scene draws into the multisampled target, and the GPU
             // averages each pixel's samples into the surface (the "resolve") at the
             // end of the pass. The samples themselves are then thrown away.
@@ -699,6 +854,7 @@ impl Gpu {
                     .filter(|c| math::aabb_in_frustum(&planes, c.min, c.max))
                     .collect();
                 pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                pass.set_bind_group(1, &self.shadow_bind_group, &[]);
                 pass.set_pipeline(&self.sky_pipeline);
                 pass.draw(0..3, 0..1);
                 pass.set_pipeline(&self.terrain_pipeline);

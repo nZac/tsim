@@ -494,6 +494,7 @@ impl Game {
             sim: &s.sim,
             hover: self.hover(),
             outline_width: self.settings.frac(4),
+            shadows: self.settings.frac(5),
             overlay,
             ghost: None,
             dynamic: Some(self.vehicle_mesh(s)),

@@ -18,8 +18,17 @@ struct Globals {
     horizon: vec4<f32>,
     // x: fog start distance; y: 1 / fog range.
     fog: vec4<f32>,
+    // World to shadow-map space.
+    light_view_proj: mat4x4<f32>,
+    // x: shadow strength 0..1; y: one shadow-map texel, in tiles.
+    shadow: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
+
+// The shadow map: depth of the nearest surface as seen from the sun. Group 1,
+// because the shadow pass itself (which writes the map) only uses group 0.
+@group(1) @binding(0) var shadow_map: texture_depth_2d;
+@group(1) @binding(1) var shadow_sampler: sampler_comparison;
 
 struct VertexIn {
     @location(0) pos: vec3<f32>,
@@ -44,11 +53,46 @@ fn vs_main(v: VertexIn) -> VertexOut {
     return out;
 }
 
-// Light reaching a surface with normal `n`: direct sun, plus "hemisphere"
-// ambient that fades from the warm ground bounce (facing down) to the cool sky
-// (facing up).
-fn light(n: vec3<f32>) -> vec3<f32> {
-    let sun = max(dot(n, globals.sun_dir.xyz), 0.0) * globals.sun_color.rgb;
+// The shadow pass: just positions, seen from the sun. Depth is all it writes.
+@vertex
+fn vs_shadow(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
+    return globals.light_view_proj * vec4<f32>(pos, 1.0);
+}
+
+// How much sunlight reaches `world` (1 = all, 0 = in full shadow).
+//
+// Look the point up in the shadow map: if something nearer the sun was
+// recorded there, the point is in shadow. The point is first nudged out along
+// its normal by a texel or so, otherwise a surface can shadow itself in
+// stripes ("shadow acne"). Then 3x3 neighbouring lookups are averaged
+// (percentage-closer filtering), each one already blending 2x2 texels in
+// hardware, which softens the edges.
+fn sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    if globals.shadow.x <= 0.0 {
+        return 1.0;
+    }
+    let p = globals.light_view_proj * vec4<f32>(world + n * globals.shadow.y * 1.5, 1.0);
+    let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || p.z > 1.0 {
+        return 1.0;
+    }
+    let texel = 1.0 / f32(textureDimensions(shadow_map).x);
+    var lit = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let offset = vec2<f32>(f32(x), f32(y)) * texel;
+            lit += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset, p.z);
+        }
+    }
+    return mix(1.0, lit / 9.0, globals.shadow.x);
+}
+
+// Light reaching a surface with normal `n`: direct sun (times how much of it
+// gets through, `sun_vis`), plus "hemisphere" ambient that fades from the warm
+// ground bounce (facing down) to the cool sky (facing up). Shadows only take
+// away the sun: shaded ground still gets the sky's light.
+fn light(n: vec3<f32>, sun_vis: f32) -> vec3<f32> {
+    let sun = max(dot(n, globals.sun_dir.xyz), 0.0) * sun_vis * globals.sun_color.rgb;
     let ambient = mix(globals.ground_ambient.rgb, globals.sky_ambient.rgb, n.y * 0.5 + 0.5);
     return sun + ambient;
 }
@@ -87,7 +131,8 @@ fn fogged(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);
-    return vec4<f32>(fogged(tonemap(in.color * light(n)), in.world), 1.0);
+    let vis = sun_visibility(in.world, n);
+    return vec4<f32>(fogged(tonemap(in.color * light(n, vis)), in.world), 1.0);
 }
 
 // Terrain: lit with the normal of the triangle itself rather than the smooth
@@ -103,7 +148,8 @@ fn fs_terrain(in: VertexOut) -> @location(0) vec4<f32> {
         face = -face;
     }
     let n = normalize(mix(face, smooth_n, 0.25));
-    return vec4<f32>(fogged(tonemap(in.color * light(n)), in.world), 1.0);
+    let vis = sun_visibility(in.world, face);
+    return vec4<f32>(fogged(tonemap(in.color * light(n, vis)), in.world), 1.0);
 }
 
 @fragment
@@ -149,5 +195,5 @@ fn fs_line(in: VertexOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_ghost(in: VertexOut) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);
-    return vec4<f32>(fogged(tonemap(in.color * light(n) * 1.2), in.world), 0.55);
+    return vec4<f32>(fogged(tonemap(in.color * light(n, 1.0) * 1.2), in.world), 0.55);
 }

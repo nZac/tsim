@@ -24,7 +24,7 @@ pub struct Field {
     pub default: u32,
 }
 
-pub const FIELDS: [Field; 5] = [
+pub const FIELDS: [Field; 6] = [
     Field {
         key: "text_size",
         label: "TEXT SIZE",
@@ -65,6 +65,14 @@ pub const FIELDS: [Field; 5] = [
         step: 5,
         default: 0,
     },
+    Field {
+        key: "shadows",
+        label: "SHADOWS",
+        min: 0,
+        max: 100,
+        step: 25,
+        default: 100,
+    },
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
@@ -78,6 +86,7 @@ pub struct Settings {
     pub panel_opacity: u32,
     /// Thickness of the outline around the hovered tile (100 = the original width, 0 = none).
     pub outline_width: u32,
+    pub shadows: u32,
 }
 
 impl Default for Settings {
@@ -88,6 +97,7 @@ impl Default for Settings {
             button_opacity: 0,
             panel_opacity: 0,
             outline_width: 0,
+            shadows: 0,
         };
         for (i, f) in FIELDS.iter().enumerate() {
             *s.field_mut(i) = f.default;
@@ -103,7 +113,8 @@ impl Settings {
             1 => self.button_size,
             2 => self.button_opacity,
             3 => self.panel_opacity,
-            _ => self.outline_width,
+            4 => self.outline_width,
+            _ => self.shadows,
         }
     }
 
@@ -113,7 +124,8 @@ impl Settings {
             1 => &mut self.button_size,
             2 => &mut self.button_opacity,
             3 => &mut self.panel_opacity,
-            _ => &mut self.outline_width,
+            4 => &mut self.outline_width,
+            _ => &mut self.shadows,
         }
     }
 

@@ -20,6 +20,8 @@ pub struct Frame<'a> {
     pub hover: Option<Tile>,
     /// Thickness of the hover outline (1.0 is the original).
     pub outline_width: f32,
+    /// How dark sun shadows are, 0..1 (0 turns them off).
+    pub shadows: f32,
     /// Tiles to tint (previews of building and bulldozing), with their colours.
     pub overlay: Vec<(Tile, u32)>,
     /// Translucent preview geometry beyond tile tints (e.g. a route), if any.
