@@ -26,6 +26,41 @@ pub const STATION_UPKEEP: Money = 600;
 /// Tiles a stop reaches in each direction for passengers (a 7x7 square).
 pub const CATCHMENT: i64 = 3;
 
+/// Knocking down a house: a base plus this much per resident.
+pub const HOUSE_DEMOLISH: Money = 2_000;
+pub const HOUSE_DEMOLISH_PER_RESIDENT: Money = 150;
+
+/// Public opinion of a company, 0 to 100. New companies start here, and it
+/// drifts back up to here (or `OPINION_SERVING` while it runs buses) by a
+/// point a month.
+pub const OPINION_START: u8 = 70;
+pub const OPINION_SERVING: u8 = 80;
+/// Points lost for knocking down a house: a base plus one per this many residents.
+pub const OPINION_PER_HOUSE: u8 = 3;
+pub const OPINION_RESIDENTS_PER_POINT: u16 = 15;
+/// Below this, fewer people will ride the company's buses.
+pub const OPINION_LOW: u8 = 50;
+
+/// The share of would-be passengers who ride, given public opinion: all of
+/// them at `OPINION_LOW` or above, falling to a quarter at zero.
+pub fn ridership(opinion: u8) -> f32 {
+    if opinion >= OPINION_LOW {
+        1.0
+    } else {
+        0.25 + 0.75 * opinion as f32 / OPINION_LOW as f32
+    }
+}
+
+/// What knocking down a house with `residents` people costs.
+pub fn demolish_cost(residents: u16) -> Money {
+    HOUSE_DEMOLISH + HOUSE_DEMOLISH_PER_RESIDENT * residents as Money
+}
+
+/// Opinion points lost for knocking down a house with `residents` people.
+pub fn demolish_opinion(residents: u16) -> u8 {
+    OPINION_PER_HOUSE + (residents / OPINION_RESIDENTS_PER_POINT).min(20) as u8
+}
+
 /// Buying a bus.
 pub const BUS_PRICE: Money = 30_000;
 /// Selling a bus returns this share of the price, in percent.

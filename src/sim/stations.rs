@@ -128,6 +128,11 @@ impl Sim {
         // reach it, in proportion to their ratings.
         let mut gained = vec![0f32; self.stations.len()];
         let mut covering: Vec<(usize, f32)> = Vec::new();
+        let riders: Vec<f32> = self
+            .companies
+            .iter()
+            .map(|c| super::economy::ridership(c.opinion))
+            .collect();
         for h in &self.houses {
             covering.clear();
             for (i, s) in self.stations.iter().enumerate() {
@@ -144,7 +149,8 @@ impl Sim {
             let total: f32 = covering.iter().map(|c| c.1).sum::<f32>().max(1e-3);
             let made = h.population as f32 / PEOPLE_PER_DAILY_PASSENGER * best;
             for &(i, r) in &covering {
-                gained[i] += made * r / total;
+                let owner = self.stations[i].owner as usize;
+                gained[i] += made * r / total * riders.get(owner).copied().unwrap_or(1.0);
             }
         }
         for (i, s) in self.stations.iter_mut().enumerate() {

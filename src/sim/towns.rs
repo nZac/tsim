@@ -229,6 +229,18 @@ impl Sim {
         self.houses.push(h);
     }
 
+    /// Knocks down the house on a tile; returns it.
+    pub(super) fn remove_house(&mut self, t: Tile) -> Option<House> {
+        let i = *self.house_grid.get(self.idx(t))?;
+        if i == 0 {
+            return None;
+        }
+        let h = self.houses.remove(i as usize - 1);
+        self.rebuild_house_grid();
+        self.recount_population();
+        Some(h)
+    }
+
     /// The house on a tile, if any.
     pub fn house_at(&self, t: Tile) -> Option<&House> {
         let i = *self.house_grid.get(self.idx(t))?;

@@ -204,7 +204,26 @@ impl Sim {
         for c in &mut self.companies {
             c.ledger.end_month();
         }
+        self.drift_opinion();
         self.check_solvency();
+    }
+
+    /// Public opinion creeps back by a point a month, a little higher for
+    /// companies that run buses.
+    fn drift_opinion(&mut self) {
+        for i in 0..self.companies.len() {
+            let id = self.companies[i].id;
+            let serving = self.vehicles.iter().any(|v| v.owner == id);
+            let target = if serving {
+                economy::OPINION_SERVING
+            } else {
+                economy::OPINION_START
+            };
+            let c = &mut self.companies[i];
+            if c.opinion < target {
+                c.opinion += 1;
+            }
+        }
     }
 
     /// A company in the red at three month-ends running goes bankrupt: its buses

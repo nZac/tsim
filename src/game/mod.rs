@@ -648,6 +648,7 @@ impl Game {
                 s.clock.speed,
                 s.finance_open,
                 s.sim.company(PLAYER).money,
+                s.sim.company(PLAYER).opinion,
             )
                 .hash(&mut h);
         }

@@ -26,6 +26,9 @@ pub enum Command {
     BuildStation { tile: Tile },
     /// Removes one of the company's stops.
     RemoveStation { station: StationId },
+    /// Knocks down a house to make room. Its people leave town, and the public
+    /// thinks less of the company.
+    DemolishHouse { tile: Tile },
     /// A new bus on a route: a route id, or a list of stops (the route with
     /// those stops, made if new). It drives the stops in order, round and round.
     BuyBus { route: RouteSpec },
@@ -54,7 +57,8 @@ impl Command {
             Command::BuildRoad { .. }
             | Command::RemoveRoad { .. }
             | Command::BuildStation { .. }
-            | Command::RemoveStation { .. } => Category::Construction,
+            | Command::RemoveStation { .. }
+            | Command::DemolishHouse { .. } => Category::Construction,
             Command::BuyBus { .. }
             | Command::SellBus { .. }
             | Command::SetRoute { .. }
@@ -198,6 +202,10 @@ impl Sim {
                 Some(s) => Err(Refusal::at("NOT YOUR STOP", s.tile)),
                 None => Err(Refusal::new("NO SUCH STOP")),
             },
+            Command::DemolishHouse { tile } => match self.house_at(*tile) {
+                Some(h) => Ok(demolish_cost(h.population)),
+                None => Err(Refusal::at("NO HOUSE HERE", *tile)),
+            },
             Command::BuyBus { route } => {
                 let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
                 self.check_route(company, &stops).map_err(Refusal::new)?;
@@ -289,6 +297,25 @@ impl Sim {
             Command::RemoveStation { station } => {
                 self.stations.retain(|s| s.id != *station);
                 self.drop_stop_from_routes(*station);
+            }
+            Command::DemolishHouse { tile } => {
+                let h = self.remove_house(*tile).expect("quoted");
+                let c = self.company_mut(company);
+                let before = c.opinion;
+                c.opinion = c.opinion.saturating_sub(demolish_opinion(h.population));
+                if before >= OPINION_LOW && c.opinion < OPINION_LOW {
+                    let text = format!(
+                        "{} RESIDENTS TURN AGAINST {}: FEWER WILL RIDE ITS BUSES",
+                        self.towns[h.town as usize].name,
+                        self.company(company).name
+                    );
+                    self.post(
+                        super::news::NewsKind::Warning,
+                        text,
+                        Some(company),
+                        Some(*tile),
+                    );
+                }
             }
             Command::BuyBus { route } => {
                 let line = self.resolve_route(company, route);
@@ -462,5 +489,45 @@ mod tests {
         assert!(s.quote(&w, 1, &theirs).is_err());
         assert_eq!(s.apply(&w, PLAYER, &theirs), Ok(STATION_REMOVE));
         assert!(s.stations.is_empty());
+    }
+
+    #[test]
+    fn demolishing_houses_costs_money_people_and_goodwill() {
+        let w = World::flat(1, 77, 1);
+        let mut s = Sim::new(&w, 1);
+        let h = s.houses[0].clone();
+        let pop = s.towns[h.town as usize].population;
+        let cmd = Command::DemolishHouse { tile: h.tile };
+        assert_eq!(s.quote(&w, PLAYER, &cmd), Ok(demolish_cost(h.population)));
+        s.apply(&w, PLAYER, &cmd).unwrap();
+        assert!(s.house_at(h.tile).is_none());
+        assert_eq!(
+            s.towns[h.town as usize].population,
+            pop - h.population as u32
+        );
+        assert_eq!(
+            s.company(PLAYER).opinion,
+            OPINION_START - demolish_opinion(h.population)
+        );
+        assert_eq!(
+            s.quote(&w, PLAYER, &cmd).unwrap_err().reason,
+            "NO HOUSE HERE"
+        );
+        assert!(s.road_tile_cost(&w, h.tile).is_ok(), "room for a road now");
+        // Knock down enough and the public turns: news, and fewer riders.
+        while s.company(PLAYER).opinion >= OPINION_LOW {
+            let t = s.houses[0].tile;
+            s.apply(&w, PLAYER, &Command::DemolishHouse { tile: t })
+                .unwrap();
+        }
+        assert!(s.news.iter().any(|n| n.text.contains("TURN AGAINST")));
+        assert!(ridership(s.company(PLAYER).opinion) < 1.0);
+        assert_eq!(ridership(0), 0.25);
+        // It recovers by a point a month.
+        let before = s.company(PLAYER).opinion;
+        for _ in 0..32 * crate::sim::TICKS_PER_DAY {
+            s.step(&w);
+        }
+        assert_eq!(s.company(PLAYER).opinion, before + 1);
     }
 }

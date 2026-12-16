@@ -82,6 +82,12 @@ speed buttons are top right.
 - **Costs**: building roads and stops, buying buses, a daily running cost per
   bus, and yearly upkeep for your roads and stops. Selling a bus refunds 60%.
 - **Towns grow** every month, much faster where many people ride your buses.
+- **Demolishing houses**: the bulldozer (**3**) knocks down a house you click,
+  to make room for a road. It costs money ($2,000 plus $150 per resident), the
+  people leave town, and **public opinion** of your company falls (3 points plus
+  one per 15 residents). Opinion shows in the top bar. Below 50% it turns red
+  and fewer people ride your buses (down to a quarter at 0%). It recovers by a
+  point a month, up to 70%, or 80% while you run buses.
 - **Bankruptcy**: end three months in a row with negative cash and the company
   goes bankrupt.
 

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::sim::command::{Command as SimCommand, Refusal};
-use crate::sim::economy::{BUS_PRICE, Money};
+use crate::sim::economy::{BUS_PRICE, Money, OPINION_LOW, demolish_opinion};
 use crate::sim::roads::{Owner, Tile, l_path};
 use crate::sim::routes::RouteSpec;
 
@@ -107,7 +107,7 @@ impl Tool {
             Tool::Road => "DRAG, OR CLICK POINT TO POINT. RIGHT-CLICK ENDS",
             Tool::Stop => "CLICK A STRAIGHT ROAD. THE SQUARE SHOWS WHO IT SERVES",
             Tool::Bus => "CLICK YOUR STOPS IN ORDER, THEN ENTER (OR THE FIRST AGAIN)",
-            Tool::Bulldoze => "CLICK A STOP, OR DRAG OVER YOUR ROADS",
+            Tool::Bulldoze => "CLICK A STOP OR HOUSE, OR DRAG OVER YOUR ROADS",
         }
     }
 }
@@ -335,6 +335,26 @@ impl Session {
                         title: format!("REMOVE {}", st.name),
                         detail,
                         ok,
+                    });
+                }
+                if self.tools.pressed.is_none_or(|p| p == hover)
+                    && let Some(h) = self.sim.house_at(hover)
+                {
+                    let cmd = SimCommand::DemolishHouse { tile: hover };
+                    let (mut detail, ok) = match self.sim.quote(&self.world, me, &cmd) {
+                        Ok(cost) => price_line(cost, cash),
+                        Err(r) => (r.to_string(), false),
+                    };
+                    let opinion = self.sim.company(me).opinion;
+                    let after = opinion.saturating_sub(demolish_opinion(h.population));
+                    detail = format!("{detail}  OPINION {opinion}% > {after}%");
+                    let tint = if ok { DEMOLISH_TINT } else { BAD_TINT };
+                    let town = &self.sim.towns[h.town as usize].name;
+                    return Some(Preview {
+                        tiles: vec![(hover, tint)],
+                        title: format!("DEMOLISH HOUSE IN {town}  ({} PEOPLE)", h.population),
+                        detail,
+                        ok: ok && after >= OPINION_LOW,
                     });
                 }
                 let start = self.tools.pressed.unwrap_or(hover);
@@ -573,6 +593,9 @@ impl Session {
             Tool::Bulldoze => {
                 let cmd = match self.sim.station_at(t) {
                     Some(st) if t == pressed => SimCommand::RemoveStation { station: st.id },
+                    _ if t == pressed && self.sim.house_at(t).is_some() => {
+                        SimCommand::DemolishHouse { tile: t }
+                    }
                     _ => SimCommand::RemoveRoad {
                         tiles: l_path(pressed, t),
                     },

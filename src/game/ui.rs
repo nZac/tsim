@@ -472,6 +472,23 @@ impl Game {
         let cash_x = mx + mw - l.t(8) - font::text_width(&cash, l.text) as i32;
         let cash_color = if me.money < 0 { NEGATIVE } else { TEXT };
         canvas.text_f(cash_x, ty, &cash, l.text, cash_color);
+        // Public opinion, red when it is costing riders.
+        let low = me.opinion < crate::sim::economy::OPINION_LOW;
+        let ox = mx + mw + l.t(10);
+        canvas.text_f(ox, ty, "OPINION", l.text, DIM);
+        let ow = font::text_width("OPINION ", l.text) as i32;
+        let label = format!("{}%", me.opinion);
+        canvas.text_f(
+            ox + ow,
+            ty,
+            &label,
+            l.text,
+            if low { NEGATIVE } else { POSITIVE },
+        );
+        if low {
+            let lw = font::text_width(&label, l.text) as i32;
+            canvas.text_f(ox + ow + lw + l.t(6), ty, "FEWER RIDERS", l.text, NEGATIVE);
+        }
         for (i, &speed) in SPEEDS.iter().enumerate() {
             let b = UiButton::Speed(i);
             let (x, y, w, bh) = l.rect(b);

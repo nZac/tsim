@@ -103,6 +103,13 @@ pub struct Company {
     /// Built-in AI: town pairs it has already tried to link.
     #[serde(default)]
     pub tried: Vec<(u16, u16)>,
+    /// What the public thinks of it, 0 to 100; low opinion loses riders.
+    #[serde(default = "start_opinion")]
+    pub opinion: u8,
+}
+
+fn start_opinion() -> u8 {
+    super::economy::OPINION_START
 }
 
 /// Names and colours handed out in order: the player first, then rivals.
@@ -127,6 +134,7 @@ impl Company {
             bankrupt: false,
             agent: false,
             tried: Vec::new(),
+            opinion: start_opinion(),
         }
     }
 

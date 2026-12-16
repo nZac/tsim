@@ -62,6 +62,7 @@ The same commands the player's tools send (`src/sim/command.rs`):
 {"type": "remove_road", "tiles": [[11, 4]]}
 {"type": "build_station", "tile": [12, 4]}
 {"type": "remove_station", "station": 3}
+{"type": "demolish_house", "tile": [14, 6]}
 {"type": "create_route", "stops": [1, 2]}
 {"type": "edit_route", "route": 1, "stops": [1, 2, 3]}
 {"type": "delete_route", "route": 1}
@@ -81,7 +82,10 @@ A route can be deleted once it has no vehicles. `observe` lists them under
 Road paths are adjacent tiles in order; existing road along the way is free.
 Stops go on a straight piece of road (anyone's) and gather passengers from
 houses in the 7×7 square around them, but only while one of your buses calls.
-A route needs two or more of your stops joined by road.
+A route needs two or more of your stops joined by road. Demolishing a house
+costs money and public opinion (`me.public_opinion`); below `prices.opinion_low`
+fewer people ride your buses (`me.ridership_pct`). Opinion recovers a point a
+month.
 
 ## A first game
 
