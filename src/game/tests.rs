@@ -557,3 +557,113 @@ fn opening_any_panel_changes_the_redraw_key() {
         assert_eq!(g.ui_state(), before);
     }
 }
+
+#[test]
+fn a_vehicle_is_moved_to_another_route_and_full_load_is_toggled() {
+    use crate::sim::command::Command as SimCommand;
+    use crate::sim::routes::RouteSpec;
+    let mut g = flat_game();
+    g.set_view(1280.0, 720.0);
+    let s = play(&mut g);
+    s.sim.towns.clear();
+    let road = SimCommand::BuildRoad {
+        path: crate::sim::roads::l_path((2, 60), (40, 60)),
+    };
+    s.sim.apply(&s.world, PLAYER, &road).unwrap();
+    for t in [(4, 60), (20, 60), (38, 60)] {
+        let cmd = SimCommand::BuildStation { tile: t };
+        s.sim.apply(&s.world, PLAYER, &cmd).unwrap();
+    }
+    for t in [(30, 60), (34, 60)] {
+        let cmd = SimCommand::BuildTruckStop { tile: t };
+        s.sim.apply(&s.world, PLAYER, &cmd).unwrap();
+    }
+    let ids: Vec<_> = s.sim.stations.iter().map(|st| st.id).collect();
+    let (a, b, c) = (ids[0], ids[1], ids[2]);
+    let buy = SimCommand::BuyBus {
+        route: RouteSpec::Stops(vec![a, b]),
+    };
+    s.sim.apply(&s.world, PLAYER, &buy).unwrap();
+    for stops in [vec![a, c], vec![ids[3], ids[4]]] {
+        let cmd = SimCommand::CreateRoute { stops };
+        s.sim.apply(&s.world, PLAYER, &cmd).unwrap();
+    }
+    let (first, second, trucks) = (s.sim.routes[0].id, s.sim.routes[1].id, s.sim.routes[2].id);
+    let bus = s.sim.vehicles[0].id;
+    s.selected = Some(Selection::Vehicle(bus));
+
+    // The inspector's button opens the picker, which lists only bus routes.
+    assert_eq!(s.do_action(Action::MoveRoute), None);
+    assert_eq!(s.window, Some(pick_route(bus)));
+    let l = Layout::new(g.view_w, g.view_h, &g.settings);
+    let on_sheet = |g: &mut Game, c: Click| {
+        let sheet = play(g).sheet(&l).unwrap();
+        (sheet.rect.0..sheet.rect.0 + sheet.rect.2)
+            .step_by(4)
+            .flat_map(|x| {
+                (sheet.rect.1..sheet.rect.1 + sheet.rect.3)
+                    .step_by(4)
+                    .map(move |y| (x, y))
+            })
+            .find(|&(x, y)| sheet.click_at(x as f32, y as f32) == Some(c))
+    };
+    assert!(
+        on_sheet(&mut g, Click::MoveTo(first)).is_none(),
+        "already on it"
+    );
+    assert!(
+        on_sheet(&mut g, Click::MoveTo(trucks)).is_none(),
+        "not for buses"
+    );
+    let (x, y) = on_sheet(&mut g, Click::MoveTo(second)).expect("the other bus route");
+    g.mouse_move(x as f32, y as f32);
+    g.mouse_button(true);
+    g.mouse_button(false);
+    let s = play(&mut g);
+    assert_eq!(s.sim.vehicle(bus).unwrap().line, second);
+    assert_eq!(s.sim.vehicle(bus).unwrap().route, vec![a, c]);
+    assert!(
+        matches!(s.window, Some(Window::Assets { moving: None, .. })),
+        "back to the list"
+    );
+
+    // A refusal (a truck route, as an outside caller might send) is shown and
+    // changes nothing.
+    s.window = Some(pick_route(bus));
+    let msg = s.window_click(Click::MoveTo(trucks));
+    assert_eq!(msg.as_deref(), Some("BUS 1 NEEDS BUS STOPS"));
+    assert_eq!(s.sim.vehicle(bus).unwrap().line, second);
+
+    // The Assets list's route button opens the picker too.
+    s.window = Some((WindowKind::Assets.def().open)(s));
+    assert!(on_sheet(&mut g, Click::PickRoute(bus)).is_some());
+    let s = play(&mut g);
+    s.window_click(Click::PickRoute(bus));
+    assert_eq!(s.window, Some(pick_route(bus)));
+    s.window_click(Click::CancelMove);
+    assert!(matches!(
+        s.window,
+        Some(Window::Assets { moving: None, .. })
+    ));
+
+    // Full load in the timetable: toggled on the saved route, shown lit.
+    s.window = Some(Window::Timetable(Timetable::open(&s.sim, second)));
+    assert!(s.window_click(Click::WaitFull(0)).is_some());
+    assert!(s.sim.route(second).unwrap().order(0).wait_full);
+    assert!(
+        s.inspector()
+            .unwrap()
+            .rows
+            .iter()
+            .any(|r| r.1.ends_with("(FULL LOAD)"))
+    );
+    s.window_click(Click::WaitFull(0));
+    assert!(!s.sim.route(second).unwrap().order(0).wait_full);
+    // Not while the draft has unsaved edits.
+    s.window_click(Click::MoveUp(1));
+    assert_eq!(
+        s.window_click(Click::WaitFull(0)).as_deref(),
+        Some("SAVE THE ROUTE FIRST")
+    );
+    assert!(s.sim.route(second).unwrap().orders.is_empty());
+}

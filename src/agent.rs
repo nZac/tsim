@@ -264,7 +264,7 @@ pub fn observe(sim: &Sim, me: CompanyId) -> Value {
         .map(|v| {
             let state = match v.state {
                 State::Driving => "driving",
-                State::Loading(_) => "loading",
+                State::Loading(_) | State::Waiting => "loading",
                 State::Lost(_) => "no_road",
             };
             json!({

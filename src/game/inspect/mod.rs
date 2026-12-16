@@ -25,6 +25,8 @@ pub(super) enum Action {
     StartRoute,
     /// Open the bus's route in the timetable.
     Timetable,
+    /// Pick another route for the vehicle.
+    MoveRoute,
     RemoveStop,
 }
 
@@ -37,6 +39,7 @@ impl Action {
             Action::SellBus => "SELL [DEL]",
             Action::StartRoute => "NEW ROUTE",
             Action::Timetable => "ROUTE [T]",
+            Action::MoveRoute => "CHANGE ROUTE",
             Action::RemoveStop => "REMOVE [DEL]",
         }
     }
@@ -85,25 +88,41 @@ impl Session {
     }
 }
 
+/// Lines of inspector buttons for `n` of them: up to four fit on a line.
+fn button_lines(n: usize) -> usize {
+    n.div_ceil(4)
+}
+
 impl Layout {
     /// The inspector panel, on the right under the top bar (left of the debug
-    /// drawer when that is open), tall enough for `rows` lines and a row of buttons.
-    pub(super) fn inspector_rect(&self, debug_open: bool, rows: usize, actions: bool) -> Rect {
+    /// drawer when that is open), tall enough for `rows` lines and its
+    /// `actions` buttons.
+    pub(super) fn inspector_rect(&self, debug_open: bool, rows: usize, actions: usize) -> Rect {
         let w = self.t(220);
         let right = self.w as i32 - self.margin - if debug_open { self.drawer_width() } else { 0 };
-        let h = self.t(30 + rows as i32 * 13 + if actions { 28 } else { 12 });
+        let buttons = match button_lines(actions) {
+            0 => 12,
+            n => 28 + (n as i32 - 1) * 20,
+        };
+        let h = self.t(30 + rows as i32 * 13 + buttons);
         (right - w, self.top_h() + self.margin, w, h)
     }
 
-    /// The `i`th of `n` buttons along the bottom of the inspector.
+    /// The `i`th of `n` buttons along the bottom of the inspector (in lines
+    /// of up to four, shared out evenly).
     pub(super) fn action_rect(&self, panel: Rect, i: usize, n: usize) -> Rect {
         let pad = self.t(8);
         let gap = self.t(4);
         let h = self.t(16);
-        let w = (panel.2 - pad * 2 - gap * (n as i32 - 1)) / n as i32;
+        let lines = button_lines(n).max(1);
+        let per = n.div_ceil(lines);
+        let (line, k) = (i / per, i % per);
+        let on_line = per.min(n - line * per) as i32;
+        let w = (panel.2 - pad * 2 - gap * (on_line - 1)) / on_line;
+        let up = (lines - 1 - line) as i32 * (h + gap);
         (
-            panel.0 + pad + i as i32 * (w + gap),
-            panel.1 + panel.3 - pad - h,
+            panel.0 + pad + k as i32 * (w + gap),
+            panel.1 + panel.3 - pad - h - up,
             w,
             h,
         )
@@ -114,13 +133,13 @@ impl Game {
     /// The inspector's rectangle, if it is showing.
     pub(super) fn inspector_panel(&self, s: &Session, l: &Layout) -> Option<Rect> {
         let i = s.inspector()?;
-        Some(l.inspector_rect(s.panels.debug, i.rows.len(), !i.actions.is_empty()))
+        Some(l.inspector_rect(s.panels.debug, i.rows.len(), i.actions.len()))
     }
 
     /// The inspector button under a point.
     pub(super) fn action_at(&self, s: &Session, l: &Layout, x: f32, y: f32) -> Option<Action> {
         let i = s.inspector()?;
-        let panel = l.inspector_rect(s.panels.debug, i.rows.len(), !i.actions.is_empty());
+        let panel = l.inspector_rect(s.panels.debug, i.rows.len(), i.actions.len());
         let n = i.actions.len();
         i.actions
             .iter()
@@ -131,7 +150,7 @@ impl Game {
 
     pub(super) fn draw_inspector(&self, canvas: &mut Canvas, s: &Session, l: &Layout, alpha: u8) {
         let Some(i) = s.inspector() else { return };
-        let panel_r = l.inspector_rect(s.panels.debug, i.rows.len(), !i.actions.is_empty());
+        let panel_r = l.inspector_rect(s.panels.debug, i.rows.len(), i.actions.len());
         let (x, y, w, h) = panel_r;
         panel(canvas, l, panel_r, alpha);
         let pad = l.t(8);
