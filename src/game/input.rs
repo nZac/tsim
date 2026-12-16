@@ -125,6 +125,12 @@ impl Game {
                     }
                 }
                 None => match key {
+                    Key::Escape if s.window.is_some() => s.window = None,
+                    Key::Enter if matches!(s.window, Some(Window::Timetable(_))) => {
+                        message = s.window_click(Click::Save)
+                    }
+                    Key::T => s.toggle_window(WindowKind::Timetable),
+                    Key::V => s.toggle_window(WindowKind::Assets),
                     Key::Escape => {
                         if !s.tools.cancel() {
                             if s.selected.is_some() {
@@ -233,6 +239,11 @@ impl Game {
             let r = l.radius as f32;
             dx * dx + dy * dy <= r * r
         });
+        if let Some(sheet) = s.sheet(&l)
+            && inside(sheet.rect, x, y)
+        {
+            return sheet.click_at(x, y).map(UiButton::Click);
+        }
         if let Some(a) = self.action_at(s, &l, x, y) {
             return Some(UiButton::Action(a));
         }
@@ -241,6 +252,7 @@ impl Game {
                 .map(UiButton::Speed)
                 .chain([UiButton::Money])
                 .chain(Group::ALL.map(UiButton::Group))
+                .chain(WindowKind::ALL.map(UiButton::Window))
                 .chain(
                     s.tools
                         .open_menu()
@@ -258,6 +270,9 @@ impl Game {
         };
         let l = Layout::new(self.view_w, self.view_h, &self.settings);
         if self.button_at(x, y).is_some() || y < l.top_h() as f32 {
+            return true;
+        }
+        if s.window.is_some() && inside(l.window_rect(), x, y) {
             return true;
         }
         if s.debug_open && x >= self.view_w - l.drawer_width() as f32 {
@@ -324,6 +339,12 @@ impl Game {
                             self.status = Some((msg, 3.0));
                         }
                     }
+                    UiButton::Window(k) => s.toggle_window(k),
+                    UiButton::Click(c) => {
+                        if let Some(msg) = s.window_click(c) {
+                            self.status = Some((msg, 3.0));
+                        }
+                    }
                 }
             }
             return;
@@ -371,8 +392,11 @@ impl Game {
     }
 
     pub fn scroll(&mut self, lines: f32) {
+        let l = Layout::new(self.view_w, self.view_h, &self.settings);
+        let (mx, my) = self.mouse;
         if let Screen::Play(s) = &mut self.screen
             && s.paused.is_none()
+            && !s.scroll_window(&l, mx, my, lines)
         {
             s.camera.zoom_by(1.1f32.powf(lines));
         }

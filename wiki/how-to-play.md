@@ -61,9 +61,11 @@ speed buttons are top right.
 3. **Bus Stop (2 2)**: click a straight piece of road near each town's centre.
    The blue square is the catchment: everyone living in it may use the stop.
    The cursor tip says how many people it covers.
-4. **New Bus (2 2 2)**: click your stops in the order the bus should visit
-   them, then press **Enter** (or click the first stop again). The route shows
-   in yellow.
+4. **Timetable (T)**: click **+ New route**, click your stops in the list in
+   the order buses should visit them (**Up**/**Dn**/**X** reorder and remove),
+   press **Enter** to save, then **Buy bus**. The last stop leads back to the
+   first. Alternatively, **New Bus (2 2 2)** in the road menu: click your stops
+   on the map in order, then press **Enter** (or click the first stop again).
 5. Watch the money float up as passengers arrive. Click the bus to see its load
    and profit; press **N** to add another bus on the same route when stops have
    many people waiting.
@@ -92,8 +94,19 @@ the finance panel (**C**) lists every company's cash and fleet. An outside
 program, such as Claude, can also play a rival: see
 `docs/ai/agent-protocol.md`.
 
+### Routes
+
+A route is a numbered list of your stops. Every bus is on one route, and
+editing a route in the timetable changes every bus on it. A route can be
+deleted once its buses are sold. The bus panel's **Route [T]** button opens its
+route; a stop panel's **New route** starts one from that stop.
+
 ### Getting information
 
+- **Assets (V)**: every route (its stops, buses and profit), every vehicle
+  (its route, what it is doing, its load and profit) and every stop (waiting
+  passengers, rating, routes). Click a route to open it in the timetable, or a
+  bus or stop to go to it. The mouse wheel scrolls.
 - **Inspect (1)**: click a town, stop or bus for details in the panel on the
   right. Bus panels have **Follow** (the camera rides along), **Add bus [N]**
   and **Sell [Del]**. Stop panels have **New route** and **Remove [Del]**.
@@ -116,6 +129,8 @@ program, such as Claude, can also play a rival: see
 | N / Delete                  | Add a bus to the selected route / sell or remove the selection |
 | Space                       | Pause / resume                            |
 | , / .                       | Slower / faster (1x, 2x, 4x, 8x)          |
+| T                           | Timetable: make and edit routes, buy buses (Enter saves) |
+| V                           | Assets: all routes, vehicles and stops    |
 | C                           | Finances                                  |
 | L                           | News                                      |
 | W A S D / arrow keys        | Move the camera                           |

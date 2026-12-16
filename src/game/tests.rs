@@ -410,7 +410,7 @@ fn bus_tool_builds_a_route_and_the_inspector_acts_on_the_bus() {
         matches!(s.selected, Some(Selection::Vehicle(_))),
         "the new bus is selected"
     );
-    assert!(s.inspector().unwrap().rows.iter().any(|r| r.0 == "ROUTE"));
+    assert!(s.inspector().unwrap().rows.iter().any(|r| r.0 == "ROUTE 1"));
     tap(&mut g, Key::N);
     assert_eq!(
         play(&mut g).sim.vehicles.len(),
@@ -477,4 +477,60 @@ fn the_road_button_opens_a_menu_that_remembers_the_last_tool() {
     );
     let mut canvas = Canvas::new(1280, 720);
     g.draw(&mut canvas);
+}
+
+#[test]
+fn the_timetable_makes_a_route_and_buys_a_bus_and_assets_list_it() {
+    let mut g = flat_game();
+    g.set_view(1280.0, 720.0);
+    let s = play(&mut g);
+    s.sim.towns.truncate(0);
+    let road = crate::sim::command::Command::BuildRoad {
+        path: crate::sim::roads::l_path((2, 60), (40, 60)),
+    };
+    s.sim.apply(&s.world, PLAYER, &road).unwrap();
+    for t in [(4, 60), (38, 60)] {
+        let cmd = crate::sim::command::Command::BuildStation { tile: t };
+        s.sim.apply(&s.world, PLAYER, &cmd).unwrap();
+    }
+    let (a, b) = (s.sim.stations[0].id, s.sim.stations[1].id);
+    tap(&mut g, Key::T);
+    assert!(matches!(play(&mut g).window, Some(Window::Timetable(_))));
+    // Clicking a stop in the list adds it (found through the sheet, as the mouse would).
+    let l = Layout::new(g.view_w, g.view_h, &g.settings);
+    let click = |g: &mut Game, c: Click| {
+        let sheet = play(g).sheet(&l).unwrap();
+        let (x, y) = (sheet.rect.0..sheet.rect.0 + sheet.rect.2)
+            .step_by(4)
+            .flat_map(|x| {
+                (sheet.rect.1..sheet.rect.1 + sheet.rect.3)
+                    .step_by(4)
+                    .map(move |y| (x, y))
+            })
+            .find(|&(x, y)| sheet.click_at(x as f32, y as f32) == Some(c))
+            .unwrap_or_else(|| panic!("{c:?} not on screen"));
+        g.mouse_move(x as f32, y as f32);
+        g.mouse_button(true);
+        g.mouse_button(false);
+    };
+    click(&mut g, Click::AddStop(a));
+    click(&mut g, Click::AddStop(b));
+    tap(&mut g, Key::Enter);
+    assert_eq!(play(&mut g).sim.routes.len(), 1, "Enter saved it");
+    click(&mut g, Click::BuyBus);
+    assert_eq!(play(&mut g).sim.vehicles.len(), 1);
+    // Reverse the stops and save: the bus follows.
+    click(&mut g, Click::MoveUp(1));
+    click(&mut g, Click::Save);
+    assert_eq!(play(&mut g).sim.vehicles[0].route, vec![b, a]);
+    let mut canvas = Canvas::new(1280, 720);
+    g.draw(&mut canvas);
+    tap(&mut g, Key::V);
+    assert!(matches!(play(&mut g).window, Some(Window::Assets { .. })));
+    g.draw(&mut canvas);
+    let id = play(&mut g).sim.vehicles[0].id;
+    click(&mut g, Click::Vehicle(id));
+    let s = play(&mut g);
+    assert_eq!(s.selected, Some(Selection::Vehicle(id)));
+    assert!(s.window.is_none(), "it closes to show the bus");
 }

@@ -4,7 +4,7 @@ use super::*;
 use crate::sim::clock::SPEEDS;
 
 /// Keyboard and mouse shortcuts listed by the help tooltip.
-pub(super) const SHORTCUTS: [(&str, &str); 17] = [
+pub(super) const SHORTCUTS: [(&str, &str); 19] = [
     ("WASD/ARROWS", "MOVE"),
     ("Q / E", "ROTATE"),
     ("R / F", "TILT"),
@@ -14,6 +14,8 @@ pub(super) const SHORTCUTS: [(&str, &str); 17] = [
     ("1 - 3", "TOOLS (AGAIN: NEXT IN MENU)"),
     ("ENTER", "BUY BUS (ROUTE)"),
     ("N / DEL", "ADD BUS / SELL"),
+    ("T", "TIMETABLE (ROUTES)"),
+    ("V", "ASSETS"),
     ("L", "NEWS"),
     ("RIGHT-CLICK", "CANCEL / PAN"),
     ("SPACE", "PAUSE TIME"),
@@ -95,6 +97,15 @@ impl Layout {
                 let gap = self.t(4);
                 (x + gap + i * (size + gap), y + gap, size, h - gap * 2)
             }
+            UiButton::Window(k) => {
+                let (x, y, _, h) = self.toolbar_rect();
+                let i = Group::ALL.len() as i32
+                    + WindowKind::ALL.iter().position(|&o| o == k).unwrap() as i32;
+                let size = self.tool_size();
+                let gap = self.t(4);
+                let sep = self.t(8);
+                (x + gap + sep + i * (size + gap), y + gap, size, h - gap * 2)
+            }
             UiButton::Tool(t) => {
                 let g = t.group();
                 let (x, y, _, h) = self.menu_rect(g);
@@ -103,8 +114,9 @@ impl Layout {
                 let gap = self.t(4);
                 (x + gap + i * (size + gap), y + gap, size, h - gap * 2)
             }
-            // Inspector buttons depend on the selection; see `Game::action_at`.
-            UiButton::Action(_) => (0, 0, 0, 0),
+            // Inspector and window buttons depend on what they show; see
+            // `Game::action_at` and `Session::sheet`.
+            UiButton::Action(_) | UiButton::Click(_) => (0, 0, 0, 0),
             UiButton::Debug | UiButton::Help => {
                 let (cx, cy) = self.center(b);
                 (
@@ -134,9 +146,9 @@ impl Layout {
 
     /// The toolbar along the bottom middle.
     pub(super) fn toolbar_rect(&self) -> Rect {
-        let n = Group::ALL.len() as i32;
+        let n = (Group::ALL.len() + WindowKind::ALL.len()) as i32;
         let (size, gap) = (self.tool_size(), self.t(4));
-        let w = n * size + (n + 1) * gap;
+        let w = n * size + (n + 1) * gap + self.t(8);
         let h = size + gap * 2;
         (
             (self.w as i32 - w) / 2,
@@ -391,6 +403,7 @@ impl Game {
         }
         if !preview {
             self.draw_news(canvas, s, l, panel_alpha);
+            self.draw_window(canvas, s, l, panel_alpha);
             self.draw_bankrupt(canvas, s, l);
         }
         if debug_open {
@@ -537,6 +550,24 @@ impl Game {
                 canvas.fill_rect(x + w / 2 - l.t(4), y, l.t(8), l.ui as i32, ink);
             }
         }
+        let open = s.window.as_ref().map(Window::kind);
+        for k in WindowKind::ALL {
+            button(
+                canvas,
+                UiButton::Window(k),
+                k.icon(),
+                open == Some(k),
+                k.key(),
+            );
+        }
+        let (gx, ..) = l.rect(UiButton::Window(WindowKind::ALL[0]));
+        canvas.fill_rect(
+            gx - l.t(6),
+            by + l.t(6),
+            l.ui as i32,
+            bh - l.t(12),
+            shade(DIM, 0.6),
+        );
         let mut tip_bottom = by;
         if let Some(g) = s.tools.open_menu() {
             let r = l.menu_rect(g);
@@ -552,6 +583,7 @@ impl Game {
             Some(UiButton::Group(g)) if s.tools.tool.group() != g => {
                 Some((g.name(), g.key().to_string(), g.hint()))
             }
+            Some(UiButton::Window(k)) => Some((k.name(), k.key().to_string(), k.hint())),
             _ if s.tools.tool != Tool::Inspect => {
                 let t = s.tools.tool;
                 Some((t.name(), t.key_label(), t.hint()))

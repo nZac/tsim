@@ -5,7 +5,6 @@ use super::input::inside;
 use super::*;
 use crate::sim::command::Command as SimCommand;
 use crate::sim::routes::RouteSpec;
-use crate::sim::vehicles::State;
 
 /// A button in the inspector.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -15,8 +14,10 @@ pub(super) enum Action {
     /// Another bus on the same route.
     CloneBus,
     SellBus,
-    /// Start a bus route from this stop (switches to the bus tool).
+    /// Start a new route from this stop in the timetable.
     StartRoute,
+    /// Open the bus's route in the timetable.
+    Timetable,
     RemoveStop,
 }
 
@@ -28,6 +29,7 @@ impl Action {
             Action::CloneBus => "ADD BUS [N]",
             Action::SellBus => "SELL [DEL]",
             Action::StartRoute => "NEW ROUTE",
+            Action::Timetable => "ROUTE [T]",
             Action::RemoveStop => "REMOVE [DEL]",
         }
     }
@@ -118,11 +120,7 @@ impl Session {
                         .map(|s| s.name.clone())
                         .unwrap_or_else(|| "?".into())
                 };
-                let status = match v.state {
-                    State::Driving => format!("TO {}", stop_name(v.target())),
-                    State::Loading(_) => format!("AT {}", stop_name(v.target())),
-                    State::Lost(_) => format!("NO ROAD TO {}", stop_name(v.target())),
-                };
+                let status = vehicle_status(sim, v);
                 let mut rows = vec![
                     ("OWNER".into(), sim.company(v.owner).name.clone()),
                     ("STATUS".into(), status),
@@ -134,11 +132,12 @@ impl Session {
                     ("PROFIT LAST YEAR".into(), fmt_money(v.profit_last_year)),
                     ("BOUGHT".into(), days_ago(sim.day(), v.bought_day)),
                 ];
+                let route_name = sim.route(v.line).map(|r| r.name()).unwrap_or_default();
                 for (i, &sid) in v.route.iter().enumerate() {
                     let mark = if i == v.next % v.route.len() { ">" } else { "" };
                     rows.push((
                         if i == 0 {
-                            "ROUTE".into()
+                            route_name.clone()
                         } else {
                             String::new()
                         },
@@ -149,7 +148,12 @@ impl Session {
                     title: format!("{} ({})", v.name, sim.company(v.owner).name),
                     rows,
                     actions: if mine {
-                        vec![Action::Follow, Action::CloneBus, Action::SellBus]
+                        vec![
+                            Action::Follow,
+                            Action::Timetable,
+                            Action::CloneBus,
+                            Action::SellBus,
+                        ]
                     } else {
                         vec![Action::Follow]
                     },
@@ -208,8 +212,12 @@ impl Session {
                 }
             }
             (Action::StartRoute, Selection::Station(id)) => {
-                self.tools.select(Tool::Bus);
-                self.tools.route.push(id);
+                self.window = Some(Window::Timetable(Timetable::new_route(Some(id))));
+                None
+            }
+            (Action::Timetable, Selection::Vehicle(id)) => {
+                let line = self.sim.vehicle(id)?.line;
+                self.window = Some(Window::Timetable(Timetable::open(&self.sim, line)));
                 None
             }
             (Action::RemoveStop, Selection::Station(id)) => {

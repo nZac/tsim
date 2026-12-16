@@ -115,6 +115,8 @@ fn map_key(code: KeyCode) -> Option<Key> {
         KeyCode::KeyN => Key::N,
         KeyCode::Delete => Key::Delete,
         KeyCode::KeyL => Key::L,
+        KeyCode::KeyT => Key::T,
+        KeyCode::KeyV => Key::V,
         _ => return None,
     })
 }
@@ -180,6 +182,8 @@ impl ApplicationHandler for App {
                         | Key::N
                         | Key::Delete
                         | Key::L
+                        | Key::T
+                        | Key::V
                 );
                 if event.repeat && discrete {
                     return;

@@ -17,6 +17,8 @@ pub enum Icon {
     Bulldoze,
     Stop,
     Bus,
+    Clock,
+    List,
 }
 
 impl Icon {
@@ -30,6 +32,8 @@ impl Icon {
             Icon::Bulldoze => include_str!("../../assets/icons/shovel.svg"),
             Icon::Stop => include_str!("../../assets/icons/signpost.svg"),
             Icon::Bus => include_str!("../../assets/icons/bus.svg"),
+            Icon::Clock => include_str!("../../assets/icons/clock.svg"),
+            Icon::List => include_str!("../../assets/icons/list.svg"),
         }
     }
 }
@@ -88,6 +92,8 @@ mod tests {
             Icon::Bulldoze,
             Icon::Stop,
             Icon::Bus,
+            Icon::Clock,
+            Icon::List,
         ] {
             let m = mask(icon, 32);
             assert_eq!(m.coverage.len(), 32 * 32);

@@ -22,10 +22,12 @@ mod news;
 mod tests;
 mod tools;
 mod ui;
+mod window;
 
 use inspector::*;
 use tools::*;
 use ui::*;
+use window::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {
@@ -63,6 +65,10 @@ pub enum Key {
     Delete,
     /// The news panel.
     L,
+    /// The timetable window.
+    T,
+    /// The assets window.
+    V,
 }
 
 impl Key {
@@ -82,6 +88,8 @@ impl Key {
             "n" => Key::N,
             "delete" => Key::Delete,
             "l" => Key::L,
+            "t" => Key::T,
+            "v" => Key::V,
             n if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() => {
                 Key::Tool((n.as_bytes()[0] - b'0') as usize)
             }
@@ -126,6 +134,8 @@ struct Session {
     /// seconds left).
     news_seen: u32,
     ticker: Option<(u32, f32)>,
+    /// The window open over the middle of the screen, if any.
+    window: Option<Window>,
 }
 
 /// Something picked with the Inspect tool.
@@ -178,6 +188,7 @@ impl Session {
             news_open: false,
             news_seen: 0,
             ticker: None,
+            window: None,
         }
     }
 }
@@ -255,6 +266,10 @@ enum UiButton {
     Tool(Tool),
     /// A button in the inspector.
     Action(Action),
+    /// A toolbar button that opens a window.
+    Window(WindowKind),
+    /// Something clickable in the open window.
+    Click(Click),
 }
 
 pub struct Game {
@@ -638,6 +653,7 @@ impl Game {
         }
         if let Screen::Play(s) = &self.screen {
             (s.tools.tool, s.tools.anchor, s.tools.pressed, s.selected).hash(&mut h);
+            s.window.hash(&mut h);
             // Labels float over the world, so they move with the camera.
             (
                 (s.camera.x * 8.0) as i32,
