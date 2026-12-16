@@ -123,7 +123,20 @@ impl Game {
                     }
                 }
                 None => match key {
-                    Key::Escape => s.paused = Some(0),
+                    Key::Escape => {
+                        if !s.tools.cancel() {
+                            if s.finance_open {
+                                s.finance_open = false;
+                            } else {
+                                s.paused = Some(0);
+                            }
+                        }
+                    }
+                    Key::Tool(n) => {
+                        if let Some(&t) = Tool::ALL.get(n.wrapping_sub(1)) {
+                            s.tools.select(t);
+                        }
+                    }
                     Key::Q => s.camera.rotate(-1),
                     Key::E => s.camera.rotate(1),
                     Key::Plus => s.camera.zoom_by(1.25),
@@ -164,6 +177,11 @@ impl Game {
     pub fn mouse_move(&mut self, x: f32, y: f32) {
         self.mouse = (x, y);
         self.mouse_in = true;
+        if let Some((from, moved)) = &mut self.right_down
+            && ((x - from.0).abs() > 4.0 || (y - from.1).abs() > 4.0)
+        {
+            *moved = true;
+        }
         if let (Some(from), Screen::Play(s)) = (self.drag_from, &mut self.screen) {
             if s.paused.is_none() {
                 let (dx, dy) = (x - from.0, y - from.1);
@@ -200,6 +218,7 @@ impl Game {
             (0..SPEEDS.len())
                 .map(UiButton::Speed)
                 .chain([UiButton::Money])
+                .chain(Tool::ALL.map(UiButton::Tool))
                 .find(|&b| inside(l.rect(b), x, y))
         })
     }
@@ -219,6 +238,9 @@ impl Game {
         if s.finance_open && inside(l.finance_rect(), x, y) {
             return true;
         }
+        if inside(l.toolbar_rect(), x, y) {
+            return true;
+        }
         if s.help_open {
             let (rx, ry, rw, rh) = l.help_rect();
             return x >= rx as f32
@@ -232,6 +254,11 @@ impl Game {
     pub fn mouse_button(&mut self, pressed: bool) {
         if !pressed {
             self.drag_from = None;
+            if let Screen::Play(s) = &mut self.screen
+                && let Some(msg) = s.tool_release()
+            {
+                self.say(msg);
+            }
             return;
         }
         let (x, y) = self.mouse;
@@ -243,6 +270,7 @@ impl Game {
                     UiButton::Speed(0) => s.clock.toggle_pause(),
                     UiButton::Speed(i) => s.clock.set_speed(i),
                     UiButton::Money => s.finance_open = !s.finance_open,
+                    UiButton::Tool(t) => s.tools.select(t),
                 }
             }
             return;
@@ -250,7 +278,33 @@ impl Game {
         if self.over_ui(x, y) {
             return;
         }
+        if let Screen::Play(s) = &mut self.screen
+            && s.paused.is_none()
+            && s.tools.tool != Tool::Inspect
+        {
+            s.tool_press();
+            return;
+        }
         self.drag_from = Some((x, y));
+    }
+
+    /// The right button: drag to pan; click (without moving) to cancel what the
+    /// tool is doing, or put the tool away.
+    pub fn mouse_right(&mut self, pressed: bool) {
+        if pressed {
+            if !self.over_ui(self.mouse.0, self.mouse.1) {
+                self.right_down = Some((self.mouse, false));
+                self.drag_from = Some(self.mouse);
+            }
+            return;
+        }
+        self.drag_from = None;
+        if let Some((_, false)) = self.right_down.take()
+            && let Screen::Play(s) = &mut self.screen
+            && s.paused.is_none()
+        {
+            s.tools.cancel();
+        }
     }
 
     pub fn scroll(&mut self, lines: f32) {

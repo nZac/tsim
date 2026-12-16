@@ -18,8 +18,10 @@ use std::collections::HashSet;
 mod input;
 #[cfg(test)]
 mod tests;
+mod tools;
 mod ui;
 
+use tools::*;
 use ui::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -50,6 +52,8 @@ pub enum Key {
     Period,
     /// Company finances.
     C,
+    /// Number keys pick tools (1 is the first).
+    Tool(usize),
 }
 
 impl Key {
@@ -66,6 +70,9 @@ impl Key {
             "e" => Key::E,
             "plus" | "+" => Key::Plus,
             "minus" | "-" => Key::Minus,
+            n if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() => {
+                Key::Tool((n.as_bytes()[0] - b'0') as usize)
+            }
             _ => return None,
         })
     }
@@ -93,6 +100,8 @@ struct Session {
     help_open: bool,
     /// The finances panel is open.
     finance_open: bool,
+    tools: ToolState,
+    popups: Vec<Popup>,
 }
 
 impl Session {
@@ -101,7 +110,7 @@ impl Session {
         let mut camera = Camera::centered(world.size);
         camera.zoom = 0.4; // start far enough out to see the shape of the land
         (camera.x, camera.y) = world.land_near_centre();
-        let sim = Sim::new(0);
+        let sim = Sim::new(&world, 0);
         Self::with_camera(world, camera, sim)
     }
 
@@ -117,6 +126,8 @@ impl Session {
             debug_open: false,
             help_open: false,
             finance_open: false,
+            tools: ToolState::new(),
+            popups: Vec::new(),
         }
     }
 }
@@ -182,6 +193,8 @@ enum UiButton {
     Speed(usize),
     /// The company's money in the top bar; opens the finances.
     Money,
+    /// A tool on the toolbar.
+    Tool(Tool),
 }
 
 pub struct Game {
@@ -189,6 +202,9 @@ pub struct Game {
     held: HashSet<Key>,
     status: Option<(String, f32)>,
     drag_from: Option<(f32, f32)>,
+    /// Where the right button went down, and whether it has since moved (a drag
+    /// pans; a click without moving cancels).
+    right_down: Option<((f32, f32), bool)>,
     mouse: (f32, f32),
     view_w: f32,
     view_h: f32,
@@ -208,6 +224,7 @@ impl Game {
             held: HashSet::new(),
             status: None,
             drag_from: None,
+            right_down: None,
             mouse: (0.0, 0.0),
             view_w: 1280.0,
             view_h: 720.0,
@@ -265,6 +282,27 @@ impl Game {
         self.screen = Screen::Play(Session::new(world));
     }
 
+    /// Dev: carries out a sim command for the player in the open world.
+    pub fn dev_command(&mut self, json: &str) -> Result<(), String> {
+        let Screen::Play(s) = &mut self.screen else {
+            return Err("no world open".into());
+        };
+        let cmd: crate::sim::command::Command =
+            serde_json::from_str(json).map_err(|e| e.to_string())?;
+        s.sim
+            .apply(&s.world, PLAYER, &cmd)
+            .map(|_| ())
+            .map_err(|r| r.to_string())
+    }
+
+    /// Dev: points the camera at a tile with a zoom.
+    pub fn dev_look(&mut self, x: f32, z: f32, zoom: f32) {
+        if let Screen::Play(s) = &mut self.screen {
+            (s.camera.x, s.camera.y, s.camera.zoom) = (x, z, zoom);
+            s.camera.focus_y = s.world.surface_at(x, z);
+        }
+    }
+
     /// Skips the menu and opens a fresh default world.
     #[cfg(test)]
     pub fn start_new_world(&mut self) {
@@ -308,8 +346,30 @@ impl Game {
     }
 
     /// The 3D scene to render beneath the UI, if a world is open.
+    #[cfg(test)]
     pub fn scene(&self) -> Option<(&World, &Camera)> {
         self.session().map(|s| (&s.world, &s.camera))
+    }
+
+    /// What to draw in 3D this frame, if a world is open.
+    pub fn frame(&self) -> Option<crate::render::Frame<'_>> {
+        let s = self.session()?;
+        let overlay = match &self.screen {
+            Screen::Play(s) if s.paused.is_none() => {
+                s.preview().map(|p| p.tiles).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        Some(crate::render::Frame {
+            world: &s.world,
+            camera: &s.camera,
+            sim: &s.sim,
+            hover: self.hover(),
+            outline_width: self.settings.frac(4),
+            overlay,
+            ghost: None,
+            dynamic: None,
+        })
     }
 
     pub fn update(&mut self, dt: f32) {
@@ -331,6 +391,10 @@ impl Game {
         let mouse_in = self.mouse_in && !self.over_ui(mouse.0, mouse.1);
         if let Screen::Play(s) = &mut self.screen {
             s.camera.update(dt);
+            for p in &mut s.popups {
+                p.age += dt;
+            }
+            s.popups.retain(|p| p.age < POPUP_SECONDS);
             if s.paused.is_none() {
                 for _ in 0..s.clock.advance(dt) {
                     s.sim.step();
@@ -422,6 +486,16 @@ impl Game {
                 .hash(&mut h);
         }
         if let Screen::Play(s) = &self.screen {
+            (s.tools.tool, s.tools.anchor, s.tools.pressed).hash(&mut h);
+            if let Some(p) = s.preview() {
+                (p.title, p.detail, p.ok).hash(&mut h);
+                ((self.mouse.0 / 4.0) as i32, (self.mouse.1 / 4.0) as i32).hash(&mut h);
+            }
+            for p in &s.popups {
+                ((p.age * 30.0) as i32, p.tile).hash(&mut h);
+                // Popups float in the world, so they move with the camera.
+                ((s.camera.x * 20.0) as i32, (s.camera.y * 20.0) as i32).hash(&mut h);
+            }
             self.button_at(self.mouse.0, self.mouse.1).hash(&mut h);
             if s.debug_open {
                 ((s.camera.x * 10.0) as i32, (s.camera.y * 10.0) as i32).hash(&mut h);

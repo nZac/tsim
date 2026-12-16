@@ -6,12 +6,25 @@
 
 pub mod calendar;
 pub mod clock;
+pub mod command;
 pub mod company;
 pub mod economy;
+pub mod roads;
 
 pub use calendar::Date;
-use company::{Company, CompanyId};
+use company::{Category, Company, CompanyId};
+use roads::Roads;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::world::World;
+
+static VERSIONS: AtomicU64 = AtomicU64::new(1);
+
+/// A number never handed out before, so renderers can tell any two states apart.
+fn next_version() -> u64 {
+    VERSIONS.fetch_add(1, Ordering::Relaxed)
+}
 
 /// One tick is one game hour.
 pub const TICKS_PER_DAY: u64 = 24;
@@ -20,17 +33,35 @@ pub const TICKS_PER_DAY: u64 = 24;
 pub struct Sim {
     /// Ticks since the game began.
     pub tick: u64,
+    /// Tiles per side (the world's size).
+    pub size: u32,
     /// The player first, then rivals.
     pub companies: Vec<Company>,
+    pub roads: Roads,
+    /// Changes whenever anything that is drawn as a structure (roads, buildings,
+    /// stops) changes. Not saved: every state gets a fresh number.
+    #[serde(skip, default = "next_version")]
+    pub version: u64,
 }
 
 impl Sim {
     /// A new game: the player's company plus `rivals` AI companies.
-    pub fn new(rivals: usize) -> Self {
+    pub fn new(world: &World, rivals: usize) -> Self {
         let companies = (0..=rivals)
             .map(|i| Company::new(i as CompanyId, i > 0))
             .collect();
-        Self { tick: 0, companies }
+        Self {
+            tick: 0,
+            size: world.size,
+            companies,
+            roads: Roads::new(world.size),
+            version: next_version(),
+        }
+    }
+
+    /// Marks the structures as changed.
+    pub fn changed(&mut self) {
+        self.version = next_version();
     }
 
     /// Whole days since the game began.
@@ -69,6 +100,13 @@ impl Sim {
     }
 
     fn end_month(&mut self) {
+        for i in 0..self.companies.len() {
+            let roads = self.roads.count_owned(i as CompanyId) as i64;
+            let upkeep = roads * economy::ROAD_UPKEEP / 12;
+            if upkeep > 0 {
+                self.companies[i].book(Category::Property, -upkeep);
+            }
+        }
         for c in &mut self.companies {
             c.ledger.end_month();
         }
@@ -87,7 +125,7 @@ mod tests {
 
     #[test]
     fn month_and_year_ends_roll_the_books() {
-        let mut sim = Sim::new(1);
+        let mut sim = Sim::new(&World::flat(1, 1, 0), 1);
         assert_eq!(sim.companies.len(), 2);
         assert!(!sim.companies[0].ai && sim.companies[1].ai);
         sim.company_mut(0)

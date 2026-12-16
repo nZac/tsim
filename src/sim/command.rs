@@ -1,0 +1,260 @@
+//! Commands: the only way anything changes the world. The player's mouse, the
+//! built-in rivals and external AI agents all go through `Sim::apply`, with the
+//! same rules and prices. `Sim::quote` answers "what would this cost, and is it
+//! allowed?" without changing anything, for previews.
+
+use super::Sim;
+use super::company::{Category, CompanyId};
+use super::economy::*;
+use super::roads::{Dir, Owner, Tile};
+use crate::world::World;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Command {
+    /// Road along a run of adjacent tiles, joining each to the next. Tiles that
+    /// already have road are reused for free.
+    BuildRoad { path: Vec<Tile> },
+    /// Removes the company's own road from these tiles (others are skipped).
+    RemoveRoad { tiles: Vec<Tile> },
+}
+
+impl Command {
+    /// The ledger category the command's cost is booked under.
+    fn category(&self) -> Category {
+        match self {
+            Command::BuildRoad { .. } | Command::RemoveRoad { .. } => Category::Construction,
+        }
+    }
+}
+
+/// Why a command can't be carried out, and where (if a tile is to blame).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Refusal {
+    pub reason: String,
+    pub tile: Option<Tile>,
+}
+
+impl Refusal {
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            tile: None,
+        }
+    }
+
+    fn at(reason: impl Into<String>, tile: Tile) -> Self {
+        Self {
+            reason: reason.into(),
+            tile: Some(tile),
+        }
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self.tile {
+            Some((x, z)) => write!(f, "{} AT {x},{z}", self.reason),
+            None => write!(f, "{}", self.reason),
+        }
+    }
+}
+
+impl Sim {
+    /// What it costs to put road on one tile (0 if it already has road).
+    pub fn road_tile_cost(&self, world: &World, t: Tile) -> Result<Money, Refusal> {
+        if !world.contains(t.0 as i64, t.1 as i64) {
+            return Err(Refusal::at("OUTSIDE THE WORLD", t));
+        }
+        if self.roads.has(t) {
+            return Ok(0);
+        }
+        if world.tile_is_wet(t.0, t.1) {
+            return Err(Refusal::at("WATER", t));
+        }
+        let slope = world.tile_slope(t.0, t.1);
+        if slope > ROAD_MAX_SLOPE {
+            return Err(Refusal::at("TOO STEEP", t));
+        }
+        Ok(ROAD_TILE + (slope * ROAD_SLOPE as f32).round() as Money)
+    }
+
+    /// The cost of a command for a company (negative for income), or why it is refused.
+    pub fn quote(
+        &self,
+        world: &World,
+        company: CompanyId,
+        cmd: &Command,
+    ) -> Result<Money, Refusal> {
+        let me = self
+            .companies
+            .get(company as usize)
+            .ok_or_else(|| Refusal::new("NO SUCH COMPANY"))?;
+        if me.bankrupt {
+            return Err(Refusal::new("BANKRUPT"));
+        }
+        match cmd {
+            Command::BuildRoad { path } => {
+                if path.is_empty() {
+                    return Err(Refusal::new("EMPTY ROAD"));
+                }
+                if let Some(w) = path.windows(2).find(|w| Dir::between(w[0], w[1]).is_none()) {
+                    return Err(Refusal::at("ROAD TILES MUST BE ADJACENT", w[1]));
+                }
+                let mut cost = 0;
+                for &t in path {
+                    cost += self.road_tile_cost(world, t)?;
+                }
+                Ok(cost)
+            }
+            Command::RemoveRoad { tiles } => {
+                let mut count = 0;
+                let mut last_refusal = None;
+                for &t in tiles {
+                    match self.roads.owner(t) {
+                        Some(Owner::Company(id)) if id == company => count += 1,
+                        Some(Owner::Town) => last_refusal = Some(Refusal::at("TOWN ROAD", t)),
+                        Some(Owner::Company(id)) => {
+                            last_refusal = Some(Refusal::at(
+                                format!("OWNED BY {}", self.company(id).name),
+                                t,
+                            ))
+                        }
+                        None => {}
+                    }
+                }
+                if count == 0 {
+                    return Err(last_refusal.unwrap_or_else(|| Refusal::new("NO ROAD HERE")));
+                }
+                Ok(ROAD_REMOVE * count)
+            }
+        }
+    }
+
+    /// Carries out a command for a company, paying for it. Returns what it cost.
+    pub fn apply(
+        &mut self,
+        world: &World,
+        company: CompanyId,
+        cmd: &Command,
+    ) -> Result<Money, Refusal> {
+        let cost = self.quote(world, company, cmd)?;
+        if cost > 0 && !self.company(company).can_afford(cost) {
+            return Err(Refusal::new(format!("NEED {}", fmt_money(cost))));
+        }
+        match cmd {
+            Command::BuildRoad { path } => {
+                for &t in path {
+                    self.roads.place(t, Owner::Company(company));
+                }
+                for w in path.windows(2) {
+                    self.roads.link(w[0], w[1]);
+                }
+            }
+            Command::RemoveRoad { tiles } => {
+                for &t in tiles {
+                    if self.roads.owner(t) == Some(Owner::Company(company)) {
+                        self.roads.remove(t);
+                    }
+                }
+            }
+        }
+        if cost != 0 {
+            self.company_mut(company).book(cmd.category(), -cost);
+        }
+        self.changed();
+        Ok(cost)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::company::PLAYER;
+    use crate::sim::roads::l_path;
+
+    fn flat() -> (World, Sim) {
+        let w = World::flat(1, 1, 0);
+        let s = Sim::new(&w, 1);
+        (w, s)
+    }
+
+    #[test]
+    fn building_road_costs_money_once_per_tile() {
+        let (w, mut s) = flat();
+        let path = l_path((2, 2), (6, 2));
+        let cmd = Command::BuildRoad { path: path.clone() };
+        let cost = s.quote(&w, PLAYER, &cmd).unwrap();
+        assert_eq!(cost, 5 * ROAD_TILE);
+        assert_eq!(s.apply(&w, PLAYER, &cmd), Ok(cost));
+        assert_eq!(s.company(PLAYER).money, START_MONEY - cost);
+        assert_eq!(
+            s.company(PLAYER).ledger.this_year[Category::Construction as usize],
+            -cost
+        );
+        assert!(s.roads.connects((3, 2), Dir::E) && s.roads.connects((3, 2), Dir::W));
+        // Extending through existing road only pays for the new tiles.
+        let more = Command::BuildRoad {
+            path: l_path((4, 2), (4, 4)),
+        };
+        assert_eq!(s.quote(&w, PLAYER, &more), Ok(2 * ROAD_TILE));
+    }
+
+    #[test]
+    fn roads_refuse_water_gaps_and_poverty() {
+        let w = World::generate_with_id(1, 3, 0, 3); // 70% water
+        let mut s = Sim::new(&w, 0);
+        let wet = (0..64)
+            .flat_map(|z| (0..64).map(move |x| (x, z)))
+            .find(|&(x, z)| w.tile_is_wet(x, z))
+            .unwrap();
+        let r = s.quote(&w, PLAYER, &Command::BuildRoad { path: vec![wet] });
+        assert_eq!(r.unwrap_err().tile, Some(wet));
+        let (w, _) = flat();
+        let gap = Command::BuildRoad {
+            path: vec![(1, 1), (3, 1)],
+        };
+        assert!(s.quote(&w, PLAYER, &gap).is_err());
+        s.company_mut(PLAYER).money = 100;
+        let r = s.apply(&w, PLAYER, &Command::BuildRoad { path: vec![(1, 1)] });
+        assert!(r.unwrap_err().reason.starts_with("NEED"));
+    }
+
+    #[test]
+    fn only_your_own_road_can_be_removed() {
+        let (w, mut s) = flat();
+        s.apply(
+            &w,
+            1,
+            &Command::BuildRoad {
+                path: l_path((1, 1), (3, 1)),
+            },
+        )
+        .unwrap();
+        let theirs = Command::RemoveRoad {
+            tiles: vec![(2, 1)],
+        };
+        assert!(
+            s.quote(&w, PLAYER, &theirs)
+                .unwrap_err()
+                .reason
+                .starts_with("OWNED BY")
+        );
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuildRoad {
+                path: l_path((3, 1), (3, 3)),
+            },
+        )
+        .unwrap();
+        // A run across both: only the player's two new tiles go.
+        let both = Command::RemoveRoad {
+            tiles: l_path((1, 1), (3, 3)),
+        };
+        assert_eq!(s.apply(&w, PLAYER, &both), Ok(2 * ROAD_REMOVE));
+        assert!(s.roads.has((3, 1)), "the rival's tile stays");
+        assert!(!s.roads.has((3, 2)));
+    }
+}

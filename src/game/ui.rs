@@ -4,19 +4,21 @@ use super::*;
 use crate::sim::clock::SPEEDS;
 
 /// Keyboard and mouse shortcuts listed by the help tooltip.
-pub(super) const SHORTCUTS: [(&str, &str); 12] = [
+pub(super) const SHORTCUTS: [(&str, &str); 14] = [
     ("WASD/ARROWS", "MOVE"),
     ("Q / E", "ROTATE"),
     ("R / F", "TILT"),
     ("+ / -", "ZOOM"),
     ("SCROLL", "ZOOM"),
     ("DRAG", "PAN"),
+    ("1 2 3", "TOOLS"),
+    ("RIGHT-CLICK", "CANCEL / PAN"),
     ("SPACE", "PAUSE TIME"),
     ("C", "FINANCES"),
     (", / .", "SLOWER / FASTER"),
     ("F5", "SAVE"),
     ("F11", "FULLSCREEN"),
-    ("ESC", "MENU"),
+    ("ESC", "BACK / MENU"),
 ];
 
 pub(super) fn ui_scale(height: f32) -> usize {
@@ -83,6 +85,13 @@ impl Layout {
                 (x, self.t(3), w - self.t(2), self.top_h() - self.t(6))
             }
             UiButton::Money => (0, 0, self.t(200), self.top_h()),
+            UiButton::Tool(t) => {
+                let (x, y, _, h) = self.toolbar_rect();
+                let i = Tool::ALL.iter().position(|&o| o == t).unwrap() as i32;
+                let size = self.tool_size();
+                let gap = self.t(4);
+                (x + gap + i * (size + gap), y + gap, size, h - gap * 2)
+            }
             UiButton::Debug | UiButton::Help => {
                 let (cx, cy) = self.center(b);
                 (
@@ -93,6 +102,24 @@ impl Layout {
                 )
             }
         }
+    }
+
+    fn tool_size(&self) -> i32 {
+        self.t(26)
+    }
+
+    /// The toolbar along the bottom middle.
+    pub(super) fn toolbar_rect(&self) -> Rect {
+        let n = Tool::ALL.len() as i32;
+        let (size, gap) = (self.tool_size(), self.t(4));
+        let w = n * size + (n + 1) * gap;
+        let h = size + gap * 2;
+        (
+            (self.w as i32 - w) / 2,
+            self.h as i32 - self.margin - h,
+            w,
+            h,
+        )
     }
 
     /// The finances panel, on the left under the top bar.
@@ -288,7 +315,16 @@ impl Game {
         let u = l.ui as i32;
         let panel_alpha = (self.settings.frac(3) * 255.0) as u8;
         let (debug_open, help_open) = (s.debug_open || preview, s.help_open || preview);
+        self.draw_popups(canvas, s, l);
         self.draw_top_bar(canvas, s, l, panel_alpha);
+        self.draw_toolbar(canvas, s, l, panel_alpha);
+        if !preview
+            && s.paused.is_none()
+            && let Some(p) = s.preview()
+            && !self.over_ui(self.mouse.0, self.mouse.1)
+        {
+            self.draw_cursor_tip(canvas, l, &p);
+        }
         if s.finance_open {
             self.draw_finances(canvas, s, l, panel_alpha);
         }
@@ -395,6 +431,116 @@ impl Game {
             let p = "PAUSED";
             let pw = font::text_width(p, l.text) as i32;
             canvas.text_f(first - l.t(20) - dw - pw, ty, p, l.text, ACCENT);
+        }
+    }
+
+    /// The tool buttons, with the hovered one's name, key and hint above the bar.
+    pub(super) fn draw_toolbar(&self, canvas: &mut Canvas, s: &Session, l: &Layout, alpha: u8) {
+        let (bx, by, bw, bh) = l.toolbar_rect();
+        canvas.fill_rect_alpha(bx, by, bw, bh, BACKGROUND, alpha);
+        let hovered = self.button_at(self.mouse.0, self.mouse.1);
+        for t in Tool::ALL {
+            let b = UiButton::Tool(t);
+            let (x, y, w, h) = l.rect(b);
+            let active = s.tools.tool == t;
+            let bg = if active {
+                shade(ACCENT, 0.45)
+            } else if hovered == Some(b) {
+                shade(BACKGROUND, 2.6)
+            } else {
+                shade(BACKGROUND, 1.7)
+            };
+            canvas.fill_rect(x, y, w, h, bg);
+            let ink = if active { ACCENT } else { TEXT };
+            let size = (w as f32 * 0.62) as usize;
+            canvas.icon(
+                x + (w - size as i32) / 2,
+                y + (h - size as i32) / 2,
+                t.icon(),
+                size,
+                ink,
+            );
+            let key = t.key().to_string();
+            canvas.text_f(x + l.t(2), y + l.t(2), &key, l.text * 0.7, DIM);
+        }
+        // Name and hint of the hovered tool, or else of the active one.
+        let shown = match hovered {
+            Some(UiButton::Tool(t)) => Some(t),
+            _ if s.tools.tool != Tool::Inspect => Some(s.tools.tool),
+            _ => None,
+        };
+        if let Some(t) = shown {
+            let title = format!("{}  [{}]", t.name(), t.key());
+            let tw = font::text_width(&title, l.text) as i32;
+            let hw = font::text_width(t.hint(), l.text) as i32;
+            let w = tw.max(hw) + l.t(16);
+            let h = l.t(34);
+            let x = bx + bw / 2 - w / 2;
+            let y = by - l.t(6) - h;
+            panel(canvas, l, (x, y, w, h), alpha);
+            canvas.text_f(x + l.t(8), y + l.t(8), &title, l.text, ACCENT);
+            canvas.text_f(x + l.t(8), y + l.t(21), t.hint(), l.text, TEXT);
+        }
+    }
+
+    /// The tool's preview text, next to the mouse.
+    pub(super) fn draw_cursor_tip(&self, canvas: &mut Canvas, l: &Layout, p: &Preview) {
+        let tw = font::text_width(&p.title, l.text) as i32;
+        let dw = font::text_width(&p.detail, l.text) as i32;
+        let w = tw.max(dw) + l.t(12);
+        let h = l.t(30);
+        let mut x = self.mouse.0 as i32 + l.t(14);
+        let mut y = self.mouse.1 as i32 + l.t(14);
+        if x + w > canvas.width as i32 {
+            x = self.mouse.0 as i32 - l.t(8) - w;
+        }
+        if y + h > canvas.height as i32 {
+            y = self.mouse.1 as i32 - l.t(8) - h;
+        }
+        canvas.fill_rect_alpha(x, y, w, h, BACKGROUND, 230);
+        canvas.fill_rect(
+            x,
+            y,
+            l.ui as i32 * 2,
+            h,
+            if p.ok { POSITIVE } else { NEGATIVE },
+        );
+        canvas.text_f(x + l.t(6), y + l.t(5), &p.title, l.text, TEXT);
+        let color = if p.ok { POSITIVE } else { NEGATIVE };
+        canvas.text_f(x + l.t(6), y + l.t(17), &p.detail, l.text, color);
+    }
+
+    /// Where a point in the world appears on screen, if in front of the camera.
+    pub(super) fn to_screen(&self, s: &Session, p: [f32; 3]) -> Option<(i32, i32)> {
+        let vp = s.camera.view_proj(self.view_w / self.view_h.max(1.0));
+        let ndc = crate::render::math::project_visible(&vp, p)?;
+        if ndc[0].abs() > 1.2 || ndc[1].abs() > 1.2 {
+            return None;
+        }
+        Some((
+            ((ndc[0] + 1.0) / 2.0 * self.view_w) as i32,
+            ((1.0 - ndc[1]) / 2.0 * self.view_h) as i32,
+        ))
+    }
+
+    /// Money labels floating up from where it was spent or earned.
+    pub(super) fn draw_popups(&self, canvas: &mut Canvas, s: &Session, l: &Layout) {
+        for p in &s.popups {
+            let (x, z) = (p.tile.0 as f32 + 0.5, p.tile.1 as f32 + 0.5);
+            let y = s.world.surface_at(x, z);
+            let Some((sx, sy)) = self.to_screen(s, [x, y, z]) else {
+                continue;
+            };
+            let rise = (p.age / POPUP_SECONDS * l.t(30) as f32) as i32;
+            let tw = font::text_width(&p.text, l.text * 1.2) as i32;
+            canvas.text_f(
+                sx - tw / 2 + l.ui as i32,
+                sy - rise + l.ui as i32,
+                &p.text,
+                l.text * 1.2,
+                0x05070B,
+            );
+            canvas.text_f(sx - tw / 2, sy - rise, &p.text, l.text * 1.2, p.color);
         }
     }
 

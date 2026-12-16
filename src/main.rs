@@ -61,13 +61,7 @@ impl App {
             self.game.draw(&mut self.canvas);
             self.ui_key = Some(key);
         }
-        gpu.render(
-            self.game.scene(),
-            self.game.hover(),
-            self.game.settings().frac(4),
-            &self.canvas,
-            ui_changed,
-        );
+        gpu.render(self.game.frame(), &self.canvas, ui_changed);
         gpu.window.request_redraw();
     }
 }
@@ -96,6 +90,11 @@ fn map_key(code: KeyCode) -> Option<Key> {
         KeyCode::Comma => Key::Comma,
         KeyCode::Period => Key::Period,
         KeyCode::KeyC => Key::C,
+        KeyCode::Digit1 | KeyCode::Numpad1 => Key::Tool(1),
+        KeyCode::Digit2 | KeyCode::Numpad2 => Key::Tool(2),
+        KeyCode::Digit3 | KeyCode::Numpad3 => Key::Tool(3),
+        KeyCode::Digit4 | KeyCode::Numpad4 => Key::Tool(4),
+        KeyCode::Digit5 | KeyCode::Numpad5 => Key::Tool(5),
         _ => return None,
     })
 }
@@ -157,6 +156,7 @@ impl ApplicationHandler for App {
                         | Key::Comma
                         | Key::Period
                         | Key::C
+                        | Key::Tool(_)
                 );
                 if event.repeat && discrete {
                     return;
@@ -176,6 +176,11 @@ impl ApplicationHandler for App {
                 button: MouseButton::Left,
                 ..
             } => self.game.mouse_button(state == ElementState::Pressed),
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Right,
+                ..
+            } => self.game.mouse_right(state == ElementState::Pressed),
             WindowEvent::MouseWheel { delta, .. } => {
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
@@ -217,6 +222,22 @@ fn main() {
             step("--size", world::DEFAULT_SIZE_STEP),
             step("--water", world::DEFAULT_WATER_STEP),
         );
+    }
+    // Dev shortcuts: `--cmd JSON` (repeatable) runs a sim command for the player;
+    // `--look X,Z,ZOOM` points the camera.
+    for (i, a) in args.iter().enumerate() {
+        if a == "--cmd"
+            && let Some(json) = args.get(i + 1)
+            && let Err(e) = game.dev_command(json)
+        {
+            eprintln!("--cmd {json}: {e}");
+        }
+    }
+    if let Some(look) = value("--look") {
+        let v: Vec<f32> = look.split(',').filter_map(|p| p.parse().ok()).collect();
+        if let [x, z, zoom] = v[..] {
+            game.dev_look(x, z, zoom);
+        }
     }
     // Dev shortcut: `--press c,space` presses keys once the world is open (for screenshots).
     if let Some(keys) = value("--press") {

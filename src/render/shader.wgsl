@@ -46,3 +46,11 @@ fn fs_fill(in: VertexOut) -> @location(0) vec4<f32> {
 fn fs_line(in: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(in.color, 0.95);
 }
+
+// Previews of what is about to be built: clearly see-through.
+@fragment
+fn fs_ghost(in: VertexOut) -> @location(0) vec4<f32> {
+    let light = normalize(vec3<f32>(0.4, 0.8, 0.3));
+    let diffuse = max(dot(normalize(in.normal), light), 0.0);
+    return vec4<f32>(in.color * (0.6 + 0.4 * diffuse), 0.55);
+}

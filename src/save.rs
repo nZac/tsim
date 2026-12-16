@@ -112,7 +112,7 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
     // Saves before version 5 hold no simulation: start a fresh one.
     let sim = match get("sim") {
         Ok(json) => serde_json::from_str(json).map_err(|e| format!("bad sim state: {e}"))?,
-        Err(_) => Sim::new(0),
+        Err(_) => Sim::new(&world, 0),
     };
     Ok(SaveData { world, camera, sim })
 }
@@ -168,7 +168,7 @@ mod tests {
         camera.zoom = 2.0;
         camera.rot_steps = -1; // saved as 3
         camera.pitch = 1.0;
-        let mut sim = Sim::new(1);
+        let mut sim = Sim::new(&world, 1);
         sim.tick = 12345;
         sim.company_mut(1).money = 77;
         let text = encode(&SaveData {
@@ -216,10 +216,11 @@ mod tests {
     #[test]
     fn flat_worlds_round_trip_and_old_saves_stay_generated() {
         let world = World::flat(5, 9, 1);
+        let sim = Sim::new(&world, 0);
         let text = encode(&SaveData {
             camera: Camera::centered(world.size),
             world,
-            sim: Sim::new(0),
+            sim,
         });
         let back = decode(&text).unwrap();
         assert_eq!(back.world.terrain, Terrain::Flat);

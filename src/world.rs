@@ -174,6 +174,53 @@ impl World {
         top * (1.0 - fz) + bottom * fz
     }
 
+    /// Terrain height exactly on the rendered mesh, which splits each tile into the
+    /// triangles (x,z)-(x,z+1)-(x+1,z) and (x+1,z)-(x,z+1)-(x+1,z+1).
+    pub fn mesh_height(&self, x: f32, z: f32) -> f32 {
+        let (x0, z0) = (x.floor(), z.floor());
+        let (fx, fz) = (x - x0, z - z0);
+        let (ix, iz) = (x0 as i64, z0 as i64);
+        let a = self.corner(ix, iz);
+        let b = self.corner(ix + 1, iz);
+        let c = self.corner(ix, iz + 1);
+        let d = self.corner(ix + 1, iz + 1);
+        if fx + fz <= 1.0 {
+            a + (b - a) * fx + (c - a) * fz
+        } else {
+            d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fz)
+        }
+    }
+
+    /// The four corner heights of a tile: (x,z), (x+1,z), (x,z+1), (x+1,z+1).
+    pub fn tile_corners(&self, x: u32, z: u32) -> [f32; 4] {
+        let (x, z) = (x as i64, z as i64);
+        [
+            self.corner(x, z),
+            self.corner(x + 1, z),
+            self.corner(x, z + 1),
+            self.corner(x + 1, z + 1),
+        ]
+    }
+
+    /// Height difference across a tile's corners.
+    pub fn tile_slope(&self, x: u32, z: u32) -> f32 {
+        let c = self.tile_corners(x, z);
+        let hi = c.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let lo = c.iter().copied().fold(f32::INFINITY, f32::min);
+        hi - lo
+    }
+
+    /// Whether any part of the tile is under water.
+    pub fn tile_is_wet(&self, x: u32, z: u32) -> bool {
+        self.terrain == Terrain::Generated
+            && self.tile_corners(x, z).iter().any(|&h| h < self.sea_level)
+    }
+
+    /// Whether a tile is inside the world.
+    pub fn contains(&self, x: i64, z: i64) -> bool {
+        x >= 0 && z >= 0 && x < self.size as i64 && z < self.size as i64
+    }
+
     /// The visible surface height: terrain, or the water surface where terrain is below it.
     pub fn surface_at(&self, x: f32, z: f32) -> f32 {
         self.height_at(x, z).max(self.sea_level)
@@ -406,6 +453,16 @@ mod tests {
             let (x, z) = w.land_near_centre();
             assert!(w.height_at(x, z) > w.sea_level, "water step {step}");
         }
+    }
+
+    #[test]
+    fn mesh_height_follows_the_two_triangles() {
+        let w = World::generate_with_id(1, 5, 0, 1);
+        let c = w.tile_corners(10, 20);
+        assert_eq!(w.mesh_height(10.0, 20.0), c[0]);
+        assert!((w.mesh_height(11.0 - 1e-6, 20.0) - c[1]).abs() < 1e-3);
+        // On the diagonal, the height is the average of the diagonal's ends.
+        assert!((w.mesh_height(10.5, 20.5) - (c[1] + c[2]) / 2.0).abs() < 1e-4);
     }
 
     #[test]

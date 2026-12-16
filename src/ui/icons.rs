@@ -12,6 +12,11 @@ pub enum Icon {
     Bug,
     Help,
     Pause,
+    Pointer,
+    Road,
+    Bulldoze,
+    Stop,
+    Bus,
 }
 
 impl Icon {
@@ -20,6 +25,11 @@ impl Icon {
             Icon::Bug => include_str!("../../assets/icons/bug.svg"),
             Icon::Help => include_str!("../../assets/icons/circle-question-mark.svg"),
             Icon::Pause => include_str!("../../assets/icons/pause.svg"),
+            Icon::Pointer => include_str!("../../assets/icons/mouse-pointer-2.svg"),
+            Icon::Road => include_str!("../../assets/icons/route.svg"),
+            Icon::Bulldoze => include_str!("../../assets/icons/shovel.svg"),
+            Icon::Stop => include_str!("../../assets/icons/signpost.svg"),
+            Icon::Bus => include_str!("../../assets/icons/bus.svg"),
         }
     }
 }
@@ -69,7 +79,16 @@ mod tests {
 
     #[test]
     fn icons_render_and_are_cached() {
-        for icon in [Icon::Bug, Icon::Help, Icon::Pause] {
+        for icon in [
+            Icon::Bug,
+            Icon::Help,
+            Icon::Pause,
+            Icon::Pointer,
+            Icon::Road,
+            Icon::Bulldoze,
+            Icon::Stop,
+            Icon::Bus,
+        ] {
             let m = mask(icon, 32);
             assert_eq!(m.coverage.len(), 32 * 32);
             let lit = m.coverage.iter().filter(|&&a| a > 0).count();

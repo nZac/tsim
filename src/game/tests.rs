@@ -275,3 +275,80 @@ fn time_runs_pauses_and_speeds_up() {
     }
     assert_eq!(day(&g), 4);
 }
+
+/// A flat world with the mouse "over" a tile, for driving tools directly.
+fn flat_game() -> Game {
+    let mut g = Game::new();
+    g.start_world(Terrain::Flat, 1, 0, 0);
+    g
+}
+
+fn play(g: &mut Game) -> &mut Session {
+    match &mut g.screen {
+        Screen::Play(s) => s,
+        _ => panic!("no world"),
+    }
+}
+
+/// Presses and releases the left button with the cursor over tile `t`.
+fn click_tile(g: &mut Game, t: (u32, u32)) {
+    play(g).hover = Some(t);
+    play(g).tool_press();
+    play(g).tool_release();
+}
+
+#[test]
+fn road_tool_drags_and_chains_segments() {
+    let mut g = flat_game();
+    tap(&mut g, Key::Tool(2));
+    assert_eq!(play(&mut g).tools.tool, Tool::Road);
+    // Drag from (5,5) to (9,5).
+    let s = play(&mut g);
+    s.hover = Some((5, 5));
+    s.tool_press();
+    s.hover = Some((9, 5));
+    let p = s.preview().unwrap();
+    assert_eq!(p.tiles.len(), 5);
+    assert!(p.ok && p.detail.starts_with('$'));
+    s.tool_release();
+    assert!(s.sim.roads.has((7, 5)));
+    assert_eq!(
+        s.tools.anchor,
+        Some((9, 5)),
+        "the chain continues from the end"
+    );
+    // Click, click: a second segment turning south.
+    click_tile(&mut g, (9, 8));
+    assert!(play(&mut g).sim.roads.has((9, 7)));
+    // Clicking the end again finishes the chain.
+    click_tile(&mut g, (9, 8));
+    assert_eq!(play(&mut g).tools.anchor, None);
+    let spent = crate::sim::economy::START_MONEY - play(&mut g).sim.company(PLAYER).money;
+    assert_eq!(spent, 8 * crate::sim::economy::ROAD_TILE);
+    // Esc puts the tool away, then opens the menu.
+    tap(&mut g, Key::Escape);
+    assert_eq!(play(&mut g).tools.tool, Tool::Inspect);
+    tap(&mut g, Key::Escape);
+    assert!(play(&mut g).paused.is_some());
+}
+
+#[test]
+fn bulldozer_removes_own_road_and_right_click_cancels() {
+    let mut g = flat_game();
+    tap(&mut g, Key::Tool(2));
+    click_tile(&mut g, (2, 2));
+    click_tile(&mut g, (6, 2));
+    g.mouse_move(640.0, 400.0); // over the world, not the UI
+    g.mouse_right(true);
+    g.mouse_right(false);
+    assert_eq!(play(&mut g).tools.anchor, None, "right-click ends the road");
+    assert_eq!(play(&mut g).tools.tool, Tool::Road);
+    tap(&mut g, Key::Tool(3));
+    let s = play(&mut g);
+    s.hover = Some((3, 2));
+    s.tool_press();
+    s.hover = Some((5, 2));
+    s.tool_release();
+    assert!(s.sim.roads.has((2, 2)) && !s.sim.roads.has((4, 2)) && s.sim.roads.has((6, 2)));
+    assert!(!s.popups.is_empty(), "the cost floats up");
+}

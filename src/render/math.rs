@@ -62,7 +62,12 @@ pub fn mul(a: &Mat4, b: &Mat4) -> Mat4 {
 }
 
 /// Transforms a point and performs the perspective divide.
-#[cfg(test)]
+/// Like `project`, but `None` for points behind the camera.
+pub fn project_visible(m: &Mat4, p: Vec3) -> Option<Vec3> {
+    let w: f32 = (0..3).map(|c| m[c][3] * p[c]).sum::<f32>() + m[3][3];
+    (w > 1e-4).then(|| project(m, p))
+}
+
 pub fn project(m: &Mat4, p: Vec3) -> Vec3 {
     let v = [p[0], p[1], p[2], 1.0];
     let o: Vec<f32> = (0..4)

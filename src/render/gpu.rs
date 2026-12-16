@@ -1,9 +1,10 @@
 //! wgpu renderer: draws the 3D scene, then alpha-blends the CPU-drawn 2D
 //! canvas (menus, HUD) over it.
 
-use crate::render::camera::Camera;
+use crate::render::Frame;
 use crate::render::math;
 use crate::render::mesh::{self, Vertex};
+use crate::render::structures::{self, MeshBuf};
 use crate::ui::gfx::Canvas;
 use crate::world::World;
 use std::sync::Arc;
@@ -35,6 +36,78 @@ struct SceneBuffers {
     chunks: Vec<Chunk>,
 }
 
+/// Indexed geometry in GPU buffers that grow as needed, for meshes rewritten often.
+struct DynMesh {
+    label: &'static str,
+    vertex: wgpu::Buffer,
+    index: wgpu::Buffer,
+    count: u32,
+}
+
+impl DynMesh {
+    fn new(device: &wgpu::Device, label: &'static str) -> Self {
+        let (vertex, index) = Self::buffers(device, label, 1024, 2048);
+        Self {
+            label,
+            vertex,
+            index,
+            count: 0,
+        }
+    }
+
+    fn buffers(
+        device: &wgpu::Device,
+        label: &str,
+        vertices: u64,
+        indices: u64,
+    ) -> (wgpu::Buffer, wgpu::Buffer) {
+        let make = |size, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        (
+            make(
+                vertices * std::mem::size_of::<Vertex>() as u64,
+                wgpu::BufferUsages::VERTEX,
+            ),
+            make(indices * 4, wgpu::BufferUsages::INDEX),
+        )
+    }
+
+    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, m: &MeshBuf) {
+        self.count = m.indices.len() as u32;
+        if m.indices.is_empty() {
+            return;
+        }
+        let vbytes = (m.vertices.len() * std::mem::size_of::<Vertex>()) as u64;
+        let ibytes = (m.indices.len() * 4) as u64;
+        if vbytes > self.vertex.size() || ibytes > self.index.size() {
+            let (v, i) = Self::buffers(
+                device,
+                self.label,
+                (m.vertices.len() as u64 * 2).next_power_of_two(),
+                (m.indices.len() as u64 * 2).next_power_of_two(),
+            );
+            self.vertex = v;
+            self.index = i;
+        }
+        queue.write_buffer(&self.vertex, 0, bytemuck::cast_slice(&m.vertices));
+        queue.write_buffer(&self.index, 0, bytemuck::cast_slice(&m.indices));
+    }
+
+    fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        if self.count > 0 {
+            pass.set_vertex_buffer(0, self.vertex.slice(..));
+            pass.set_index_buffer(self.index.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.count, 0, 0..1);
+        }
+    }
+}
+
 struct Overlay {
     texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
@@ -50,6 +123,10 @@ pub struct Gpu {
     target_format: wgpu::TextureFormat,
 
     scene_pipeline: wgpu::RenderPipeline,
+    /// Opaque geometry lying on the ground (roads), pulled towards the camera in depth.
+    decal_pipeline: wgpu::RenderPipeline,
+    /// Translucent previews on the ground, also pulled forward.
+    ghost_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
     fill_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
@@ -64,6 +141,14 @@ pub struct Gpu {
     globals_bind_group: wgpu::BindGroup,
     depth: wgpu::TextureView,
     scene: Option<SceneBuffers>,
+    /// Roads and other ground decals, rebuilt when the sim's structures change.
+    decals: DynMesh,
+    /// The sim version `decals` was built from.
+    structures_version: u64,
+    /// Previews (tile tints, ghost geometry).
+    ghost: DynMesh,
+    /// Vehicles and other moving things.
+    dynamic: DynMesh,
 
     overlay_pipeline: wgpu::RenderPipeline,
     overlay_layout: wgpu::BindGroupLayout,
@@ -168,7 +253,14 @@ impl Gpu {
 
         // Translucent pipelines share the scene's vertices and layout: water and the hover
         // highlight (faint fill, brighter outline). They test depth but never write it.
-        let translucent = |label: &str, entry: &str| {
+        // Pulls ground decals towards the camera so they win against the terrain
+        // they lie on, at any zoom, without visibly floating.
+        let decal_bias = wgpu::DepthBiasState {
+            constant: -64,
+            slope_scale: -1.5,
+            clamp: 0.0,
+        };
+        let translucent = |label: &str, entry: &str, bias: wgpu::DepthBiasState| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&scene_layout),
@@ -198,16 +290,49 @@ impl Gpu {
                     depth_write_enabled: Some(false),
                     depth_compare: Some(wgpu::CompareFunction::Less),
                     stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
+                    bias,
                 }),
                 multisample: wgpu::MultisampleState::default(),
                 multiview_mask: None,
                 cache: None,
             })
         };
-        let water_pipeline = translucent("water", "fs_water");
-        let fill_pipeline = translucent("hover fill", "fs_fill");
-        let line_pipeline = translucent("hover line", "fs_line");
+        let none = wgpu::DepthBiasState::default();
+        let water_pipeline = translucent("water", "fs_water", none);
+        let fill_pipeline = translucent("hover fill", "fs_fill", none);
+        let line_pipeline = translucent("hover line", "fs_line", none);
+        let ghost_pipeline = translucent("ghost", "fs_ghost", decal_bias);
+        let decal_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("decals"),
+            layout: Some(&scene_layout),
+            vertex: wgpu::VertexState {
+                module: &scene_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &scene_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(target_format.into())],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: decal_bias,
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let water_index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("water indices"),
             contents: bytemuck::cast_slice(&[0u32, 1, 2, 0, 2, 3]),
@@ -309,6 +434,9 @@ impl Gpu {
             config.height,
         );
         let depth = make_depth(&device, config.width, config.height);
+        let decals = DynMesh::new(&device, "decals");
+        let ghost = DynMesh::new(&device, "ghost");
+        let dynamic = DynMesh::new(&device, "dynamic");
 
         Self {
             window,
@@ -319,6 +447,8 @@ impl Gpu {
             config,
             target_format,
             scene_pipeline,
+            decal_pipeline,
+            ghost_pipeline,
             water_pipeline,
             fill_pipeline,
             line_pipeline,
@@ -331,6 +461,10 @@ impl Gpu {
             globals_bind_group,
             depth,
             scene: None,
+            decals,
+            structures_version: 0,
+            ghost,
+            dynamic,
             overlay_pipeline,
             overlay_layout,
             overlay_sampler,
@@ -404,14 +538,7 @@ impl Gpu {
     /// Draws one frame: the 3D scene (if any) and then the canvas on top.
     /// `ui_changed` says the canvas differs from the last frame; otherwise the
     /// overlay texture is reused as is.
-    pub fn render(
-        &mut self,
-        scene: Option<(&World, &Camera)>,
-        hover: Option<(u32, u32)>,
-        outline_width: f32,
-        canvas: &Canvas,
-        ui_changed: bool,
-    ) {
+    pub fn render(&mut self, frame: Option<Frame>, canvas: &Canvas, ui_changed: bool) {
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return;
@@ -422,8 +549,24 @@ impl Gpu {
 
         let mut frustum = None;
         let mut highlight = false;
-        if let Some((world, camera)) = scene {
+        if let Some(f) = &frame {
+            let (world, camera) = (f.world, f.camera);
             self.upload_scene(world);
+            if self.structures_version != f.sim.version {
+                self.structures_version = f.sim.version;
+                let decals = structures::build_decals(world, f.sim);
+                self.decals.upload(&self.device, &self.queue, &decals);
+            }
+            let mut ghost = structures::build_overlay(world, &f.overlay);
+            if let Some(g) = &f.ghost {
+                ghost.append_ref(g);
+            }
+            self.ghost.upload(&self.device, &self.queue, &ghost);
+            match &f.dynamic {
+                Some(d) => self.dynamic.upload(&self.device, &self.queue, d),
+                None => self.dynamic.count = 0,
+            }
+            let (hover, outline_width) = (f.hover, f.outline_width);
             let aspect = self.config.width as f32 / self.config.height as f32;
             let vp = camera.view_proj(aspect);
             self.queue
@@ -528,6 +671,9 @@ impl Gpu {
                     pass.set_index_buffer(c.index.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..c.index_count, 0, 0..1);
                 }
+                self.dynamic.draw(&mut pass);
+                pass.set_pipeline(&self.decal_pipeline);
+                self.decals.draw(&mut pass);
                 // Water last: it blends over the opaque terrain.
                 pass.set_pipeline(&self.water_pipeline);
                 pass.set_bind_group(0, &self.globals_bind_group, &[]);
@@ -538,6 +684,8 @@ impl Gpu {
                         pass.draw_indexed(0..6, 0, 0..1);
                     }
                 }
+                pass.set_pipeline(&self.ghost_pipeline);
+                self.ghost.draw(&mut pass);
                 if highlight {
                     pass.set_pipeline(&self.fill_pipeline);
                     pass.set_bind_group(0, &self.globals_bind_group, &[]);
