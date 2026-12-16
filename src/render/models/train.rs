@@ -137,6 +137,55 @@ fn car(buf: &mut MeshBuf, c: &CarPose, p: &Pose) {
         }
         // Monorail cars are drawn by `monorail_car`.
         Some(crate::sim::rail::CarKind::Monorail) => {}
+        Some(crate::sim::rail::CarKind::Tram) => {
+            // A streetcar: company-coloured lower body, cream upper body
+            // with a band of windows, and a pantograph on the roof.
+            let hw = hw - p.m(0.25);
+            oriented_box(
+                buf,
+                p.pos,
+                p.heading,
+                hl,
+                hw,
+                g + p.m(0.6),
+                g + p.m(1.6),
+                p.color,
+                p.color,
+            );
+            oriented_box(
+                buf,
+                p.pos,
+                p.heading,
+                hl,
+                hw,
+                g + p.m(1.6),
+                g + p.m(3.3),
+                0xE6E0CC,
+                0xB8B29E,
+            );
+            oriented_box(
+                buf,
+                p.pos,
+                p.heading,
+                hl - p.m(0.4),
+                hw + p.m(0.04),
+                g + p.m(1.9),
+                g + p.m(2.8),
+                0x26303A,
+                0x26303A,
+            );
+            oriented_box(
+                buf,
+                p.ahead(-1.5),
+                p.heading,
+                p.m(0.7),
+                p.m(0.8),
+                g + p.m(3.3),
+                g + p.m(3.8),
+                0x4A4F55,
+                0x5A5F66,
+            );
+        }
         Some(crate::sim::rail::CarKind::Wagon(cargo)) => {
             // An open wagon showing its load.
             let rim = g + p.m(2.6);

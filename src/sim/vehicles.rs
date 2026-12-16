@@ -32,6 +32,9 @@ pub enum VehicleKind {
     Truck,
     /// A locomotive and its cars, on rail (`Vehicle::train`).
     Train,
+    /// A streetcar: one car on tram track in a road (`Vehicle::train`), calling
+    /// at ordinary road stops.
+    Tram,
 }
 
 /// The fixed facts about a kind of vehicle. Prices here are base values; read
@@ -100,14 +103,33 @@ const TRAIN: VehicleSpec = VehicleSpec {
     stop: StationKind::Rail,
 };
 
+/// A tram's spec. Its capacity is that of its one car. It calls at the same
+/// stops as a bus (`StationKind::Bus`) that stand on tram track.
+const TRAM: VehicleSpec = VehicleSpec {
+    name: "TRAM",
+    plural: "TRAMS",
+    price: TRAM_PRICE,
+    running: TRAM_RUNNING,
+    capacity: TRAM_CAPACITY,
+    speed_kmh: TRAM_SPEED_KMH,
+    dwell: TRAM_DWELL,
+    stop: StationKind::Bus,
+};
+
 impl VehicleKind {
-    pub const ALL: [VehicleKind; 3] = [VehicleKind::Bus, VehicleKind::Truck, VehicleKind::Train];
+    pub const ALL: [VehicleKind; 4] = [
+        VehicleKind::Bus,
+        VehicleKind::Truck,
+        VehicleKind::Train,
+        VehicleKind::Tram,
+    ];
 
     pub fn spec(self) -> &'static VehicleSpec {
         match self {
             VehicleKind::Bus => &BUS,
             VehicleKind::Truck => &TRUCK,
             VehicleKind::Train => &TRAIN,
+            VehicleKind::Tram => &TRAM,
         }
     }
 }

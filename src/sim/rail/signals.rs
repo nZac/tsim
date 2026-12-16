@@ -437,6 +437,9 @@ impl Sim {
         kind: SignalKind,
     ) -> Result<Money, Refusal> {
         self.signal_owner(company, tile)?;
+        if self.rail.kind(tile) == Some(super::TrackKind::Tram) {
+            return Err(Refusal::at("TRAMS RUN WITHOUT SIGNALS", tile));
+        }
         if !self.rail.signal_site((tile, heading)) {
             return Err(Refusal::at("NO ROOM FOR A SIGNAL HERE", tile));
         }

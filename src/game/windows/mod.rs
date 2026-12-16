@@ -134,6 +134,8 @@ pub(super) enum Click {
     Save,
     BuyBus,
     BuyTruck(Cargo),
+    /// A tram for a route of stops on tram track.
+    BuyTram,
     /// Train buying: open the consist builder, add or remove a car, buy, go back.
     BuildTrain,
     AddCar(CarKind),

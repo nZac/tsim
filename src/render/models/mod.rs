@@ -22,6 +22,7 @@ pub mod shop;
 pub mod signal;
 pub mod stop;
 pub mod train;
+pub mod tram;
 pub mod truck;
 pub mod vehicles;
 pub mod works;

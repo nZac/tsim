@@ -78,9 +78,13 @@ fn routes_for<'a>(
 ) -> impl Iterator<Item = &'a crate::sim::routes::Route> {
     let stop = v.kind().spec().stop;
     let owner = v.owner;
-    sim.routes
-        .iter()
-        .filter(move |r| r.owner == owner && sim.stops_kind(&r.stops) == Some(stop))
+    let tram = v.train.as_ref().is_some_and(|t| t.is_tram());
+    sim.routes.iter().filter(move |r| {
+        r.owner == owner
+            && sim.stops_kind(&r.stops) == Some(stop)
+            // A tram runs only where tram track joins every stop.
+            && (!tram || sim.tram_route(&r.stops).is_ok())
+    })
 }
 
 impl Session {

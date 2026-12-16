@@ -418,7 +418,7 @@ impl Sim {
         if self.station_at(t).is_some() {
             return Err(Refusal::at("ALREADY A STOP HERE", t));
         }
-        if self.rail.has(t) {
+        if self.rail.has(t) && self.rail.kind(t) != Some(TrackKind::Tram) {
             return Err(Refusal::at("TRACK IN THE WAY", t));
         }
         if !straight(self.roads.links(t)) {

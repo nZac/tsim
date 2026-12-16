@@ -110,7 +110,14 @@ fn ground(world: &World, p: [f32; 2], lift: f32) -> [f32; 3] {
 }
 
 /// A flat strip `half` either side of the spine, on the ground.
-fn ribbon(buf: &mut MeshBuf, world: &World, s: &Spine, half: f32, lift: f32, color: u32) {
+pub(super) fn ribbon(
+    buf: &mut MeshBuf,
+    world: &World,
+    s: &Spine,
+    half: f32,
+    lift: f32,
+    color: u32,
+) {
     let c = rgb(color);
     let side = |i: usize, k: f32| {
         let (p, l) = (s.points[i], left(s.tangents[i]));
@@ -170,7 +177,7 @@ pub(super) fn rect(p: [f32; 2], t: [f32; 2], along: f32, across: f32) -> [[f32; 
 }
 
 /// Sleepers every `SLEEPER_EVERY_M` along the spine and two rails on top.
-fn sleepers_and_rails(
+pub(super) fn sleepers_and_rails(
     buf: &mut MeshBuf,
     world: &World,
     scale: Scale,
@@ -290,6 +297,10 @@ fn tile(
 
 fn all_tiles(world: &World, sim: &Sim, buf: &mut MeshBuf, bed: bool) {
     for (t, k) in sim.rail.tiles().filter(|(_, k)| !k.kind.elevated()) {
+        if k.kind == crate::sim::rail::TrackKind::Tram {
+            super::tram::tile(buf, world, world.scale(), t, k.links, bed);
+            continue;
+        }
         tile(buf, world, world.scale(), t, k.links, sim.roads.has(t), bed);
     }
 }
