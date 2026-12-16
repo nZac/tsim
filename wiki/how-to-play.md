@@ -141,15 +141,32 @@ editing a route in the timetable changes every bus on it. A route can be
 deleted once its buses are sold. The bus panel's **Route [T]** button opens its
 route; a stop panel's **New route** starts one from that stop.
 
+**Full load.** Each stop on a saved route has a **Full load** button in the
+timetable (lit when on). A bus or truck at such a stop doesn't leave after
+loading: it waits, boarding passengers or cargo as they arrive, until it is
+full. Its status reads **Waiting for passengers** (or the cargo), and the
+vehicle panel marks the stop **(Full load)**. It gives up and moves on if
+nothing more can come: no one lives near a bus stop, or no industry in reach
+of a truck stop makes its cargo (a smelter or factory that has made nothing
+this month or last counts as making nothing). Use it at the pick-up end of a
+route, where a full vehicle pays best; turning it off sends waiting vehicles
+on their way.
+
+**Moving a vehicle to another route.** Click the route button on a vehicle's
+row in **Assets (V)**, or **Change route** in its panel. The list shows your
+routes that kind of vehicle can run on; click one to move it there. It sets
+off for the new route's first stop, keeping what it carries.
+
 ### Getting information
 
 - **Assets (V)**: every route (its stops, buses and profit), every vehicle
   (its route, what it is doing, its load and profit) and every stop (waiting
-  passengers, rating, routes). Click a route to open it in the timetable, or a
-  bus or stop to go to it. The mouse wheel scrolls.
+  passengers, rating, routes). Click a route to open it in the timetable, a
+  vehicle's route button to move it to another route, or a bus or stop to go
+  to it. The mouse wheel scrolls.
 - **Inspect (1)**: click a town, stop or bus for details in the panel on the
-  right. Bus panels have **Follow** (the camera rides along), **Add bus [N]**
-  and **Sell [Del]**. Stop panels have **New route** and **Remove [Del]**.
+  right. Bus panels have **Follow** (the camera rides along), **Route [T]**,
+  **Add one [N]**, **Change route** and **Sell [Del]**. Stop panels have **New route** and **Remove [Del]**.
 - Stop labels show how many passengers are waiting.
 - **Finances (C, or click your cash)**: income and costs this year and last,
   profit by month, and the company standings.

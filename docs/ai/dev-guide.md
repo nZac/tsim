@@ -151,6 +151,27 @@ keyed by `Vehicle::carries()`; stops answer with `StationKind::gathers_*`,
 `Sim::station_covers` / `station_reaches`. Trains will be another
 `VehicleKind` in the same `vehicles` list.
 
+**Route orders.** `Route::orders` holds a `StopOrder` per stop, by its place in
+`stops` (`#[serde(default)]`, omitted from saves while all are off; read with
+`Route::order(i)`, or `Sim::stop_order(v)` for the stop a vehicle is at, which
+falls back to the default if the route changed under it). Editing a route
+(`Route::restop`) keeps each stop's orders; removing a stop drops its own.
+The one order so far is `wait_full` ("load until full", set by
+`Command::SetWaitFull { route, stop, on }`): at the end of its dwell a vehicle
+there goes to `State::Waiting` instead of leaving, boards each tick through
+`Sim::board` (the same loading `call_at` does), and leaves once full, once
+the order is off, or when `Sim::can_fill(v)` (checked daily) says nothing
+more can come: for passengers, no house with people in the stop's
+catchment; for cargo, no industry in reach that makes it (a smelter or
+factory counts only with stock or output this month or last). The agent
+protocol reports `Waiting` as `"loading"`. A new order is a field on
+`StopOrder` (with `#[serde(default)]`) and its check in the vehicle tick.
+
+**Moving vehicles.** `Command::SetRoute` is sent from the route picker: the
+Assets window with `moving: Some(vehicle)` (`windows::pick_route`), opened by a
+vehicle row's route button or the inspector's CHANGE ROUTE. It lists the
+owner's routes whose stops fit the vehicle's kind.
+
 **Paths.** A network implements `path::Graph` (nodes, edges with costs, an
 estimate); `path::astar` searches it with a cap from `path::cap_for` (grows
 with the world). Roads: `vehicles::RoadGraph` (`find_path`) and
@@ -224,7 +245,7 @@ changes with it).
 - **A new kind of selection** for the inspector: a `Selection` variant, a file
   `game/inspect/<name>.rs` with `rows(s, id) -> Option<Inspector>` and, if it
   has buttons, `act(s, id, Action)`, and an arm each in `Session::inspector`
-  and `Session::do_action`. Label vehicles and stops through
+  and `Session::do_action`. Inspector buttons wrap onto lines of up to four. Label vehicles and stops through
   `VehicleKind::spec()` (`name`, `plural`), `Vehicle::carries()`,
   `StationKind::gathers_*` and `inspect::calls_at(stop_kind)`, not bus/truck
   matches.
