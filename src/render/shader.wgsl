@@ -36,6 +36,7 @@ struct VertexIn {
     @location(0) pos: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec3<f32>,
+    @location(3) ao: f32,
 };
 
 struct VertexOut {
@@ -43,6 +44,7 @@ struct VertexOut {
     @location(0) normal: vec3<f32>,
     @location(1) color: vec3<f32>,
     @location(2) world: vec3<f32>,
+    @location(3) ao: f32,
 };
 
 @vertex
@@ -52,6 +54,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
     out.normal = v.normal;
     out.color = v.color;
     out.world = v.pos;
+    out.ao = v.ao;
     return out;
 }
 
@@ -92,11 +95,13 @@ fn sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
 // Light reaching a surface with normal `n`: direct sun (times how much of it
 // gets through, `sun_vis`), plus "hemisphere" ambient that fades from the warm
 // ground bounce (facing down) to the cool sky (facing up). Shadows only take
-// away the sun: shaded ground still gets the sky's light.
-fn light(n: vec3<f32>, sun_vis: f32) -> vec3<f32> {
+// away the sun: shaded ground still gets the sky's light. Ambient occlusion
+// (`ao`) only takes away the ambient: a hollow sees less sky, but the sun
+// reaches it all the same.
+fn light(n: vec3<f32>, sun_vis: f32, ao: f32) -> vec3<f32> {
     let sun = max(dot(n, globals.sun_dir.xyz), 0.0) * sun_vis * globals.sun_color.rgb;
     let ambient = mix(globals.ground_ambient.rgb, globals.sky_ambient.rgb, n.y * 0.5 + 0.5);
-    return sun + ambient;
+    return sun + ambient * ao;
 }
 
 // ACES filmic curve (Narkowicz's fit): squeezes any brightness into 0..1 with a
@@ -134,7 +139,7 @@ fn fogged(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);
     let vis = sun_visibility(in.world, n);
-    return vec4<f32>(fogged(tonemap(in.color * light(n, vis)), in.world), 1.0);
+    return vec4<f32>(fogged(tonemap(in.color * light(n, vis, in.ao)), in.world), 1.0);
 }
 
 // Terrain: lit with the normal of the triangle itself rather than the smooth
@@ -151,7 +156,7 @@ fn fs_terrain(in: VertexOut) -> @location(0) vec4<f32> {
     }
     let n = normalize(mix(face, smooth_n, 0.25));
     let vis = sun_visibility(in.world, face);
-    return vec4<f32>(fogged(tonemap(in.color * light(n, vis)), in.world), 1.0);
+    return vec4<f32>(fogged(tonemap(in.color * light(n, vis, in.ao)), in.world), 1.0);
 }
 
 // Water's surface slope at `p` (x, z): a few sine waves of different sizes and
@@ -193,7 +198,7 @@ fn fs_water(in: VertexOut) -> @location(0) vec4<f32> {
     // The water itself: turquoise in the shallows, deep blue further out.
     let deep = smoothstep(0.0, 3.0, depth);
     let body = mix(vec3<f32>(0.06, 0.30, 0.32), vec3<f32>(0.015, 0.075, 0.16), deep);
-    var c = tonemap(body * light(vec3<f32>(0.0, 1.0, 0.0), vis));
+    var c = tonemap(body * light(vec3<f32>(0.0, 1.0, 0.0), vis, 1.0));
 
     // Fresnel (Schlick's approximation): looking straight down you see into the
     // water; at a glancing angle it turns into a mirror of the sky.
@@ -253,5 +258,5 @@ fn fs_line(in: VertexOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_ghost(in: VertexOut) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);
-    return vec4<f32>(fogged(tonemap(in.color * light(n, 1.0) * 1.2), in.world), 0.55);
+    return vec4<f32>(fogged(tonemap(in.color * light(n, 1.0, 1.0) * 1.2), in.world), 0.55);
 }

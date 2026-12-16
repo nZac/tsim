@@ -15,6 +15,9 @@ pub struct Vertex {
     pub pos: [f32; 3],
     pub normal: [f32; 3],
     pub color: [f32; 3],
+    /// Ambient occlusion: how much of the sky's ambient light reaches this
+    /// point, 1 in the open, less in hollows and at the foot of walls.
+    pub ao: f32,
 }
 
 pub struct ChunkMesh {
@@ -105,6 +108,7 @@ fn add_walls(world: &World, cx: u32, cz: u32, vertices: &mut Vec<Vertex>, indice
             pos: [x, y, z],
             normal,
             color: rgb(color),
+            ao: 1.0,
         };
         for i in start..start + CHUNK as i64 {
             let (a, b) = (point(i), point(i + 1));
@@ -231,6 +235,32 @@ fn terrain_color(world: &World, x: i64, z: i64, h: f32, n: [f32; 3]) -> [f32; 3]
     [c[0] * k, c[1] * k, c[2] * k]
 }
 
+/// How open the sky is above corner `(x, z)` at height `h`, 0..1.
+///
+/// A cheap horizon test: in each of 8 directions, find the steepest rise
+/// within `AO_REACH` tiles. The sine of that angle is how much of that side's
+/// sky the ground around it hides. Flat or convex ground scores 1; a valley
+/// floor or the foot of a cliff scores less. Baked once per corner.
+pub fn terrain_ao(world: &World, x: i64, z: i64, h: f32) -> f32 {
+    const AO_REACH: i64 = 3;
+    const DIRS: [(i64, i64); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
+    let n = world.size as i64;
+    let mut hidden = 0.0;
+    for (dx, dz) in DIRS {
+        let step = ((dx * dx + dz * dz) as f32).sqrt();
+        let mut steepest: f32 = 0.0;
+        for r in 1..=AO_REACH {
+            let (px, pz) = (x + dx * r, z + dz * r);
+            if px < 0 || pz < 0 || px > n || pz > n {
+                break;
+            }
+            steepest = steepest.max((world.corner(px, pz) - h) / (r as f32 * step));
+        }
+        hidden += steepest / (1.0 + steepest * steepest).sqrt();
+    }
+    (1.0 - 1.4 * hidden / DIRS.len() as f32).clamp(0.25, 1.0)
+}
+
 /// Surface normal at a corner from the neighbouring heights (central differences).
 fn normal(world: &World, x: i64, z: i64) -> [f32; 3] {
     let dx = (world.corner(x + 1, z) - world.corner(x - 1, z))
@@ -273,6 +303,7 @@ pub fn build_chunk(world: &World, cx: u32, cz: u32) -> ChunkMesh {
                 pos: [x as f32, h, z as f32],
                 normal: n,
                 color: terrain_color(world, x, z, h, n),
+                ao: terrain_ao(world, x, z, h),
             });
         }
     }
@@ -296,6 +327,7 @@ pub fn build_chunk(world: &World, cx: u32, cz: u32) -> ChunkMesh {
                     pos: [x as f32, sea, z as f32],
                     normal: [0.0, 1.0, 0.0],
                     color: [(sea - world.corner(x, z)).max(0.0), 0.0, 0.0],
+                    ao: 1.0,
                 });
             }
         }
@@ -334,6 +366,7 @@ pub fn build_highlight(world: &World, tile: (u32, u32), distance: f32, width: f3
         pos: [x, world.surface_at(x, z) + lift, z],
         normal: [0.0, 1.0, 0.0],
         color: rgb(color),
+        ao: 1.0,
     };
     let (x, z) = (tile.0 as f32, tile.1 as f32);
 
@@ -443,6 +476,25 @@ mod tests {
             }
         }
         assert!(shore, "some water should be shallow");
+    }
+
+    #[test]
+    fn ambient_occlusion_is_open_on_flat_ground_and_closes_in_hollows() {
+        let flat = World::flat(1, 0, 0);
+        assert_eq!(terrain_ao(&flat, 10, 10, flat.corner(10, 10)), 1.0);
+        let w = world();
+        let mut darker = false;
+        for z in 0..=w.size as i64 {
+            for x in 0..=w.size as i64 {
+                let h = w.corner(x, z);
+                let ao = terrain_ao(&w, x, z, h);
+                assert!((0.25..=1.0).contains(&ao));
+                // Sunk a tile into the ground, a corner sees less sky.
+                assert!(terrain_ao(&w, x, z, h - 1.0) <= ao);
+                darker |= ao < 0.9;
+            }
+        }
+        assert!(darker, "a hilly world has some hollows");
     }
 
     #[test]

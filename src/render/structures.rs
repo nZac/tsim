@@ -26,13 +26,39 @@ impl MeshBuf {
     /// A flat-shaded quad from four corners in order (counter-clockwise seen
     /// from the side it faces); the normal comes from the corners.
     pub fn quad(&mut self, p: [[f32; 3]; 4], color: [f32; 3]) {
+        self.quad_ao(p, color, [1.0; 4]);
+    }
+
+    /// `quad` with an ambient-occlusion value per corner.
+    pub fn quad_ao(&mut self, p: [[f32; 3]; 4], color: [f32; 3], ao: [f32; 4]) {
         let n = face_normal(p[0], p[1], p[2]);
-        let v = |pos| Vertex {
-            pos,
+        let v = |i: usize| Vertex {
+            pos: p[i],
             normal: n,
             color,
+            ao: ao[i],
         };
-        self.poly(&[v(p[0]), v(p[1]), v(p[2]), v(p[3])]);
+        self.poly(&[v(0), v(1), v(2), v(3)]);
+    }
+
+    /// A wall quad (corners: bottom, bottom, top, top) that darkens towards its
+    /// foot, where the ground beside it hides half the sky. The darkening is a
+    /// separate strip `FOOT` high, so a tall wall isn't dim all the way up.
+    pub fn wall(&mut self, p: [[f32; 3]; 4], color: [f32; 3]) {
+        const FOOT: f32 = 0.25;
+        const FOOT_AO: f32 = 0.45;
+        let height = p[3][1] - p[0][1];
+        if height <= FOOT {
+            self.quad_ao(p, color, [FOOT_AO, FOOT_AO, 1.0, 1.0]);
+            return;
+        }
+        let t = FOOT / height;
+        let up = |a: [f32; 3], b: [f32; 3]| {
+            [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+        };
+        let (m1, m2) = (up(p[1], p[2]), up(p[0], p[3]));
+        self.quad_ao([p[0], p[1], m1, m2], color, [FOOT_AO, FOOT_AO, 1.0, 1.0]);
+        self.quad([m2, m1, p[2], p[3]], color);
     }
 
     /// An axis-aligned box from `y0` up to `y1` over `[x0,x1] x [z0,z1]`, with a
@@ -52,13 +78,13 @@ impl MeshBuf {
         let (w, r) = (rgb(wall), rgb(roof));
         let dark = [w[0] * 0.82, w[1] * 0.82, w[2] * 0.82];
         self.quad([[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]], r);
-        self.quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], w);
-        self.quad([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], w);
-        self.quad(
+        self.wall([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], w);
+        self.wall([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], w);
+        self.wall(
             [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]],
             dark,
         );
-        self.quad(
+        self.wall(
             [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]],
             dark,
         );
@@ -388,6 +414,7 @@ fn gable(a: [f32; 3], b: [f32; 3], top: [f32; 3], color: [f32; 3]) -> [Vertex; 3
         pos,
         normal: n,
         color,
+        ao: 1.0,
     })
 }
 
