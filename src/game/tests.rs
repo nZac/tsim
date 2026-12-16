@@ -343,7 +343,7 @@ fn bulldozer_removes_own_road_and_right_click_cancels() {
     g.mouse_right(false);
     assert_eq!(play(&mut g).tools.anchor, None, "right-click ends the road");
     assert_eq!(play(&mut g).tools.tool, Tool::Road);
-    tap(&mut g, Key::Tool(4));
+    tap(&mut g, Key::Tool(5));
     let s = play(&mut g);
     s.hover = Some((3, 2));
     s.tool_press();
@@ -371,4 +371,46 @@ fn inspect_click_selects_a_town_and_esc_closes_it() {
         play(&mut g).paused.is_none(),
         "Esc closed the panel, not the game"
     );
+}
+
+#[test]
+fn bus_tool_builds_a_route_and_the_inspector_acts_on_the_bus() {
+    let mut g = flat_game();
+    // A road with a stop at each end, clear of the towns' streets.
+    let s = play(&mut g);
+    s.sim.towns.truncate(0);
+    let road = crate::sim::command::Command::BuildRoad {
+        path: crate::sim::roads::l_path((2, 60), (40, 60)),
+    };
+    s.sim.apply(&s.world, PLAYER, &road).unwrap();
+    tap(&mut g, Key::Tool(3));
+    click_tile(&mut g, (4, 60));
+    click_tile(&mut g, (38, 60));
+    assert_eq!(play(&mut g).sim.stations.len(), 2);
+    tap(&mut g, Key::Tool(4));
+    click_tile(&mut g, (4, 60));
+    click_tile(&mut g, (38, 60));
+    let p = play(&mut g).preview().unwrap();
+    assert!(p.ok && p.detail.contains("ENTER TO BUY"), "{p:?}");
+    tap(&mut g, Key::Enter);
+    let s = play(&mut g);
+    assert_eq!(s.sim.vehicles.len(), 1);
+    assert!(
+        matches!(s.selected, Some(Selection::Vehicle(_))),
+        "the new bus is selected"
+    );
+    assert!(s.inspector().unwrap().rows.iter().any(|r| r.0 == "ROUTE"));
+    tap(&mut g, Key::N);
+    assert_eq!(
+        play(&mut g).sim.vehicles.len(),
+        2,
+        "N adds another bus on the route"
+    );
+    tap(&mut g, Key::Delete);
+    assert_eq!(play(&mut g).sim.vehicles.len(), 1, "Delete sells it");
+    // Frames draw with buses in them.
+    let mut canvas = Canvas::new(1280, 720);
+    g.update(0.5);
+    g.draw(&mut canvas);
+    assert!(g.frame().unwrap().dynamic.unwrap().vertices.len() > 8);
 }

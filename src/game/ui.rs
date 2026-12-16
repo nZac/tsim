@@ -4,14 +4,16 @@ use super::*;
 use crate::sim::clock::SPEEDS;
 
 /// Keyboard and mouse shortcuts listed by the help tooltip.
-pub(super) const SHORTCUTS: [(&str, &str); 14] = [
+pub(super) const SHORTCUTS: [(&str, &str); 16] = [
     ("WASD/ARROWS", "MOVE"),
     ("Q / E", "ROTATE"),
     ("R / F", "TILT"),
     ("+ / -", "ZOOM"),
     ("SCROLL", "ZOOM"),
     ("DRAG", "PAN"),
-    ("1 - 4", "TOOLS"),
+    ("1 - 5", "TOOLS"),
+    ("ENTER", "BUY BUS (ROUTE)"),
+    ("N / DEL", "ADD BUS / SELL"),
     ("RIGHT-CLICK", "CANCEL / PAN"),
     ("SPACE", "PAUSE TIME"),
     ("C", "FINANCES"),
@@ -92,6 +94,8 @@ impl Layout {
                 let gap = self.t(4);
                 (x + gap + i * (size + gap), y + gap, size, h - gap * 2)
             }
+            // Inspector buttons depend on the selection; see `Game::action_at`.
+            UiButton::Action(_) => (0, 0, 0, 0),
             UiButton::Debug | UiButton::Help => {
                 let (cx, cy) = self.center(b);
                 (
@@ -133,11 +137,26 @@ impl Layout {
     }
 
     /// The inspector panel, on the right under the top bar (left of the debug
-    /// drawer when that is open).
-    pub(super) fn inspector_rect(&self, debug_open: bool) -> Rect {
-        let w = self.t(210);
+    /// drawer when that is open), tall enough for `rows` lines and a row of buttons.
+    pub(super) fn inspector_rect(&self, debug_open: bool, rows: usize, actions: bool) -> Rect {
+        let w = self.t(220);
         let right = self.w as i32 - self.margin - if debug_open { self.drawer_width() } else { 0 };
-        (right - w, self.top_h() + self.margin, w, self.t(150))
+        let h = self.t(30 + rows as i32 * 13 + if actions { 28 } else { 12 });
+        (right - w, self.top_h() + self.margin, w, h)
+    }
+
+    /// The `i`th of `n` buttons along the bottom of the inspector.
+    pub(super) fn action_rect(&self, panel: Rect, i: usize, n: usize) -> Rect {
+        let pad = self.t(8);
+        let gap = self.t(4);
+        let h = self.t(16);
+        let w = (panel.2 - pad * 2 - gap * (n as i32 - 1)) / n as i32;
+        (
+            panel.0 + pad + i as i32 * (w + gap),
+            panel.1 + panel.3 - pad - h,
+            w,
+            h,
+        )
     }
 
     pub(super) fn drawer_width(&self) -> i32 {
@@ -325,8 +344,8 @@ impl Game {
         let (debug_open, help_open) = (s.debug_open || preview, s.help_open || preview);
         self.draw_labels(canvas, s, l);
         self.draw_popups(canvas, s, l);
-        if !preview && let Some(sel) = s.selected {
-            self.draw_inspector(canvas, s, l, sel, panel_alpha);
+        if !preview {
+            self.draw_inspector(canvas, s, l, panel_alpha);
         }
         self.draw_top_bar(canvas, s, l, panel_alpha);
         self.draw_toolbar(canvas, s, l, panel_alpha);
@@ -614,85 +633,6 @@ impl Game {
             );
             canvas.text_f(bx + l.t(10) + nw, ty, &count, scale, ACCENT);
         }
-    }
-
-    /// Details of the selected thing, top right.
-    pub(super) fn draw_inspector(
-        &self,
-        canvas: &mut Canvas,
-        s: &Session,
-        l: &Layout,
-        sel: Selection,
-        alpha: u8,
-    ) {
-        let (x, y, w, h) = l.inspector_rect(s.debug_open);
-        panel(canvas, l, (x, y, w, h), alpha);
-        let pad = l.t(8);
-        let (title, rows): (String, Vec<(String, String)>) = match sel {
-            Selection::Town(id) => {
-                let t = &s.sim.towns[id as usize];
-                let houses = s.sim.houses.iter().filter(|h| h.town == id).count();
-                (
-                    t.name.clone(),
-                    vec![
-                        ("TOWN".into(), String::new()),
-                        ("POPULATION".into(), t.population.to_string()),
-                        ("HOUSES".into(), houses.to_string()),
-                        ("BOARDED THIS MONTH".into(), t.boarded_month.to_string()),
-                        (
-                            "BOARDED LAST MONTH".into(),
-                            t.boarded_last_month.to_string(),
-                        ),
-                    ],
-                )
-            }
-            Selection::Station(id) => {
-                let Some(st) = s.sim.station(id) else {
-                    return;
-                };
-                let owner = s.sim.company(st.owner);
-                let last = match st.last_pickup {
-                    Some(d) => match s.sim.day() - d {
-                        0 => "TODAY".to_string(),
-                        1 => "YESTERDAY".to_string(),
-                        n => format!("{n} DAYS AGO"),
-                    },
-                    None => "NEVER".to_string(),
-                };
-                (
-                    st.name.clone(),
-                    vec![
-                        ("BUS STOP".into(), owner.name.clone()),
-                        ("WAITING".into(), st.waiting.to_string()),
-                        ("RATING".into(), format!("{}%", st.rating)),
-                        (
-                            "COVERS".into(),
-                            format!("{} PEOPLE", s.sim.catchment_population(st.tile)),
-                        ),
-                        ("LAST BUS".into(), last),
-                        (
-                            "BOARDED LAST MONTH".into(),
-                            st.boarded_last_month.to_string(),
-                        ),
-                        (
-                            "ARRIVED LAST MONTH".into(),
-                            st.delivered_last_month.to_string(),
-                        ),
-                    ],
-                )
-            }
-        };
-        canvas.text_f(x + pad, y + l.t(9), &title, l.text * 1.2, ACCENT);
-        let mut ry = y + l.t(28);
-        for (label, value) in rows {
-            canvas.text_f(x + pad, ry, &label, l.text, DIM);
-            let vw = font::text_width(&value, l.text) as i32;
-            canvas.text_f(x + w - pad - vw, ry, &value, l.text, TEXT);
-            ry += l.t(13);
-        }
-        let hint = "ESC TO CLOSE";
-        let hw = font::text_width(hint, l.text * 0.8) as i32;
-        canvas.text_f(x + w - pad - hw, y + h - l.t(12), hint, l.text * 0.8, DIM);
     }
 
     /// Money labels floating up from where it was spent or earned.

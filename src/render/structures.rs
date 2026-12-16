@@ -370,6 +370,107 @@ pub fn build_solids(world: &World, sim: &Sim) -> MeshBuf {
     buf
 }
 
+/// A box turned to `heading` (radians, atan2 of z and x) standing on `y0`.
+#[allow(clippy::too_many_arguments)]
+pub fn oriented_box(
+    buf: &mut MeshBuf,
+    c: [f32; 2],
+    heading: f32,
+    half_len: f32,
+    half_w: f32,
+    y0: f32,
+    y1: f32,
+    wall: u32,
+    roof: u32,
+) {
+    let (s, k) = heading.sin_cos();
+    let at = |l: f32, w: f32, y: f32| [c[0] + k * l - s * w, y, c[1] + s * l + k * w];
+    let (hl, hw) = (half_len, half_w);
+    let (w, r) = (rgb(wall), rgb(roof));
+    let dark = [w[0] * 0.8, w[1] * 0.8, w[2] * 0.8];
+    // Corners: front/back (l = +/-), right/left (w = +/-).
+    let (fr0, fl0, br0, bl0) = (
+        at(hl, hw, y0),
+        at(hl, -hw, y0),
+        at(-hl, hw, y0),
+        at(-hl, -hw, y0),
+    );
+    let (fr1, fl1, br1, bl1) = (
+        at(hl, hw, y1),
+        at(hl, -hw, y1),
+        at(-hl, hw, y1),
+        at(-hl, -hw, y1),
+    );
+    buf.quad([bl1, br1, fr1, fl1], r);
+    buf.quad([fl0, fr0, fr1, fl1], dark);
+    buf.quad([br0, bl0, bl1, br1], dark);
+    buf.quad([fr0, br0, br1, fr1], w);
+    buf.quad([bl0, fl0, fl1, bl1], w);
+}
+
+/// A bus at `pos` facing `heading`, in its company's colour.
+pub fn bus(
+    buf: &mut MeshBuf,
+    world: &World,
+    pos: [f32; 2],
+    heading: f32,
+    color: u32,
+    selected: bool,
+) {
+    let g = world.mesh_height(pos[0], pos[1]) + 0.03;
+    let (hl, hw) = (0.3, 0.12);
+    oriented_box(
+        buf,
+        pos,
+        heading,
+        hl,
+        hw,
+        g + 0.03,
+        g + 0.27,
+        color,
+        0xE6E6E6,
+    );
+    // A band of windows, just proud of the body.
+    oriented_box(
+        buf,
+        pos,
+        heading,
+        hl + 0.004,
+        hw + 0.004,
+        g + 0.16,
+        g + 0.24,
+        0x26303A,
+        0xE6E6E6,
+    );
+    // Wheels: dark blocks at the corners.
+    for l in [-0.19, 0.19] {
+        oriented_box(
+            buf,
+            [pos[0] + heading.cos() * l, pos[1] + heading.sin() * l],
+            heading,
+            0.05,
+            hw + 0.01,
+            g,
+            g + 0.07,
+            0x1A1A1A,
+            0x1A1A1A,
+        );
+    }
+    if selected {
+        oriented_box(
+            buf,
+            pos,
+            heading,
+            0.05,
+            0.05,
+            g + 0.4,
+            g + 0.5,
+            0xFFD24A,
+            0xFFD24A,
+        );
+    }
+}
+
 /// Translucent tile overlays (previews): each tile filled with its colour.
 pub fn build_overlay(world: &World, tiles: &[(Tile, u32)]) -> MeshBuf {
     let mut buf = MeshBuf::default();

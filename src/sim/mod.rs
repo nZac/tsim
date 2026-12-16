@@ -9,10 +9,12 @@ pub mod clock;
 pub mod command;
 pub mod company;
 pub mod economy;
+pub mod planner;
 pub mod rng;
 pub mod roads;
 pub mod stations;
 pub mod towns;
+pub mod vehicles;
 
 pub use calendar::Date;
 use company::{Category, Company, CompanyId};
@@ -22,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use stations::{Station, StationId};
 use std::sync::atomic::{AtomicU64, Ordering};
 use towns::{House, Town};
+use vehicles::{Vehicle, VehicleId};
 
 use crate::world::World;
 
@@ -30,6 +33,17 @@ static VERSIONS: AtomicU64 = AtomicU64::new(1);
 /// A number never handed out before, so renderers can tell any two states apart.
 fn next_version() -> u64 {
     VERSIONS.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Something that just happened, for the UI.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// A company was paid fares at a stop.
+    Income {
+        company: CompanyId,
+        tile: Tile,
+        amount: economy::Money,
+    },
 }
 
 /// One tick is one game hour.
@@ -51,6 +65,11 @@ pub struct Sim {
     house_grid: Vec<u32>,
     pub stations: Vec<Station>,
     pub next_station_id: StationId,
+    pub vehicles: Vec<Vehicle>,
+    pub next_vehicle_id: VehicleId,
+    /// Things that just happened, for the UI to show (drained by it; not saved).
+    #[serde(skip)]
+    pub events: Vec<Event>,
     rng: Rng,
     /// Changes whenever anything that is drawn as a structure (roads, buildings,
     /// stops) changes. Not saved: every state gets a fresh number.
@@ -74,6 +93,9 @@ impl Sim {
             house_grid: vec![0; (world.size * world.size) as usize],
             stations: Vec::new(),
             next_station_id: 1,
+            vehicles: Vec::new(),
+            next_vehicle_id: 1,
+            events: Vec::new(),
             rng: Rng::new(world.seed),
             version: next_version(),
         };
@@ -116,6 +138,7 @@ impl Sim {
     /// Advances the world by one tick.
     pub fn step(&mut self) {
         self.tick += 1;
+        self.vehicles_tick();
         if self.tick.is_multiple_of(TICKS_PER_DAY) {
             self.new_day();
         }
@@ -123,6 +146,7 @@ impl Sim {
 
     fn new_day(&mut self) {
         self.station_day();
+        self.vehicles_day();
         let date = self.date();
         if date.day == 1 {
             self.end_month();
@@ -149,6 +173,7 @@ impl Sim {
     }
 
     fn end_year(&mut self) {
+        self.vehicles_year();
         for c in &mut self.companies {
             c.ledger.end_year();
         }

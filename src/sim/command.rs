@@ -8,6 +8,7 @@ use super::company::{Category, CompanyId};
 use super::economy::*;
 use super::roads::{Dir, Owner, Tile};
 use super::stations::{START_RATING, Station, StationId, straight};
+use super::vehicles::VehicleId;
 use crate::world::World;
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +25,15 @@ pub enum Command {
     BuildStation { tile: Tile },
     /// Removes one of the company's stops.
     RemoveStation { station: StationId },
+    /// A new bus driving the stops in order, round and round.
+    BuyBus { route: Vec<StationId> },
+    /// Sells a bus for part of its price; passengers on board are lost.
+    SellBus { vehicle: VehicleId },
+    /// Gives a bus a new route; it heads for the new first stop.
+    SetRoute {
+        vehicle: VehicleId,
+        route: Vec<StationId>,
+    },
 }
 
 impl Command {
@@ -34,6 +44,9 @@ impl Command {
             | Command::RemoveRoad { .. }
             | Command::BuildStation { .. }
             | Command::RemoveStation { .. } => Category::Construction,
+            Command::BuyBus { .. } | Command::SellBus { .. } | Command::SetRoute { .. } => {
+                Category::Vehicles
+            }
         }
     }
 }
@@ -171,6 +184,23 @@ impl Sim {
                 Some(s) => Err(Refusal::at("NOT YOUR STOP", s.tile)),
                 None => Err(Refusal::new("NO SUCH STOP")),
             },
+            Command::BuyBus { route } => {
+                self.check_route(company, route).map_err(Refusal::new)?;
+                Ok(BUS_PRICE)
+            }
+            Command::SellBus { vehicle } => match self.vehicle(*vehicle) {
+                Some(v) if v.owner == company => Ok(-BUS_PRICE * BUS_RESALE_PCT / 100),
+                Some(_) => Err(Refusal::new("NOT YOUR BUS")),
+                None => Err(Refusal::new("NO SUCH BUS")),
+            },
+            Command::SetRoute { vehicle, route } => match self.vehicle(*vehicle) {
+                Some(v) if v.owner == company => {
+                    self.check_route(company, route).map_err(Refusal::new)?;
+                    Ok(0)
+                }
+                Some(_) => Err(Refusal::new("NOT YOUR BUS")),
+                None => Err(Refusal::new("NO SUCH BUS")),
+            },
         }
     }
 
@@ -224,6 +254,19 @@ impl Sim {
             }
             Command::RemoveStation { station } => {
                 self.stations.retain(|s| s.id != *station);
+            }
+            Command::BuyBus { route } => {
+                self.spawn_bus(company, route.clone());
+            }
+            Command::SellBus { vehicle } => {
+                self.vehicles.retain(|v| v.id != *vehicle);
+            }
+            Command::SetRoute { vehicle, route } => {
+                if let Some(v) = self.vehicles.iter_mut().find(|v| v.id == *vehicle) {
+                    v.route = route.clone();
+                    v.next = 0;
+                    v.state = super::vehicles::State::Lost(0); // re-plan next tick
+                }
             }
         }
         if cost != 0 {

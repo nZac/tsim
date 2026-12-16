@@ -176,18 +176,16 @@ impl Sim {
         }
     }
 
-    /// How many buses have this stop on their route.
-    pub fn vehicles_calling_at(&self, _id: StationId) -> usize {
-        0
-    }
-
-    /// Stops that a bus has called at.
+    /// Stops that at least one bus calls at.
     pub fn served_stations(&self) -> Vec<StationId> {
-        self.stations
+        let mut out: Vec<StationId> = self
+            .vehicles
             .iter()
-            .filter(|s| s.last_pickup.is_some())
-            .map(|s| s.id)
-            .collect()
+            .flat_map(|v| v.route.iter().copied())
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     pub(super) fn station_month(&mut self) {

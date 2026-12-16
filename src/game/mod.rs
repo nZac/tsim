@@ -16,11 +16,13 @@ use crate::world::{
 use std::collections::HashSet;
 
 mod input;
+mod inspector;
 #[cfg(test)]
 mod tests;
 mod tools;
 mod ui;
 
+use inspector::*;
 use tools::*;
 use ui::*;
 
@@ -54,6 +56,10 @@ pub enum Key {
     C,
     /// Number keys pick tools (1 is the first).
     Tool(usize),
+    /// Another bus on the selected bus's route.
+    N,
+    /// Sell / remove the selected thing.
+    Delete,
 }
 
 impl Key {
@@ -70,6 +76,8 @@ impl Key {
             "e" => Key::E,
             "plus" | "+" => Key::Plus,
             "minus" | "-" => Key::Minus,
+            "n" => Key::N,
+            "delete" => Key::Delete,
             n if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() => {
                 Key::Tool((n.as_bytes()[0] - b'0') as usize)
             }
@@ -104,6 +112,11 @@ struct Session {
     popups: Vec<Popup>,
     /// What the inspector panel shows.
     selected: Option<Selection>,
+    /// The point on the ground under the mouse (x, z), if any.
+    hover_point: Option<[f32; 2]>,
+    /// The camera follows this vehicle.
+    follow: Option<crate::sim::vehicles::VehicleId>,
+    preview_cache: std::cell::RefCell<Option<(u64, Option<Preview>)>>,
 }
 
 /// Something picked with the Inspect tool.
@@ -111,6 +124,7 @@ struct Session {
 enum Selection {
     Town(crate::sim::towns::TownId),
     Station(crate::sim::stations::StationId),
+    Vehicle(crate::sim::vehicles::VehicleId),
 }
 
 impl Session {
@@ -149,6 +163,9 @@ impl Session {
             tools: ToolState::new(),
             popups: Vec::new(),
             selected: None,
+            hover_point: None,
+            follow: None,
+            preview_cache: std::cell::RefCell::new(None),
         }
     }
 }
@@ -216,6 +233,8 @@ enum UiButton {
     Money,
     /// A tool on the toolbar.
     Tool(Tool),
+    /// A button in the inspector.
+    Action(Action),
 }
 
 pub struct Game {
@@ -319,6 +338,19 @@ impl Game {
             .map_err(|r| r.to_string())
     }
 
+    /// Dev: plans and builds a road between two tiles for the player.
+    pub fn dev_connect(&mut self, a: (u32, u32), b: (u32, u32)) -> Result<(), String> {
+        let Screen::Play(s) = &mut self.screen else {
+            return Err("no world open".into());
+        };
+        let path = s.sim.plan_road(&s.world, a, b).ok_or("no way through")?;
+        let cmd = crate::sim::command::Command::BuildRoad { path };
+        s.sim
+            .apply(&s.world, PLAYER, &cmd)
+            .map(|_| ())
+            .map_err(|r| r.to_string())
+    }
+
     /// Dev: prints the open world's towns.
     pub fn dev_list_towns(&self) {
         if let Some(s) = self.session() {
@@ -328,6 +360,14 @@ impl Game {
                     t.id, t.name, t.center.0, t.center.1, t.population
                 );
             }
+        }
+    }
+
+    /// Dev: selects a bus and has the camera follow it.
+    pub fn dev_follow(&mut self, id: u32) {
+        if let Screen::Play(s) = &mut self.screen {
+            s.selected = Some(Selection::Vehicle(id));
+            s.follow = Some(id);
         }
     }
 
@@ -404,8 +444,21 @@ impl Game {
             outline_width: self.settings.frac(4),
             overlay,
             ghost: None,
-            dynamic: None,
+            dynamic: Some(self.vehicle_mesh(s)),
         })
+    }
+
+    /// Every bus, where it is between the last tick and the next.
+    fn vehicle_mesh(&self, s: &Session) -> crate::render::structures::MeshBuf {
+        let mut buf = crate::render::structures::MeshBuf::default();
+        let alpha = s.clock.alpha();
+        for v in &s.sim.vehicles {
+            let (p, heading) = crate::sim::Sim::vehicle_pose(v, alpha);
+            let color = s.sim.company(v.owner).color;
+            let selected = s.selected == Some(Selection::Vehicle(v.id));
+            crate::render::structures::bus(&mut buf, &s.world, p, heading, color, selected);
+        }
+        buf
     }
 
     pub fn update(&mut self, dt: f32) {
@@ -458,16 +511,38 @@ impl Game {
             s.camera.focus_y += (ground - s.camera.focus_y) * (dt * 6.0).min(1.0);
 
             // Cast a ray through the cursor to find the tile under it.
-            s.hover = if mouse_in && s.paused.is_none() && view_w > 0.0 && view_h > 0.0 {
+            let hit = if mouse_in && s.paused.is_none() && view_w > 0.0 && view_h > 0.0 {
                 let ndc = (2.0 * mouse.0 / view_w - 1.0, 1.0 - 2.0 * mouse.1 / view_h);
                 let (origin, dir) = s.camera.ray(ndc.0, ndc.1, view_w / view_h);
                 let reach = s.camera.distance() * 3.0 + s.world.size as f32 * 1.5;
-                s.world
-                    .raycast(origin, dir, reach)
-                    .map(|p| s.world.tile_at(p[0], p[2]))
+                s.world.raycast(origin, dir, reach)
             } else {
                 None
             };
+            s.hover = hit.map(|p| s.world.tile_at(p[0], p[2]));
+            s.hover_point = hit.map(|p| [p[0], p[2]]);
+
+            // The camera rides along with a followed bus.
+            if let Some(id) = s.follow {
+                match s.sim.vehicle(id) {
+                    Some(v) => {
+                        let (p, _) = crate::sim::Sim::vehicle_pose(v, s.clock.alpha());
+                        (s.camera.x, s.camera.y) = (p[0], p[1]);
+                    }
+                    None => s.follow = None,
+                }
+            }
+            // Money earned floats up from the stop.
+            for e in s.sim.events.drain(..) {
+                match e {
+                    crate::sim::Event::Income {
+                        company,
+                        tile,
+                        amount,
+                    } if company == PLAYER => s.popups.push(Popup::money(tile, amount)),
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -531,8 +606,20 @@ impl Game {
                 (s.camera.focus_y * 8.0) as i32,
                 s.sim.version,
                 s.sim.day(),
+                s.follow,
             )
                 .hash(&mut h);
+            if let Some(Selection::Vehicle(id)) = s.selected
+                && let Some(v) = s.sim.vehicle(id)
+            {
+                (
+                    v.passengers(),
+                    v.next,
+                    format!("{:?}", v.state).len(),
+                    v.profit_this_year,
+                )
+                    .hash(&mut h);
+            }
             if let Some(p) = s.preview() {
                 (p.title, p.detail, p.ok).hash(&mut h);
                 ((self.mouse.0 / 4.0) as i32, (self.mouse.1 / 4.0) as i32).hash(&mut h);

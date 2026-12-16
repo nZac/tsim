@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::sim::command::{Command as SimCommand, Refusal};
-use crate::sim::economy::Money;
+use crate::sim::economy::{BUS_PRICE, Money};
 use crate::sim::roads::{Owner, Tile, l_path};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -11,17 +11,25 @@ pub(super) enum Tool {
     Inspect,
     Road,
     Stop,
+    Bus,
     Bulldoze,
 }
 
 impl Tool {
-    pub(super) const ALL: [Tool; 4] = [Tool::Inspect, Tool::Road, Tool::Stop, Tool::Bulldoze];
+    pub(super) const ALL: [Tool; 5] = [
+        Tool::Inspect,
+        Tool::Road,
+        Tool::Stop,
+        Tool::Bus,
+        Tool::Bulldoze,
+    ];
 
     pub(super) fn name(self) -> &'static str {
         match self {
             Tool::Inspect => "INSPECT",
             Tool::Road => "BUILD ROAD",
             Tool::Stop => "BUS STOP",
+            Tool::Bus => "NEW BUS",
             Tool::Bulldoze => "BULLDOZE",
         }
     }
@@ -31,6 +39,7 @@ impl Tool {
             Tool::Inspect => Icon::Pointer,
             Tool::Road => Icon::Road,
             Tool::Stop => Icon::Stop,
+            Tool::Bus => Icon::Bus,
             Tool::Bulldoze => Icon::Bulldoze,
         }
     }
@@ -46,6 +55,7 @@ impl Tool {
             Tool::Inspect => "CLICK TO SEE DETAILS, DRAG TO PAN",
             Tool::Road => "DRAG, OR CLICK POINT TO POINT. RIGHT-CLICK ENDS",
             Tool::Stop => "CLICK A STRAIGHT ROAD. THE SQUARE SHOWS WHO IT SERVES",
+            Tool::Bus => "CLICK YOUR STOPS IN ORDER, THEN ENTER (OR THE FIRST AGAIN)",
             Tool::Bulldoze => "CLICK A STOP, OR DRAG OVER YOUR ROADS",
         }
     }
@@ -59,6 +69,8 @@ pub(super) const DEMOLISH_TINT: u32 = 0xFF8A3D;
 pub(super) const NEUTRAL_TINT: u32 = 0xC8C8C8;
 pub(super) const CATCHMENT_TINT: u32 = 0x4F9DFF;
 pub(super) const COVERED_TINT: u32 = 0xB6E3FF;
+pub(super) const ROUTE_TINT: u32 = 0xFFD24A;
+pub(super) const LEG_TINT: u32 = 0xFFF0B0;
 
 #[derive(Clone, Debug)]
 pub(super) struct ToolState {
@@ -69,6 +81,8 @@ pub(super) struct ToolState {
     pub(super) pressed: Option<Tile>,
     /// The press began a new road chain (rather than continuing one).
     pub(super) began_chain: bool,
+    /// Bus tool: the stops picked so far, in order.
+    pub(super) route: Vec<crate::sim::stations::StationId>,
 }
 
 impl ToolState {
@@ -78,6 +92,7 @@ impl ToolState {
             anchor: None,
             pressed: None,
             began_chain: false,
+            route: Vec::new(),
         }
     }
 
@@ -89,9 +104,10 @@ impl ToolState {
     /// Backs out one step: an unfinished road, then the tool. False if there was
     /// nothing to back out of.
     pub(super) fn cancel(&mut self) -> bool {
-        if self.anchor.is_some() || self.pressed.is_some() {
+        if self.anchor.is_some() || self.pressed.is_some() || !self.route.is_empty() {
             self.anchor = None;
             self.pressed = None;
+            self.route.clear();
             true
         } else if self.tool != Tool::Inspect {
             self.select(Tool::Inspect);
@@ -127,8 +143,33 @@ fn price_line(cost: Money, cash: Money) -> (String, bool) {
 }
 
 impl Session {
-    /// The current tool's preview at the hovered tile, if any.
+    /// The current tool's preview at the hovered tile, if any. Cached, since it
+    /// may search for paths and is asked for several times a frame.
     pub(super) fn preview(&self) -> Option<Preview> {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (
+            self.tools.tool,
+            self.tools.anchor,
+            self.tools.pressed,
+            &self.tools.route,
+            self.hover,
+            self.sim.version,
+            self.sim.company(PLAYER).money,
+        )
+            .hash(&mut h);
+        let key = h.finish();
+        if let Some((k, p)) = &*self.preview_cache.borrow()
+            && *k == key
+        {
+            return p.clone();
+        }
+        let p = self.compute_preview();
+        *self.preview_cache.borrow_mut() = Some((key, p.clone()));
+        p
+    }
+
+    fn compute_preview(&self) -> Option<Preview> {
         let hover = self.hover?;
         let me = PLAYER;
         let cash = self.sim.company(me).money;
@@ -197,6 +238,7 @@ impl Session {
                     ok,
                 })
             }
+            Tool::Bus => Some(self.route_preview(hover)),
             Tool::Bulldoze => {
                 if self.tools.pressed.is_none_or(|p| p == hover)
                     && let Some(st) = self.sim.station_at(hover)
@@ -244,12 +286,139 @@ impl Session {
 
     /// Selects whatever is under the mouse for the inspector (or clears it).
     pub(super) fn select_at_hover(&mut self) {
+        if let Some(p) = self.hover_point {
+            let near = self
+                .sim
+                .vehicles
+                .iter()
+                .map(|v| (v.id, (v.pos[0] - p[0]).hypot(v.pos[1] - p[1])))
+                .filter(|&(_, d)| d < 0.6)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((id, _)) = near {
+                self.selected = Some(Selection::Vehicle(id));
+                return;
+            }
+        }
         self.selected = self.hover.and_then(|t| {
             if let Some(st) = self.sim.station_at(t) {
                 return Some(Selection::Station(st.id));
             }
             self.sim.town_at(t).map(Selection::Town)
         });
+    }
+
+    /// The bus tool: the route so far, the leg to the hovered stop, and the price.
+    fn route_preview(&self, hover: Tile) -> Preview {
+        let route = &self.tools.route;
+        let stop_tile = |id| self.sim.station(id).map(|s| s.tile);
+        let mut tiles: Vec<(Tile, u32)> = Vec::new();
+        let leg = |tiles: &mut Vec<(Tile, u32)>, a: Tile, b: Tile, tint: u32| -> bool {
+            match crate::sim::vehicles::find_path(&self.sim, a, b) {
+                Some(p) => {
+                    tiles.extend(p.into_iter().map(|t| (t, tint)));
+                    true
+                }
+                None => false,
+            }
+        };
+        for w in route.windows(2) {
+            if let (Some(a), Some(b)) = (stop_tile(w[0]), stop_tile(w[1])) {
+                leg(&mut tiles, a, b, LEG_TINT);
+            }
+        }
+        let names: Vec<String> = route
+            .iter()
+            .filter_map(|&id| self.sim.station(id).map(|s| s.name.clone()))
+            .collect();
+        let hovered = self.sim.station_at(hover);
+        let mut title = if names.is_empty() {
+            "NEW BUS: CLICK YOUR FIRST STOP".to_string()
+        } else {
+            format!("NEW BUS: {}", names.join(" > "))
+        };
+        let mut ok = true;
+        let mut detail = String::new();
+        match hovered {
+            Some(st) if st.owner != PLAYER => {
+                detail = "NOT YOUR STOP".into();
+                ok = false;
+            }
+            Some(st) => {
+                if let Some(last) = route.last().and_then(|&id| stop_tile(id))
+                    && last != st.tile
+                    && !leg(&mut tiles, last, st.tile, OK_TINT)
+                {
+                    detail = "NO ROAD TO THERE".into();
+                    ok = false;
+                    tiles.push((st.tile, BAD_TINT));
+                }
+                if route.len() >= 2 && route[0] == st.id {
+                    title = format!("{title} > (BACK TO START)");
+                } else if route.last() != Some(&st.id) {
+                    title = format!("{title} > {}", st.name);
+                }
+            }
+            None if route.is_empty() => {
+                detail = "POINT AT ONE OF YOUR STOPS".into();
+                ok = false;
+            }
+            None => {}
+        }
+        for &id in route {
+            if let Some(t) = stop_tile(id) {
+                tiles.push((t, ROUTE_TINT));
+            }
+        }
+        if detail.is_empty() {
+            let cash = self.sim.company(PLAYER).money;
+            if route.len() >= 2 {
+                let cmd = SimCommand::BuyBus {
+                    route: route.clone(),
+                };
+                match self.sim.quote(&self.world, PLAYER, &cmd) {
+                    Ok(cost) => {
+                        let (line, can) = price_line(cost, cash);
+                        detail = format!("{line}  ENTER TO BUY");
+                        ok = can;
+                    }
+                    Err(r) => {
+                        detail = r.to_string();
+                        ok = false;
+                    }
+                }
+            } else {
+                detail = format!("{} A BUS, TWO STOPS OR MORE", fmt_money(BUS_PRICE));
+            }
+        }
+        Preview {
+            tiles,
+            title,
+            detail,
+            ok,
+        }
+    }
+
+    /// Buys a bus for the route picked with the bus tool.
+    pub(super) fn finish_route(&mut self) -> Option<String> {
+        if self.tools.route.len() < 2 {
+            return Some("PICK AT LEAST TWO STOPS".into());
+        }
+        let route = std::mem::take(&mut self.tools.route);
+        let first = self.sim.station(route[0]).map(|s| s.tile);
+        match self
+            .sim
+            .apply(&self.world, PLAYER, &SimCommand::BuyBus { route })
+        {
+            Ok(cost) => {
+                if let Some(t) = first {
+                    self.popups.push(Popup::money(t, -cost));
+                }
+                let id = self.sim.vehicles.last().map(|v| v.id);
+                self.selected = id.map(Selection::Vehicle);
+                None
+            }
+            Err(r) => Some(r.to_string()),
+        }
     }
 
     /// Carries out a command for the player and reports the result.
@@ -298,6 +467,21 @@ impl Session {
                     Err(r) => Some(r.to_string()),
                 }
             }
+            Tool::Bus => match self.sim.station_at(t) {
+                None => Some("CLICK ONE OF YOUR STOPS".into()),
+                Some(st) if st.owner != PLAYER => Some("NOT YOUR STOP".into()),
+                Some(st) => {
+                    let id = st.id;
+                    if self.tools.route.len() >= 2 && self.tools.route[0] == id {
+                        self.finish_route()
+                    } else if self.tools.route.last() != Some(&id) {
+                        self.tools.route.push(id);
+                        None
+                    } else {
+                        None
+                    }
+                }
+            },
             Tool::Stop => match self.act(SimCommand::BuildStation { tile: t }) {
                 Ok(_) => None,
                 Err(r) => Some(r.to_string()),

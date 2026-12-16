@@ -95,6 +95,8 @@ fn map_key(code: KeyCode) -> Option<Key> {
         KeyCode::Digit3 | KeyCode::Numpad3 => Key::Tool(3),
         KeyCode::Digit4 | KeyCode::Numpad4 => Key::Tool(4),
         KeyCode::Digit5 | KeyCode::Numpad5 => Key::Tool(5),
+        KeyCode::KeyN => Key::N,
+        KeyCode::Delete => Key::Delete,
         _ => return None,
     })
 }
@@ -157,6 +159,8 @@ impl ApplicationHandler for App {
                         | Key::Period
                         | Key::C
                         | Key::Tool(_)
+                        | Key::N
+                        | Key::Delete
                 );
                 if event.repeat && discrete {
                     return;
@@ -223,25 +227,38 @@ fn main() {
             step("--water", world::DEFAULT_WATER_STEP),
         );
     }
-    // Dev shortcuts: `--cmd JSON` (repeatable) runs a sim command for the player;
-    // `--look X,Z,ZOOM` points the camera.
-    for (i, a) in args.iter().enumerate() {
-        if a == "--cmd"
-            && let Some(json) = args.get(i + 1)
-            && let Err(e) = game.dev_command(json)
-        {
-            eprintln!("--cmd {json}: {e}");
-        }
-    }
     if args.iter().any(|a| a == "--list-towns") {
         game.dev_list_towns();
         return;
     }
+    // Dev shortcuts, run in order: `--cmd JSON` runs a sim command for the
+    // player; `--connect X1,Z1,X2,Z2` plans and builds a road between two tiles.
+    for (i, a) in args.iter().enumerate() {
+        let Some(v) = args.get(i + 1) else { continue };
+        let result = match a.as_str() {
+            "--cmd" => game.dev_command(v),
+            "--connect" => {
+                let n: Vec<u32> = v.split(',').filter_map(|p| p.parse().ok()).collect();
+                match n[..] {
+                    [x1, z1, x2, z2] => game.dev_connect((x1, z1), (x2, z2)),
+                    _ => Err("expected X1,Z1,X2,Z2".into()),
+                }
+            }
+            _ => Ok(()),
+        };
+        if let Err(e) = result {
+            eprintln!("{a} {v}: {e}");
+        }
+    }
+    // `--look X,Z,ZOOM` points the camera.
     if let Some(look) = value("--look") {
         let v: Vec<f32> = look.split(',').filter_map(|p| p.parse().ok()).collect();
         if let [x, z, zoom] = v[..] {
             game.dev_look(x, z, zoom);
         }
+    }
+    if let Some(id) = value("--follow").and_then(|v| v.parse().ok()) {
+        game.dev_follow(id);
     }
     // Dev shortcut: `--press c,space` presses keys once the world is open (for screenshots).
     if let Some(keys) = value("--press") {

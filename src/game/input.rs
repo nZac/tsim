@@ -134,6 +134,17 @@ impl Game {
                             }
                         }
                     }
+                    Key::Enter if s.tools.tool == Tool::Bus => message = s.finish_route(),
+                    Key::N => {
+                        if matches!(s.selected, Some(Selection::Vehicle(_))) {
+                            message = s.do_action(Action::CloneBus);
+                        }
+                    }
+                    Key::Delete => match s.selected {
+                        Some(Selection::Vehicle(_)) => message = s.do_action(Action::SellBus),
+                        Some(Selection::Station(_)) => message = s.do_action(Action::RemoveStop),
+                        _ => {}
+                    },
                     Key::Tool(n) => {
                         if let Some(&t) = Tool::ALL.get(n.wrapping_sub(1)) {
                             s.tools.select(t);
@@ -219,6 +230,9 @@ impl Game {
             let r = l.radius as f32;
             dx * dx + dy * dy <= r * r
         });
+        if let Some(a) = self.action_at(s, &l, x, y) {
+            return Some(UiButton::Action(a));
+        }
         round.or_else(|| {
             (0..SPEEDS.len())
                 .map(UiButton::Speed)
@@ -243,7 +257,9 @@ impl Game {
         if s.finance_open && inside(l.finance_rect(), x, y) {
             return true;
         }
-        if s.selected.is_some() && inside(l.inspector_rect(s.debug_open), x, y) {
+        if let Some(r) = self.inspector_panel(s, &l)
+            && inside(r, x, y)
+        {
             return true;
         }
         if inside(l.toolbar_rect(), x, y) {
@@ -285,6 +301,11 @@ impl Game {
                     UiButton::Speed(i) => s.clock.set_speed(i),
                     UiButton::Money => s.finance_open = !s.finance_open,
                     UiButton::Tool(t) => s.tools.select(t),
+                    UiButton::Action(a) => {
+                        if let Some(msg) = s.do_action(a) {
+                            self.status = Some((msg, 3.0));
+                        }
+                    }
                 }
             }
             return;

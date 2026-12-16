@@ -1,0 +1,575 @@
+//! Buses: they drive their route of stops in a loop, along the road network,
+//! picking passengers up and dropping them off for fares.
+
+use super::Sim;
+use super::company::{Category, CompanyId};
+use super::economy::*;
+use super::roads::Tile;
+use super::stations::StationId;
+use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
+pub type VehicleId = u32;
+
+/// How far right of the road's centre line buses drive, in tiles.
+pub const LANE_OFFSET: f32 = 0.14;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum State {
+    /// On the way to `route[next]`.
+    Driving,
+    /// Standing at `route[next]` for this many more ticks.
+    Loading(u32),
+    /// No road leads to the next stop; tries again at this tick.
+    Lost(u64),
+}
+
+/// Passengers on board who got on at the same stop on the same day.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Load {
+    pub from: StationId,
+    pub count: u32,
+    pub day: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Vehicle {
+    pub id: VehicleId,
+    pub owner: CompanyId,
+    /// "BUS 3": numbered per company.
+    pub name: String,
+    /// Stops visited in order, then round again.
+    pub route: Vec<StationId>,
+    /// Index into `route` of the stop it is heading to or standing at.
+    pub next: usize,
+    pub state: State,
+    /// Position on the ground (x, z), and where it was a tick ago (to smooth drawing).
+    pub pos: [f32; 2],
+    pub prev: [f32; 2],
+    /// Direction of travel in radians (atan2 of z, x), now and a tick ago.
+    pub heading: f32,
+    pub prev_heading: f32,
+    /// Points still to drive through, nearest first; their tiles in `path`.
+    pub waypoints: Vec<[f32; 2]>,
+    pub path: Vec<Tile>,
+    pub cargo: Vec<Load>,
+    pub capacity: u32,
+    pub profit_this_year: Money,
+    pub profit_last_year: Money,
+    pub bought_day: u64,
+}
+
+impl Vehicle {
+    pub fn passengers(&self) -> u32 {
+        self.cargo.iter().map(|l| l.count).sum()
+    }
+
+    pub fn target(&self) -> StationId {
+        self.route[self.next % self.route.len()]
+    }
+}
+
+/// Shortest road path between two tiles (both ends included), over everyone's roads.
+pub fn find_path(sim: &Sim, from: Tile, to: Tile) -> Option<Vec<Tile>> {
+    if !sim.roads.has(from) || !sim.roads.has(to) {
+        return None;
+    }
+    if from == to {
+        return Some(vec![from]);
+    }
+    let h = |t: Tile| t.0.abs_diff(to.0) + t.1.abs_diff(to.1);
+    let mut open = BinaryHeap::new();
+    let mut came: HashMap<Tile, Tile> = HashMap::new();
+    let mut cost: HashMap<Tile, u32> = HashMap::new();
+    cost.insert(from, 0);
+    open.push(Reverse((h(from), 0u32, from)));
+    let mut expanded = 0;
+    while let Some(Reverse((_, g, t))) = open.pop() {
+        if t == to {
+            let mut path = vec![t];
+            let mut at = t;
+            while let Some(&p) = came.get(&at) {
+                path.push(p);
+                at = p;
+            }
+            path.reverse();
+            return Some(path);
+        }
+        if cost.get(&t).is_some_and(|&c| c < g) {
+            continue;
+        }
+        expanded += 1;
+        if expanded > 400_000 {
+            return None;
+        }
+        for n in sim.roads.neighbours(t) {
+            let ng = g + 1;
+            if cost.get(&n).is_none_or(|&c| ng < c) {
+                cost.insert(n, ng);
+                came.insert(n, t);
+                open.push(Reverse((ng + h(n), ng, n)));
+            }
+        }
+    }
+    None
+}
+
+/// The points a bus drives through along `path`: each tile's centre, moved into
+/// the right-hand lane (mitred at corners so turns are smooth).
+pub fn lane_points(path: &[Tile]) -> Vec<[f32; 2]> {
+    let dir = |a: Tile, b: Tile| [b.0 as f32 - a.0 as f32, b.1 as f32 - a.1 as f32];
+    let right = |d: [f32; 2]| [-d[1], d[0]];
+    let n = path.len();
+    (0..n)
+        .map(|i| {
+            let c = [path[i].0 as f32 + 0.5, path[i].1 as f32 + 0.5];
+            if n < 2 {
+                return c;
+            }
+            let din = if i > 0 {
+                dir(path[i - 1], path[i])
+            } else {
+                dir(path[0], path[1])
+            };
+            let dout = if i + 1 < n {
+                dir(path[i], path[i + 1])
+            } else {
+                din
+            };
+            let (a, b) = (right(din), right(dout));
+            let dot = a[0] * b[0] + a[1] * b[1];
+            let off = if dot < -0.5 {
+                b // a U-turn: take the new lane
+            } else {
+                let k = 1.0 / (1.0 + dot);
+                [(a[0] + b[0]) * k, (a[1] + b[1]) * k]
+            };
+            [c[0] + off[0] * LANE_OFFSET, c[1] + off[1] * LANE_OFFSET]
+        })
+        .collect()
+}
+
+impl Sim {
+    pub fn vehicle(&self, id: VehicleId) -> Option<&Vehicle> {
+        self.vehicles.iter().find(|v| v.id == id)
+    }
+
+    /// The tile a vehicle is on.
+    pub fn vehicle_tile(&self, v: &Vehicle) -> Tile {
+        let max = self.size as f32 - 1.0;
+        (
+            v.pos[0].clamp(0.0, max) as u32,
+            v.pos[1].clamp(0.0, max) as u32,
+        )
+    }
+
+    /// Checks a route: at least two stops, all the company's, each reachable
+    /// from the one before (and the first from the last).
+    pub fn check_route(&self, company: CompanyId, route: &[StationId]) -> Result<(), String> {
+        if route.len() < 2 {
+            return Err("A ROUTE NEEDS TWO STOPS".into());
+        }
+        let mut tiles = Vec::with_capacity(route.len());
+        for &id in route {
+            let s = self.station(id).ok_or("NO SUCH STOP")?;
+            if s.owner != company {
+                return Err(format!("{} IS NOT YOUR STOP", s.name));
+            }
+            tiles.push((s.tile, s.name.clone()));
+        }
+        for i in 0..tiles.len() {
+            let (a, b) = (&tiles[i], &tiles[(i + 1) % tiles.len()]);
+            if a.0 == b.0 {
+                return Err("THE SAME STOP TWICE IN A ROW".into());
+            }
+            if find_path(self, a.0, b.0).is_none() {
+                return Err(format!("NO ROAD FROM {} TO {}", a.1, b.1));
+            }
+        }
+        Ok(())
+    }
+
+    /// A new bus standing at the first stop of `route`, about to load.
+    pub(super) fn spawn_bus(&mut self, owner: CompanyId, route: Vec<StationId>) -> VehicleId {
+        let id = self.next_vehicle_id;
+        self.next_vehicle_id += 1;
+        let number = self.vehicles.iter().filter(|v| v.owner == owner).count() + 1;
+        let tile = self.station(route[0]).expect("checked").tile;
+        let p = [tile.0 as f32 + 0.5, tile.1 as f32 + 0.5];
+        self.vehicles.push(Vehicle {
+            id,
+            owner,
+            name: format!("BUS {number}"),
+            route,
+            next: 0,
+            state: State::Loading(BUS_DWELL),
+            pos: p,
+            prev: p,
+            heading: 0.0,
+            prev_heading: 0.0,
+            waypoints: Vec::new(),
+            path: Vec::new(),
+            cargo: Vec::new(),
+            capacity: BUS_CAPACITY,
+            profit_this_year: 0,
+            profit_last_year: 0,
+            bought_day: self.day(),
+        });
+        // Loading starts with the arrival bookkeeping (it is "at" its first stop).
+        let i = self.vehicles.len() - 1;
+        self.arrive(i);
+        id
+    }
+
+    pub fn vehicles_calling_at(&self, id: StationId) -> usize {
+        self.vehicles
+            .iter()
+            .filter(|v| v.route.contains(&id))
+            .count()
+    }
+
+    /// One tick for every vehicle.
+    pub(super) fn vehicles_tick(&mut self) {
+        for i in 0..self.vehicles.len() {
+            let v = &mut self.vehicles[i];
+            v.prev = v.pos;
+            v.prev_heading = v.heading;
+            match v.state {
+                State::Loading(0) => {
+                    v.next = (v.next + 1) % v.route.len();
+                    self.depart(i);
+                }
+                State::Loading(n) => self.vehicles[i].state = State::Loading(n - 1),
+                State::Lost(at) if self.tick >= at => self.depart(i),
+                State::Lost(_) => {}
+                State::Driving => self.drive(i),
+            }
+        }
+    }
+
+    /// Plans the way to the next stop and sets off (or gets lost).
+    fn depart(&mut self, i: usize) {
+        let v = &self.vehicles[i];
+        let from = self.vehicle_tile(v);
+        let target = self.station(v.target()).map(|s| s.tile);
+        let path = target.and_then(|to| find_path(self, from, to));
+        let v = &mut self.vehicles[i];
+        match path {
+            Some(path) => {
+                v.waypoints = lane_points(&path);
+                v.path = path;
+                v.state = State::Driving;
+            }
+            None => {
+                v.waypoints.clear();
+                v.path.clear();
+                v.state = State::Lost(self.tick + super::TICKS_PER_DAY);
+            }
+        }
+    }
+
+    fn drive(&mut self, i: usize) {
+        let mut budget = BUS_SPEED;
+        loop {
+            let v = &self.vehicles[i];
+            let Some(&wp) = v.waypoints.first() else {
+                self.arrive(i);
+                return;
+            };
+            // The road ahead was dug up: find another way.
+            if let Some(&t) = v.path.first()
+                && !self.roads.has(t)
+            {
+                self.depart(i);
+                return;
+            }
+            let v = &mut self.vehicles[i];
+            let d = [wp[0] - v.pos[0], wp[1] - v.pos[1]];
+            let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
+            if len > 1e-4 {
+                v.heading = d[1].atan2(d[0]);
+            }
+            if len > budget {
+                v.pos = [
+                    v.pos[0] + d[0] / len * budget,
+                    v.pos[1] + d[1] / len * budget,
+                ];
+                return;
+            }
+            v.pos = wp;
+            budget -= len;
+            v.waypoints.remove(0);
+            v.path.remove(0);
+        }
+    }
+
+    /// At a stop: passengers from elsewhere get off and pay; waiting ones get on.
+    fn arrive(&mut self, i: usize) {
+        let today = self.day();
+        let (owner, sid) = {
+            let v = &self.vehicles[i];
+            (v.owner, v.target())
+        };
+        let Some(st) = self.station(sid) else {
+            // The stop is gone: skip it.
+            let v = &mut self.vehicles[i];
+            v.next = (v.next + 1) % v.route.len();
+            v.state = State::Loading(0);
+            return;
+        };
+        let (here, accepts) = (st.tile, self.accepts(st));
+        let mut income = 0;
+        let mut delivered = 0;
+        if accepts {
+            let tiles: HashMap<StationId, Tile> =
+                self.stations.iter().map(|s| (s.id, s.tile)).collect();
+            let v = &mut self.vehicles[i];
+            v.cargo.retain(|l| {
+                if l.from == sid {
+                    return true;
+                }
+                let from = tiles.get(&l.from).copied().unwrap_or(here);
+                let dist = from.0.abs_diff(here.0) + from.1.abs_diff(here.1);
+                income += fare(dist, today - l.day) * l.count as Money;
+                delivered += l.count;
+                false
+            });
+            v.profit_this_year += income;
+        }
+        let room = {
+            let v = &self.vehicles[i];
+            v.capacity - v.passengers()
+        };
+        let st = self.station_mut(sid).expect("exists");
+        st.delivered_month += delivered;
+        let mut boarded = 0;
+        if st.owner == owner {
+            boarded = room.min(st.waiting);
+            st.waiting -= boarded;
+            st.boarded_month += boarded;
+            st.last_pickup = Some(today);
+        }
+        let town = st.town;
+        if let Some(t) = town {
+            self.towns[t as usize].boarded_month += boarded;
+        }
+        let v = &mut self.vehicles[i];
+        if boarded > 0 {
+            match v.cargo.iter_mut().find(|l| l.from == sid && l.day == today) {
+                Some(l) => l.count += boarded,
+                None => v.cargo.push(Load {
+                    from: sid,
+                    count: boarded,
+                    day: today,
+                }),
+            }
+        }
+        v.state = State::Loading(BUS_DWELL);
+        if income > 0 {
+            self.company_mut(owner).book(Category::Income, income);
+            self.events.push(super::Event::Income {
+                company: owner,
+                tile: here,
+                amount: income,
+            });
+        }
+    }
+
+    /// Daily running costs.
+    pub(super) fn vehicles_day(&mut self) {
+        let daily = BUS_RUNNING / 365;
+        for i in 0..self.vehicles.len() {
+            let owner = self.vehicles[i].owner;
+            self.vehicles[i].profit_this_year -= daily;
+            self.company_mut(owner).book(Category::Running, -daily);
+        }
+    }
+
+    pub(super) fn vehicles_year(&mut self) {
+        for v in &mut self.vehicles {
+            v.profit_last_year = std::mem::take(&mut v.profit_this_year);
+        }
+    }
+
+    /// Where a vehicle is drawn `alpha` of the way from its last tick to now.
+    pub fn vehicle_pose(v: &Vehicle, alpha: f32) -> ([f32; 2], f32) {
+        let p = [
+            v.prev[0] + (v.pos[0] - v.prev[0]) * alpha,
+            v.prev[1] + (v.pos[1] - v.prev[1]) * alpha,
+        ];
+        let mut d = v.heading - v.prev_heading;
+        while d > std::f32::consts::PI {
+            d -= std::f32::consts::TAU;
+        }
+        while d < -std::f32::consts::PI {
+            d += std::f32::consts::TAU;
+        }
+        (p, v.prev_heading + d * alpha)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::command::Command;
+    use crate::sim::company::PLAYER;
+    use crate::sim::roads::l_path;
+    use crate::world::World;
+
+    /// A flat world with a straight road between two stops far apart, away from towns.
+    fn line() -> (World, Sim, StationId, StationId) {
+        let w = World::flat(1, 77, 1);
+        let mut s = Sim::new(&w, 1);
+        // Clear the towns so the test controls everything (one is kept to own
+        // the houses added below).
+        s.towns.truncate(1);
+        s.houses.clear();
+        s.roads = crate::sim::roads::Roads::new(w.size);
+        s.after_load();
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuildRoad {
+                path: l_path((10, 10), (40, 10)),
+            },
+        )
+        .unwrap();
+        s.apply(&w, PLAYER, &Command::BuildStation { tile: (12, 10) })
+            .unwrap();
+        s.apply(&w, PLAYER, &Command::BuildStation { tile: (38, 10) })
+            .unwrap();
+        // People near both ends, so passengers are accepted there.
+        for t in [(12, 11), (38, 11)] {
+            s.add_house(crate::sim::towns::House {
+                tile: t,
+                town: 0,
+                population: 40,
+                style: 0,
+            });
+        }
+        let (a, b) = (s.stations[0].id, s.stations[1].id);
+        (w, s, a, b)
+    }
+
+    #[test]
+    fn paths_follow_roads() {
+        let (_, s, ..) = line();
+        let p = find_path(&s, (10, 10), (40, 10)).unwrap();
+        assert_eq!(p.len(), 31);
+        assert!(find_path(&s, (10, 10), (10, 11)).is_none(), "no road there");
+    }
+
+    #[test]
+    fn lanes_keep_right_and_turn_smoothly() {
+        let pts = lane_points(&l_path((0, 0), (2, 2)));
+        // Heading east along z = 0.5: the right-hand lane is south (+z).
+        assert!(pts[0][1] > 0.5);
+        // The corner point sits inside the turn.
+        assert!(pts[2][0] < 2.5 && pts[2][1] > 0.5);
+    }
+
+    #[test]
+    fn a_bus_carries_passengers_and_earns_fares() {
+        let (w, mut s, a, b) = line();
+        s.station_mut(a).unwrap().waiting = 20;
+        let cost = s
+            .apply(&w, PLAYER, &Command::BuyBus { route: vec![a, b] })
+            .unwrap();
+        assert_eq!(cost, BUS_PRICE);
+        assert_eq!(
+            s.vehicles[0].passengers(),
+            20,
+            "boards at once at its first stop"
+        );
+        assert_eq!(s.station(a).unwrap().waiting, 0);
+        let before = s.company(PLAYER).money;
+        // 26 tiles at 0.25 a tick is ~104 ticks; give it a few days.
+        for _ in 0..24 * 6 {
+            s.step();
+        }
+        let v = &s.vehicles[0];
+        assert!(v.pos[0] > 30.0 || v.next == 0, "moved: {:?}", v.pos);
+        let paid = s.company(PLAYER).ledger.this_year[Category::Income as usize];
+        assert!(paid > 0, "fares were paid");
+        assert!(s.company(PLAYER).money > before - 1000);
+        assert_eq!(s.station(b).unwrap().delivered_month, 20);
+    }
+
+    #[test]
+    fn routes_must_be_reachable_and_own() {
+        let (w, mut s, a, _) = line();
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuildRoad {
+                path: l_path((10, 20), (14, 20)),
+            },
+        )
+        .unwrap();
+        s.apply(&w, PLAYER, &Command::BuildStation { tile: (12, 20) })
+            .unwrap();
+        let island = s.stations[2].id;
+        let r = s.quote(
+            &w,
+            PLAYER,
+            &Command::BuyBus {
+                route: vec![a, island],
+            },
+        );
+        assert!(r.unwrap_err().reason.starts_with("NO ROAD FROM"));
+        let r = s.quote(
+            &w,
+            1,
+            &Command::BuyBus {
+                route: vec![a, island],
+            },
+        );
+        assert!(r.unwrap_err().reason.contains("NOT YOUR STOP"));
+    }
+
+    #[test]
+    fn digging_up_the_road_strands_the_bus_until_rebuilt() {
+        let (w, mut s, a, b) = line();
+        s.apply(&w, PLAYER, &Command::BuyBus { route: vec![a, b] })
+            .unwrap();
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::RemoveRoad {
+                tiles: vec![(25, 10)],
+            },
+        )
+        .unwrap();
+        for _ in 0..24 * 3 {
+            s.step();
+        }
+        assert!(matches!(s.vehicles[0].state, State::Lost(_)));
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuildRoad {
+                path: l_path((24, 10), (26, 10)),
+            },
+        )
+        .unwrap();
+        for _ in 0..24 * 6 {
+            s.step();
+        }
+        assert!(
+            s.station(b).unwrap().last_pickup.is_some(),
+            "got there in the end"
+        );
+    }
+
+    #[test]
+    fn selling_refunds_part_of_the_price() {
+        let (w, mut s, a, b) = line();
+        s.apply(&w, PLAYER, &Command::BuyBus { route: vec![a, b] })
+            .unwrap();
+        let id = s.vehicles[0].id;
+        let r = s.apply(&w, PLAYER, &Command::SellBus { vehicle: id });
+        assert_eq!(r, Ok(-BUS_PRICE * BUS_RESALE_PCT / 100));
+        assert!(s.vehicles.is_empty());
+    }
+}
