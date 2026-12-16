@@ -1,5 +1,6 @@
-//! A vehicle in the inspector: its load, profit and route, and buttons to
-//! follow, open its route, add another like it, or sell it.
+//! A vehicle in the inspector: its load, profit and route (with each stop's
+//! orders), and buttons to follow, open its route, move it to another route,
+//! add another like it, or sell it.
 
 use super::*;
 use crate::sim::command::Command as SimCommand;
@@ -32,16 +33,25 @@ pub(super) fn rows(s: &Session, id: VehicleId) -> Option<Inspector> {
         ("PROFIT LAST YEAR".into(), fmt_money(v.profit_last_year)),
         ("BOUGHT".into(), days_ago(sim.day(), v.bought_day)),
     ];
-    let route_name = sim.route(v.line).map(|r| r.name()).unwrap_or_default();
+    let route = sim.route(v.line);
+    let route_name = route.map(|r| r.name()).unwrap_or_default();
     for (i, &sid) in v.route.iter().enumerate() {
         let mark = if i == v.next % v.route.len() { ">" } else { "" };
+        // "Load until full" at this stop (if the route still matches).
+        let full = route
+            .filter(|r| r.stops.get(i) == Some(&sid))
+            .is_some_and(|r| r.order(i).wait_full);
         rows.push((
             if i == 0 {
                 route_name.clone()
             } else {
                 String::new()
             },
-            format!("{mark} {}", stop_name(sid)),
+            format!(
+                "{mark} {}{}",
+                stop_name(sid),
+                if full { " (FULL LOAD)" } else { "" }
+            ),
         ));
     }
     Some(Inspector {
@@ -52,6 +62,7 @@ pub(super) fn rows(s: &Session, id: VehicleId) -> Option<Inspector> {
                 Action::Follow,
                 Action::Timetable,
                 Action::CloneBus,
+                Action::MoveRoute,
                 Action::SellBus,
             ]
         } else {
@@ -92,6 +103,10 @@ pub(super) fn act(s: &mut Session, id: VehicleId, a: Action) -> Option<String> {
                 }
                 Err(r) => Some(r.to_string()),
             }
+        }
+        Action::MoveRoute => {
+            s.window = Some(pick_route(id));
+            None
         }
         Action::Timetable => {
             let line = s.sim.vehicle(id)?.line;

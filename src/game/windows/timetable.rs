@@ -168,19 +168,37 @@ impl Session {
             sy += row_h;
         }
         let max_stops = 8;
+        // Orders can be changed on a saved route with no unsaved edits, so
+        // each toggle means the stop it is next to.
+        let clean = !t.dirty(sim);
+        let fw = l.t(56);
+        let buttons_w = 3 * (bw + l.t(2)) + fw + l.t(2);
         for (i, &sid) in t.draft.iter().enumerate().take(max_stops) {
             let name = sim.station(sid).map_or("?".to_string(), |s| s.name.clone());
             sheet.items.push(Item::Row {
-                r: (rx, sy, rw - 3 * (bw + l.t(2)), row_h),
+                r: (rx, sy, rw - buttons_w, row_h),
                 click: None,
                 cells: vec![
                     cell(0, format!("{}", i + 1), DIM),
-                    cell(l.t(14), fit(&name, rw - l.t(90), l.text), TEXT),
+                    cell(l.t(14), fit(&name, rw - buttons_w - l.t(16), l.text), TEXT),
                 ],
                 selected: false,
             });
-            let bx = rx + rw - 3 * (bw + l.t(2));
             let by = sy + l.t(1);
+            let wait = route.filter(|_| clean).map(|r| r.order(i).wait_full);
+            let tone = match wait {
+                Some(true) => Tone::Active,
+                Some(false) => Tone::Normal,
+                None => Tone::Off,
+            };
+            sheet.button(
+                (rx + rw - buttons_w, by, fw, row_h - l.t(2)),
+                // Lit when on.
+                "FULL LOAD",
+                Click::WaitFull(i),
+                tone,
+            );
+            let bx = rx + rw - 3 * (bw + l.t(2));
             let small = |k: i32| (bx + k * (bw + l.t(2)), by, bw, row_h - l.t(2));
             let up = if i > 0 { Tone::Normal } else { Tone::Off };
             let down = if i + 1 < t.draft.len() {
@@ -403,6 +421,30 @@ fn click(s: &mut Session, c: Click) -> Option<String> {
                 }
                 Err(r) => return Some(r.to_string()),
             }
+        }
+        Click::WaitFull(i) => {
+            let t = tt?;
+            let route = t.route?;
+            if t.dirty(&s.sim) {
+                return Some("SAVE THE ROUTE FIRST".into());
+            }
+            let on = !s.sim.route(route)?.order(i).wait_full;
+            let cmd = SimCommand::SetWaitFull { route, stop: i, on };
+            if let Err(r) = s.act_player(cmd, None) {
+                return Some(r.to_string());
+            }
+            let name = s
+                .sim
+                .route(route)?
+                .stops
+                .get(i)
+                .and_then(|&id| s.sim.station(id));
+            let name = name.map_or("?".to_string(), |st| st.name.clone());
+            return Some(if on {
+                format!("VEHICLES WAIT TO FILL UP AT {name}")
+            } else {
+                format!("VEHICLES NO LONGER WAIT AT {name}")
+            });
         }
         Click::DeleteRoute => {
             let route = tt?.route?;

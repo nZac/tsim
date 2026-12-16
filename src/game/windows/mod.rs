@@ -18,6 +18,7 @@ use crate::sim::vehicles::VehicleId;
 mod assets;
 mod timetable;
 
+pub(super) use assets::pick_route;
 pub(super) use timetable::Timetable;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -91,7 +92,11 @@ impl WindowKind {
 /// An open window and its state.
 #[derive(Clone, Debug, PartialEq, Hash)]
 pub(super) enum Window {
-    Assets { scroll: usize },
+    /// `moving`: picking a new route for this vehicle.
+    Assets {
+        scroll: usize,
+        moving: Option<VehicleId>,
+    },
     Timetable(Timetable),
 }
 
@@ -105,7 +110,7 @@ impl Window {
 
     fn scroll_mut(&mut self) -> &mut usize {
         match self {
-            Window::Assets { scroll } => scroll,
+            Window::Assets { scroll, .. } => scroll,
             Window::Timetable(t) => &mut t.scroll,
         }
     }
@@ -129,6 +134,12 @@ pub(super) enum Click {
     BuyBus,
     BuyTruck(Cargo),
     DeleteRoute,
+    /// Turn "load until full" on or off at the route's `i`th stop.
+    WaitFull(usize),
+    /// Pick a new route for a vehicle; move it to this route; stop picking.
+    PickRoute(VehicleId),
+    MoveTo(RouteId),
+    CancelMove,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -440,9 +451,10 @@ pub(super) fn vehicle_status(sim: &crate::sim::Sim, v: &crate::sim::vehicles::Ve
     match v.state {
         State::Driving => format!("TO {stop}"),
         State::Loading(_) => format!("AT {stop}"),
+        // Where it waits shows in its route (and on the map).
         State::Waiting => match v.carries() {
-            Carries::Passengers => format!("WAITING FOR PASSENGERS AT {stop}"),
-            Carries::Cargo(c) => format!("WAITING FOR {} AT {stop}", c.name()),
+            Carries::Passengers => "WAITING FOR PASSENGERS".to_string(),
+            Carries::Cargo(c) => format!("WAITING FOR {}", c.name()),
         },
         State::Lost(_) => format!("NO ROAD TO {stop}"),
     }
