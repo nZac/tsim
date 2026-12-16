@@ -23,6 +23,13 @@ into the `3d` branch, where the user does integration testing.
   `docs/human/`).
 - Commit messages end with the co-author line from the session.
 
+## Status (2026-12-15)
+
+Wave 0 and Wave 1 (orders, economy, rail-core, cities, scale) are merged into
+`3d`. Wave 2 has not started. Open items: rebalance prices on the 6 m grid
+(rivals lose money early; the balance report shows $0.13-0.63M by 1958);
+Wave 2 questions are in `docs/ai/rail.md`.
+
 ## Wave 0: structure (gate; starts when current agents have merged)
 
 ### 0.1 Review (1 agent, read-only)
