@@ -15,6 +15,7 @@ pub mod grid;
 mod growth;
 pub mod industry;
 pub mod news;
+pub mod path;
 pub mod planner;
 mod rival;
 pub mod rng;

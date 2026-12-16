@@ -5,67 +5,59 @@
 use super::Sim;
 use super::roads::{Dir, Tile, step};
 use crate::world::World;
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use super::path::{Graph, astar, cap_for};
 
 /// Relative cost of a step onto a tile that already has road.
 const REUSE: u32 = 2;
 /// Relative cost of a step onto a tile that needs new road (plus slope).
 const NEW: u32 = 6;
 
+/// Open land as a search graph for a new road: steps onto existing road are
+/// cheap, steps onto buildable land cost more (and more on slopes), and
+/// anything unbuildable is not a node at all.
+pub struct RoadPlanGraph<'a> {
+    pub sim: &'a Sim,
+    pub world: &'a World,
+}
+
+impl RoadPlanGraph<'_> {
+    /// What stepping onto `t` costs, or `None` if no road can go there.
+    fn cost(&self, t: Tile) -> Option<u32> {
+        if self.sim.roads.has(t) {
+            return Some(REUSE);
+        }
+        self.sim.road_tile_cost(self.world, t).ok()?;
+        Some(NEW + (self.world.tile_slope(t.0, t.1) * 4.0) as u32)
+    }
+}
+
+impl Graph for RoadPlanGraph<'_> {
+    type Node = Tile;
+
+    fn edges(&self, t: Tile, out: &mut Vec<(Tile, u32)>) {
+        for d in Dir::ALL {
+            if let Some(n) = step(t, d, self.sim.size)
+                && let Some(c) = self.cost(n)
+            {
+                out.push((n, c));
+            }
+        }
+    }
+
+    /// Weighted: much faster, and the result is still a sensible road.
+    fn estimate(&self, t: Tile, goal: Tile) -> u32 {
+        (t.0.abs_diff(goal.0) + t.1.abs_diff(goal.1)) * REUSE * 2
+    }
+}
+
 impl Sim {
     /// Tiles for a road from `from` to `to` (both included), avoiding water,
     /// buildings and cliffs and preferring existing roads, or `None`.
     pub fn plan_road(&self, world: &World, from: Tile, to: Tile) -> Option<Vec<Tile>> {
-        let cost_of = |t: Tile| -> Option<u32> {
-            if self.roads.has(t) {
-                return Some(REUSE);
-            }
-            self.road_tile_cost(world, t).ok()?;
-            Some(NEW + (world.tile_slope(t.0, t.1) * 4.0) as u32)
-        };
-        cost_of(from)?;
-        cost_of(to)?;
-        // Weighted heuristic: much faster, and the result is still a sensible road.
-        let h = |t: Tile| (t.0.abs_diff(to.0) + t.1.abs_diff(to.1)) * REUSE * 2;
-        let mut open = BinaryHeap::new();
-        let mut came: HashMap<Tile, Tile> = HashMap::new();
-        let mut best: HashMap<Tile, u32> = HashMap::new();
-        best.insert(from, 0);
-        open.push(Reverse((h(from), 0u32, from)));
-        let mut expanded = 0u32;
-        while let Some(Reverse((_, g, t))) = open.pop() {
-            if t == to {
-                let mut path = vec![t];
-                let mut at = t;
-                while let Some(&p) = came.get(&at) {
-                    path.push(p);
-                    at = p;
-                }
-                path.reverse();
-                return Some(path);
-            }
-            if best.get(&t).is_some_and(|&b| b < g) {
-                continue;
-            }
-            expanded += 1;
-            if expanded > 300_000 {
-                return None;
-            }
-            for d in Dir::ALL {
-                let Some(n) = step(t, d, self.size) else {
-                    continue;
-                };
-                let Some(c) = cost_of(n) else { continue };
-                let ng = g + c;
-                if best.get(&n).is_none_or(|&b| ng < b) {
-                    best.insert(n, ng);
-                    came.insert(n, t);
-                    open.push(Reverse((ng + h(n), ng, n)));
-                }
-            }
-        }
-        None
+        let g = RoadPlanGraph { sim: self, world };
+        g.cost(from)?;
+        g.cost(to)?;
+        astar(&g, from, to, cap_for(self.size, 300_000))
     }
 }
 

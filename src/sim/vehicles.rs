@@ -8,8 +8,7 @@ use super::industry::Cargo;
 use super::roads::Tile;
 use super::stations::{StationId, StationKind};
 use serde::{Deserialize, Serialize};
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::HashMap;
 
 pub type VehicleId = u32;
 
@@ -174,49 +173,29 @@ impl Vehicle {
     }
 }
 
+/// The road network as a search graph: every road tile, joined to the road
+/// tiles it links to, one step each.
+pub struct RoadGraph<'a>(pub &'a super::roads::Roads);
+
+impl super::path::Graph for RoadGraph<'_> {
+    type Node = Tile;
+
+    fn edges(&self, t: Tile, out: &mut Vec<(Tile, u32)>) {
+        out.extend(self.0.neighbours(t).map(|n| (n, 1)));
+    }
+
+    fn estimate(&self, t: Tile, goal: Tile) -> u32 {
+        t.0.abs_diff(goal.0) + t.1.abs_diff(goal.1)
+    }
+}
+
 /// Shortest road path between two tiles (both ends included), over everyone's roads.
 pub fn find_path(sim: &Sim, from: Tile, to: Tile) -> Option<Vec<Tile>> {
     if !sim.roads.has(from) || !sim.roads.has(to) {
         return None;
     }
-    if from == to {
-        return Some(vec![from]);
-    }
-    let h = |t: Tile| t.0.abs_diff(to.0) + t.1.abs_diff(to.1);
-    let mut open = BinaryHeap::new();
-    let mut came: HashMap<Tile, Tile> = HashMap::new();
-    let mut cost: HashMap<Tile, u32> = HashMap::new();
-    cost.insert(from, 0);
-    open.push(Reverse((h(from), 0u32, from)));
-    let mut expanded = 0;
-    while let Some(Reverse((_, g, t))) = open.pop() {
-        if t == to {
-            let mut path = vec![t];
-            let mut at = t;
-            while let Some(&p) = came.get(&at) {
-                path.push(p);
-                at = p;
-            }
-            path.reverse();
-            return Some(path);
-        }
-        if cost.get(&t).is_some_and(|&c| c < g) {
-            continue;
-        }
-        expanded += 1;
-        if expanded > 400_000 {
-            return None;
-        }
-        for n in sim.roads.neighbours(t) {
-            let ng = g + 1;
-            if cost.get(&n).is_none_or(|&c| ng < c) {
-                cost.insert(n, ng);
-                came.insert(n, t);
-                open.push(Reverse((ng + h(n), ng, n)));
-            }
-        }
-    }
-    None
+    let cap = super::path::cap_for(sim.size, 400_000);
+    super::path::astar(&RoadGraph(&sim.roads), from, to, cap)
 }
 
 /// The points a bus drives through along `path`: each tile's centre, moved into
