@@ -248,3 +248,30 @@ fn new_world_screen_offers_flat_terrain() {
     assert_eq!(world.terrain, Terrain::Flat);
     assert_eq!(world.water_pct(), 0);
 }
+
+#[test]
+fn time_runs_pauses_and_speeds_up() {
+    let mut g = Game::new();
+    g.start_new_world();
+    let day = |g: &Game| g.session().unwrap().sim.day();
+    for _ in 0..120 {
+        g.update(1.0 / 60.0); // two seconds at 1x
+    }
+    assert_eq!(day(&g), 2, "one day per second");
+    tap(&mut g, Key::Space);
+    for _ in 0..120 {
+        g.update(1.0 / 60.0);
+    }
+    assert_eq!(day(&g), 2, "paused");
+    tap(&mut g, Key::Space);
+    tap(&mut g, Key::Period); // 2x
+    for _ in 0..60 {
+        g.update(1.0 / 60.0);
+    }
+    assert_eq!(day(&g), 4);
+    tap(&mut g, Key::Escape); // the pause menu stops time too
+    for _ in 0..60 {
+        g.update(1.0 / 60.0);
+    }
+    assert_eq!(day(&g), 4);
+}

@@ -2,6 +2,7 @@ mod game;
 mod render;
 mod save;
 mod settings;
+mod sim;
 mod ui;
 mod world;
 
@@ -91,6 +92,9 @@ fn map_key(code: KeyCode) -> Option<Key> {
         KeyCode::Escape => Key::Escape,
         KeyCode::Backspace => Key::Backspace,
         KeyCode::F5 => Key::Save,
+        KeyCode::Space => Key::Space,
+        KeyCode::Comma => Key::Comma,
+        KeyCode::Period => Key::Period,
         _ => return None,
     })
 }
@@ -141,8 +145,17 @@ impl ApplicationHandler for App {
                     self.game.key_up(key);
                     return;
                 }
-                let discrete =
-                    matches!(key, Key::Enter | Key::Escape | Key::Save | Key::Q | Key::E);
+                let discrete = matches!(
+                    key,
+                    Key::Enter
+                        | Key::Escape
+                        | Key::Save
+                        | Key::Q
+                        | Key::E
+                        | Key::Space
+                        | Key::Comma
+                        | Key::Period
+                );
                 if event.repeat && discrete {
                     return;
                 }

@@ -11,6 +11,7 @@ use std::rc::Rc;
 pub enum Icon {
     Bug,
     Help,
+    Pause,
 }
 
 impl Icon {
@@ -18,6 +19,7 @@ impl Icon {
         match self {
             Icon::Bug => include_str!("../../assets/icons/bug.svg"),
             Icon::Help => include_str!("../../assets/icons/circle-question-mark.svg"),
+            Icon::Pause => include_str!("../../assets/icons/pause.svg"),
         }
     }
 }
@@ -67,7 +69,7 @@ mod tests {
 
     #[test]
     fn icons_render_and_are_cached() {
-        for icon in [Icon::Bug, Icon::Help] {
+        for icon in [Icon::Bug, Icon::Help, Icon::Pause] {
             let m = mask(icon, 32);
             assert_eq!(m.coverage.len(), 32 * 32);
             let lit = m.coverage.iter().filter(|&&a| a > 0).count();

@@ -3,6 +3,8 @@
 use crate::render::camera::Camera;
 use crate::save::{self, SaveData, SaveEntry};
 use crate::settings::{self, FIELDS, Settings};
+use crate::sim::Sim;
+use crate::sim::clock::Clock;
 use crate::ui::font;
 use crate::ui::gfx::{Canvas, shade};
 use crate::ui::icons::Icon;
@@ -38,6 +40,12 @@ pub enum Key {
     Escape,
     Backspace,
     Save,
+    /// Pause or resume time.
+    Space,
+    /// Slower.
+    Comma,
+    /// Faster.
+    Period,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -50,6 +58,8 @@ pub enum Command {
 struct Session {
     world: World,
     camera: Camera,
+    sim: Sim,
+    clock: Clock,
     /// `Some(selection)` while the pause menu is open.
     paused: Option<usize>,
     /// The tile under the mouse cursor, if any.
@@ -66,14 +76,17 @@ impl Session {
         let mut camera = Camera::centered(world.size);
         camera.zoom = 0.4; // start far enough out to see the shape of the land
         (camera.x, camera.y) = world.land_near_centre();
-        Self::with_camera(world, camera)
+        let sim = Sim::new();
+        Self::with_camera(world, camera, sim)
     }
 
-    fn with_camera(world: World, mut camera: Camera) -> Self {
+    fn with_camera(world: World, mut camera: Camera, sim: Sim) -> Self {
         camera.focus_y = world.height_at(camera.x, camera.y).max(world.sea_level);
         Self {
             world,
             camera,
+            sim,
+            clock: Clock::default(),
             paused: None,
             hover: None,
             debug_open: false,
@@ -139,6 +152,8 @@ const SETTINGS_ROWS: usize = FIELDS.len() + 2;
 enum UiButton {
     Debug,
     Help,
+    /// A speed step in the top bar (0 is pause).
+    Speed(usize),
 }
 
 pub struct Game {
@@ -289,6 +304,9 @@ impl Game {
         if let Screen::Play(s) = &mut self.screen {
             s.camera.update(dt);
             if s.paused.is_none() {
+                for _ in 0..s.clock.advance(dt) {
+                    s.sim.step();
+                }
                 let h = |a: Key, b: Key| {
                     (self.held.contains(&a) || self.held.contains(&b)) as i32 as f32
                 };
@@ -360,6 +378,8 @@ impl Game {
                 s.hover,
                 s.debug_open,
                 s.help_open,
+                s.sim.day(),
+                s.clock.speed,
             )
                 .hash(&mut h),
         }

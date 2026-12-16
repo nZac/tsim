@@ -1,15 +1,18 @@
 //! Drawing: layout of the in-world UI, colours, menus and every `draw*` method.
 
 use super::*;
+use crate::sim::clock::SPEEDS;
 
 /// Keyboard and mouse shortcuts listed by the help tooltip.
-pub(super) const SHORTCUTS: [(&str, &str); 9] = [
+pub(super) const SHORTCUTS: [(&str, &str); 11] = [
     ("WASD/ARROWS", "MOVE"),
     ("Q / E", "ROTATE"),
     ("R / F", "TILT"),
     ("+ / -", "ZOOM"),
     ("SCROLL", "ZOOM"),
     ("DRAG", "PAN"),
+    ("SPACE", "PAUSE TIME"),
+    (", / .", "SLOWER / FASTER"),
     ("F5", "SAVE"),
     ("F11", "FULLSCREEN"),
     ("ESC", "MENU"),
@@ -20,6 +23,9 @@ pub(super) fn ui_scale(height: f32) -> usize {
 }
 
 pub(super) const HELP_TITLE: &str = "KEYBOARD SHORTCUTS";
+
+/// A screen rectangle: x, y, width, height in pixels.
+pub(super) type Rect = (i32, i32, i32, i32);
 
 /// Sizes and positions of the in-world UI, derived from the window and the settings.
 #[derive(Clone, Copy)]
@@ -56,8 +62,34 @@ impl Layout {
         let (r, m) = (self.radius, self.margin);
         let y = self.h as i32 - m - r;
         match b {
-            UiButton::Help => (m + r, y),
             UiButton::Debug => (self.w as i32 - m - r, y),
+            _ => (m + r, y), // Help; the only other round button
+        }
+    }
+
+    /// Height of the bar along the top of the screen.
+    pub(super) fn top_h(&self) -> i32 {
+        self.t(22)
+    }
+
+    /// Rectangles of the rectangular buttons (not the round corner ones).
+    pub(super) fn rect(&self, b: UiButton) -> Rect {
+        match b {
+            UiButton::Speed(i) => {
+                let w = self.t(24);
+                let n = SPEEDS.len() as i32;
+                let x = self.w as i32 - self.t(6) - (n - i as i32) * w;
+                (x, self.t(3), w - self.t(2), self.top_h() - self.t(6))
+            }
+            UiButton::Debug | UiButton::Help => {
+                let (cx, cy) = self.center(b);
+                (
+                    cx - self.radius,
+                    cy - self.radius,
+                    self.radius * 2,
+                    self.radius * 2,
+                )
+            }
         }
     }
 
@@ -242,6 +274,7 @@ impl Game {
         let u = l.ui as i32;
         let panel_alpha = (self.settings.frac(3) * 255.0) as u8;
         let (debug_open, help_open) = (s.debug_open || preview, s.help_open || preview);
+        self.draw_top_bar(canvas, s, l, panel_alpha);
         if debug_open {
             self.draw_drawer(canvas, s, l, panel_alpha);
         }
@@ -262,13 +295,12 @@ impl Game {
         } else {
             self.button_at(self.mouse.0, self.mouse.1)
         };
-        for b in [UiButton::Debug, UiButton::Help] {
+        for (b, open, icon) in [
+            (UiButton::Debug, debug_open, Icon::Bug),
+            (UiButton::Help, help_open, Icon::Help),
+        ] {
             let (cx, cy) = l.center(b);
             let r = l.radius;
-            let open = match b {
-                UiButton::Debug => debug_open,
-                UiButton::Help => help_open,
-            };
             // Translucent so the world shows through; firmer under the mouse.
             let base = self.settings.frac(2);
             let (fill_a, ring_a) = if hovered == Some(b) {
@@ -280,12 +312,61 @@ impl Game {
             canvas.fill_circle(cx, cy, r, if open { ACCENT } else { DIM }, byte(ring_a));
             canvas.fill_circle(cx, cy, r - u, shade(BACKGROUND, 1.8), byte(fill_a));
             let ink = if open { ACCENT } else { TEXT };
-            let icon = match b {
-                UiButton::Help => Icon::Help,
-                UiButton::Debug => Icon::Bug,
-            };
             let size = (r as f32 * 1.4).round() as usize;
             canvas.icon(cx - size as i32 / 2, cy - size as i32 / 2, icon, size, ink);
+        }
+    }
+
+    /// The bar along the top: money on the left, the date and speed buttons on the right.
+    pub(super) fn draw_top_bar(&self, canvas: &mut Canvas, s: &Session, l: &Layout, alpha: u8) {
+        let h = l.top_h();
+        canvas.fill_rect_alpha(0, 0, canvas.width as i32, h, BACKGROUND, alpha);
+        canvas.fill_rect(
+            0,
+            h - l.ui as i32,
+            canvas.width as i32,
+            l.ui as i32,
+            shade(ACCENT, 0.5),
+        );
+        let ty = (h - font::cap_height(l.text)) / 2;
+        let hovered = self.button_at(self.mouse.0, self.mouse.1);
+        for i in 0..SPEEDS.len() {
+            let b = UiButton::Speed(i);
+            let (x, y, w, bh) = l.rect(b);
+            let active = s.clock.speed == i;
+            let bg = if active {
+                shade(ACCENT, 0.45)
+            } else if hovered == Some(b) {
+                shade(BACKGROUND, 2.6)
+            } else {
+                shade(BACKGROUND, 1.7)
+            };
+            canvas.fill_rect(x, y, w, bh, bg);
+            let ink = if active { ACCENT } else { TEXT };
+            if i == 0 {
+                let size = (bh as f32 * 0.7) as usize;
+                canvas.icon(
+                    x + (w - size as i32) / 2,
+                    y + (bh - size as i32) / 2,
+                    Icon::Pause,
+                    size,
+                    ink,
+                );
+            } else {
+                let label = format!("{}X", SPEEDS[i]);
+                let tw = font::text_width(&label, l.text) as i32;
+                canvas.text_f(x + (w - tw) / 2, ty, &label, l.text, ink);
+            }
+        }
+        let date = s.sim.date().label();
+        let (first, ..) = l.rect(UiButton::Speed(0));
+        let dw = font::text_width(&date, l.text) as i32;
+        let color = if s.clock.paused() { DIM } else { TEXT };
+        canvas.text_f(first - l.t(10) - dw, ty, &date, l.text, color);
+        if s.clock.paused() {
+            let p = "PAUSED";
+            let pw = font::text_width(p, l.text) as i32;
+            canvas.text_f(first - l.t(20) - dw - pw, ty, p, l.text, ACCENT);
         }
     }
 
@@ -293,10 +374,11 @@ impl Game {
         let dw = l.drawer_width();
         let ch = canvas.height as i32;
         let x = canvas.width as i32 - dw;
-        canvas.fill_rect_alpha(x, 0, dw, ch, BACKGROUND, alpha);
-        canvas.fill_rect(x, 0, l.ui as i32 * 2, ch, ACCENT);
+        let top = l.top_h();
+        canvas.fill_rect_alpha(x, top, dw, ch - top, BACKGROUND, alpha);
+        canvas.fill_rect(x, top, l.ui as i32 * 2, ch - top, ACCENT);
         let pad = l.t(10);
-        canvas.text_f(x + pad, l.t(9), "DEBUG", l.text, ACCENT);
+        canvas.text_f(x + pad, top + l.t(9), "DEBUG", l.text, ACCENT);
         let tile = match s.hover {
             Some((tx, tz)) => {
                 let t = s.world.height_at(tx as f32 + 0.5, tz as f32 + 0.5);
@@ -314,6 +396,7 @@ impl Game {
         };
         let rows = [
             ("FPS", self.fps.to_string()),
+            ("TICK", s.sim.tick.to_string()),
             ("WORLD", s.world.id_string()),
             ("SEED", format!("{:016X}", s.world.seed)),
             ("SIZE", s.world.size_label().to_string()),
@@ -332,7 +415,7 @@ impl Game {
             ("TERRAIN", tile.1),
         ];
         let right = x + dw - pad;
-        let mut y = l.t(28);
+        let mut y = top + l.t(28);
         for (label, value) in rows {
             canvas.text_f(x + pad, y, label, l.text, DIM);
             let vw = font::text_width(&value, l.text) as i32;

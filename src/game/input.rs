@@ -1,6 +1,7 @@
 //! Keyboard and mouse handling.
 
 use super::*;
+use crate::sim::clock::SPEEDS;
 
 impl Game {
     pub fn key_up(&mut self, key: Key) {
@@ -95,8 +96,11 @@ impl Game {
                             match save::load(&entry.path) {
                                 Ok(d) => {
                                     message = Some(format!("Loaded world {}", d.world.id_string()));
-                                    next =
-                                        Some(Screen::Play(Session::with_camera(d.world, d.camera)));
+                                    next = Some(Screen::Play(Session::with_camera(
+                                        d.world,
+                                        d.camera,
+                                        crate::sim::Sim::new(),
+                                    )));
                                 }
                                 Err(e) => message = Some(format!("Load failed: {e}")),
                             }
@@ -127,6 +131,9 @@ impl Game {
                     Key::Plus => s.camera.zoom_by(1.25),
                     Key::Minus => s.camera.zoom_by(0.8),
                     Key::Save => message = Some(save_session(s)),
+                    Key::Space => s.clock.toggle_pause(),
+                    Key::Comma => s.clock.slower(),
+                    Key::Period => s.clock.faster(),
                     _ => {}
                 },
             },
@@ -184,11 +191,16 @@ impl Game {
             return None;
         }
         let l = Layout::new(self.view_w, self.view_h, &self.settings);
-        [UiButton::Debug, UiButton::Help].into_iter().find(|&b| {
+        let round = [UiButton::Debug, UiButton::Help].into_iter().find(|&b| {
             let (cx, cy) = l.center(b);
             let (dx, dy) = (x - cx as f32, y - cy as f32);
             let r = l.radius as f32;
             dx * dx + dy * dy <= r * r
+        });
+        round.or_else(|| {
+            (0..SPEEDS.len())
+                .map(UiButton::Speed)
+                .find(|&b| inside(l.rect(b), x, y))
         })
     }
 
@@ -198,7 +210,7 @@ impl Game {
             return false;
         };
         let l = Layout::new(self.view_w, self.view_h, &self.settings);
-        if self.button_at(x, y).is_some() {
+        if self.button_at(x, y).is_some() || y < l.top_h() as f32 {
             return true;
         }
         if s.debug_open && x >= self.view_w - l.drawer_width() as f32 {
@@ -222,11 +234,12 @@ impl Game {
         let (x, y) = self.mouse;
         if let Some(b) = self.button_at(x, y) {
             if let Screen::Play(s) = &mut self.screen {
-                let flag = match b {
-                    UiButton::Debug => &mut s.debug_open,
-                    UiButton::Help => &mut s.help_open,
-                };
-                *flag = !*flag;
+                match b {
+                    UiButton::Debug => s.debug_open = !s.debug_open,
+                    UiButton::Help => s.help_open = !s.help_open,
+                    UiButton::Speed(0) => s.clock.toggle_pause(),
+                    UiButton::Speed(i) => s.clock.set_speed(i),
+                }
             }
             return;
         }
@@ -243,6 +256,11 @@ impl Game {
             s.camera.zoom_by(1.1f32.powf(lines));
         }
     }
+}
+
+/// Whether a point is inside a rectangle `(x, y, w, h)`.
+pub(super) fn inside(r: Rect, x: f32, y: f32) -> bool {
+    x >= r.0 as f32 && x < (r.0 + r.2) as f32 && y >= r.1 as f32 && y < (r.1 + r.3) as f32
 }
 
 pub(super) fn nav(sel: &mut usize, len: usize, key: Key) {
