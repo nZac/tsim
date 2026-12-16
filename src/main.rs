@@ -95,6 +95,7 @@ fn map_key(code: KeyCode) -> Option<Key> {
         KeyCode::Space => Key::Space,
         KeyCode::Comma => Key::Comma,
         KeyCode::Period => Key::Period,
+        KeyCode::KeyC => Key::C,
         _ => return None,
     })
 }
@@ -155,6 +156,7 @@ impl ApplicationHandler for App {
                         | Key::Space
                         | Key::Comma
                         | Key::Period
+                        | Key::C
                 );
                 if event.repeat && discrete {
                     return;
@@ -215,6 +217,15 @@ fn main() {
             step("--size", world::DEFAULT_SIZE_STEP),
             step("--water", world::DEFAULT_WATER_STEP),
         );
+    }
+    // Dev shortcut: `--press c,space` presses keys once the world is open (for screenshots).
+    if let Some(keys) = value("--press") {
+        for name in keys.split(',') {
+            if let Some(k) = Key::from_name(name) {
+                game.key_down(k);
+                game.key_up(k);
+            }
+        }
     }
     let event_loop = EventLoop::new().expect("failed to create event loop");
     event_loop.set_control_flow(ControlFlow::Wait);

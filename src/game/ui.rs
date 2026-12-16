@@ -4,7 +4,7 @@ use super::*;
 use crate::sim::clock::SPEEDS;
 
 /// Keyboard and mouse shortcuts listed by the help tooltip.
-pub(super) const SHORTCUTS: [(&str, &str); 11] = [
+pub(super) const SHORTCUTS: [(&str, &str); 12] = [
     ("WASD/ARROWS", "MOVE"),
     ("Q / E", "ROTATE"),
     ("R / F", "TILT"),
@@ -12,6 +12,7 @@ pub(super) const SHORTCUTS: [(&str, &str); 11] = [
     ("SCROLL", "ZOOM"),
     ("DRAG", "PAN"),
     ("SPACE", "PAUSE TIME"),
+    ("C", "FINANCES"),
     (", / .", "SLOWER / FASTER"),
     ("F5", "SAVE"),
     ("F11", "FULLSCREEN"),
@@ -81,6 +82,7 @@ impl Layout {
                 let x = self.w as i32 - self.t(6) - (n - i as i32) * w;
                 (x, self.t(3), w - self.t(2), self.top_h() - self.t(6))
             }
+            UiButton::Money => (0, 0, self.t(200), self.top_h()),
             UiButton::Debug | UiButton::Help => {
                 let (cx, cy) = self.center(b);
                 (
@@ -91,6 +93,16 @@ impl Layout {
                 )
             }
         }
+    }
+
+    /// The finances panel, on the left under the top bar.
+    pub(super) fn finance_rect(&self) -> Rect {
+        (
+            self.margin,
+            self.top_h() + self.margin,
+            self.t(250),
+            self.t(232),
+        )
     }
 
     pub(super) fn drawer_width(&self) -> i32 {
@@ -125,6 +137,8 @@ pub(super) const BACKGROUND: u32 = 0x0B0F1A;
 pub(super) const TEXT: u32 = 0xE8ECF4;
 pub(super) const DIM: u32 = 0x8892A6;
 pub(super) const ACCENT: u32 = 0xE0B040;
+pub(super) const NEGATIVE: u32 = 0xF07060;
+pub(super) const POSITIVE: u32 = 0x70D090;
 
 impl Game {
     pub fn draw(&self, canvas: &mut Canvas) {
@@ -275,6 +289,9 @@ impl Game {
         let panel_alpha = (self.settings.frac(3) * 255.0) as u8;
         let (debug_open, help_open) = (s.debug_open || preview, s.help_open || preview);
         self.draw_top_bar(canvas, s, l, panel_alpha);
+        if s.finance_open {
+            self.draw_finances(canvas, s, l, panel_alpha);
+        }
         if debug_open {
             self.draw_drawer(canvas, s, l, panel_alpha);
         }
@@ -330,6 +347,17 @@ impl Game {
         );
         let ty = (h - font::cap_height(l.text)) / 2;
         let hovered = self.button_at(self.mouse.0, self.mouse.1);
+        let me = s.sim.company(PLAYER);
+        let (mx, _, mw, _) = l.rect(UiButton::Money);
+        if hovered == Some(UiButton::Money) || s.finance_open {
+            canvas.fill_rect(mx, 0, mw, h - l.ui as i32, shade(BACKGROUND, 2.2));
+        }
+        canvas.fill_rect(mx + l.t(6), l.t(6), l.t(4), h - l.t(12), me.color);
+        canvas.text_f(mx + l.t(14), ty, &me.name, l.text, DIM);
+        let cash = fmt_money(me.money);
+        let cash_x = mx + mw - l.t(8) - font::text_width(&cash, l.text) as i32;
+        let cash_color = if me.money < 0 { NEGATIVE } else { TEXT };
+        canvas.text_f(cash_x, ty, &cash, l.text, cash_color);
         for i in 0..SPEEDS.len() {
             let b = UiButton::Speed(i);
             let (x, y, w, bh) = l.rect(b);
@@ -367,6 +395,104 @@ impl Game {
             let p = "PAUSED";
             let pw = font::text_width(p, l.text) as i32;
             canvas.text_f(first - l.t(20) - dw - pw, ty, p, l.text, ACCENT);
+        }
+    }
+
+    /// The company's books: this year and last by category, cash, and a chart of
+    /// monthly profit.
+    pub(super) fn draw_finances(&self, canvas: &mut Canvas, s: &Session, l: &Layout, alpha: u8) {
+        let me = s.sim.company(PLAYER);
+        let (x, y, w, h) = l.finance_rect();
+        panel(canvas, l, (x, y, w, h), alpha);
+        let pad = l.t(8);
+        canvas.text_f(x + pad, y + l.t(9), "FINANCES", l.text, ACCENT);
+        let hint = "C TO CLOSE";
+        let hw = font::text_width(hint, l.text) as i32;
+        canvas.text_f(x + w - pad - hw, y + l.t(9), hint, l.text, DIM);
+        let year = s.sim.date().year;
+        let (c1, c2) = (x + w - pad - l.t(78), x + w - pad);
+        let right = |canvas: &mut Canvas, rx: i32, ry: i32, t: &str, color: u32| {
+            let tw = font::text_width(t, l.text) as i32;
+            canvas.text_f(rx - tw, ry, t, l.text, color);
+        };
+        let mut ry = y + l.t(28);
+        right(canvas, c1, ry, &year.to_string(), DIM);
+        right(canvas, c2, ry, &(year - 1).to_string(), DIM);
+        ry += l.t(14);
+        let money_color = |v: i64| match v {
+            0 => DIM,
+            v if v < 0 => NEGATIVE,
+            _ => POSITIVE,
+        };
+        for cat in crate::sim::company::Category::ALL {
+            let (now, last) = (
+                me.ledger.this_year[cat as usize],
+                me.ledger.last_year[cat as usize],
+            );
+            canvas.text_f(x + pad, ry, cat.label(), l.text, TEXT);
+            right(canvas, c1, ry, &fmt_money(now), money_color(now));
+            right(canvas, c2, ry, &fmt_money(last), money_color(last));
+            ry += l.t(13);
+        }
+        canvas.fill_rect(
+            x + pad,
+            ry - l.t(3),
+            w - pad * 2,
+            l.ui as i32,
+            shade(DIM, 0.6),
+        );
+        ry += l.t(2);
+        let (now, last) = (me.ledger.year_total(false), me.ledger.year_total(true));
+        canvas.text_f(x + pad, ry, "PROFIT", l.text, ACCENT);
+        right(canvas, c1, ry, &fmt_money(now), money_color(now));
+        right(canvas, c2, ry, &fmt_money(last), money_color(last));
+        ry += l.t(18);
+        canvas.text_f(x + pad, ry, "CASH", l.text, ACCENT);
+        right(
+            canvas,
+            c2,
+            ry,
+            &fmt_money(me.money),
+            if me.money < 0 { NEGATIVE } else { TEXT },
+        );
+        ry += l.t(20);
+
+        // Monthly profit, oldest on the left; this month (so far) last.
+        canvas.text_f(x + pad, ry, "PROFIT BY MONTH", l.text, DIM);
+        ry += l.t(12);
+        let months: Vec<i64> = me
+            .ledger
+            .months
+            .iter()
+            .copied()
+            .chain([me.ledger.this_month])
+            .collect();
+        let chart_h = y + h - pad - ry;
+        let mid = ry + chart_h / 2;
+        canvas.fill_rect(x + pad, mid, w - pad * 2, 1, shade(DIM, 0.6));
+        let peak = months.iter().map(|v| v.abs()).max().unwrap_or(0).max(1);
+        let n = crate::sim::company::HISTORY_MONTHS as i32 + 1;
+        let bw = (w - pad * 2) / n;
+        for (i, &v) in months.iter().enumerate() {
+            let bh = ((v.abs() as f64 / peak as f64) * (chart_h / 2) as f64) as i32;
+            let bx = x + pad + (n - months.len() as i32 + i as i32) * bw;
+            let (by, color) = if v >= 0 {
+                (mid - bh, POSITIVE)
+            } else {
+                (mid, NEGATIVE)
+            };
+            canvas.fill_rect(bx, by, (bw - 1).max(1), bh.max(1), color);
+        }
+        if peak > 1 {
+            let peak_label = fmt_money_short(peak);
+            let pw = font::text_width(&peak_label, l.text * 0.8) as i32;
+            canvas.text_f(
+                x + w - pad - pw,
+                ry - l.t(12),
+                &peak_label,
+                l.text * 0.8,
+                DIM,
+            );
         }
     }
 
@@ -423,6 +549,12 @@ impl Game {
             y += l.t(13);
         }
     }
+}
+
+/// A panel background with an accent strip along its top.
+pub(super) fn panel(canvas: &mut Canvas, l: &Layout, r: Rect, alpha: u8) {
+    canvas.fill_rect_alpha(r.0, r.1, r.2, r.3, BACKGROUND, alpha);
+    canvas.fill_rect(r.0, r.1, r.2, l.ui as i32 * 2, ACCENT);
 }
 
 pub(super) fn menu(canvas: &mut Canvas, items: &[&str], sel: usize, y0: i32, ui: usize) {

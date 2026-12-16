@@ -97,9 +97,7 @@ impl Game {
                                 Ok(d) => {
                                     message = Some(format!("Loaded world {}", d.world.id_string()));
                                     next = Some(Screen::Play(Session::with_camera(
-                                        d.world,
-                                        d.camera,
-                                        crate::sim::Sim::new(),
+                                        d.world, d.camera, d.sim,
                                     )));
                                 }
                                 Err(e) => message = Some(format!("Load failed: {e}")),
@@ -134,6 +132,7 @@ impl Game {
                     Key::Space => s.clock.toggle_pause(),
                     Key::Comma => s.clock.slower(),
                     Key::Period => s.clock.faster(),
+                    Key::C => s.finance_open = !s.finance_open,
                     _ => {}
                 },
             },
@@ -200,6 +199,7 @@ impl Game {
         round.or_else(|| {
             (0..SPEEDS.len())
                 .map(UiButton::Speed)
+                .chain([UiButton::Money])
                 .find(|&b| inside(l.rect(b), x, y))
         })
     }
@@ -214,6 +214,9 @@ impl Game {
             return true;
         }
         if s.debug_open && x >= self.view_w - l.drawer_width() as f32 {
+            return true;
+        }
+        if s.finance_open && inside(l.finance_rect(), x, y) {
             return true;
         }
         if s.help_open {
@@ -239,6 +242,7 @@ impl Game {
                     UiButton::Help => s.help_open = !s.help_open,
                     UiButton::Speed(0) => s.clock.toggle_pause(),
                     UiButton::Speed(i) => s.clock.set_speed(i),
+                    UiButton::Money => s.finance_open = !s.finance_open,
                 }
             }
             return;

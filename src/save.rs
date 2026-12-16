@@ -1,16 +1,19 @@
 //! Saving and loading worlds as simple `key=value` text files.
 
 use crate::render::camera::Camera;
+use crate::sim::Sim;
 use crate::world::{Terrain, World};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 pub struct SaveData {
     pub world: World,
     pub camera: Camera,
+    /// Everything that happened in the world (version 5 and later).
+    pub sim: Sim,
 }
 
 pub struct SaveEntry {
@@ -36,8 +39,9 @@ pub fn dir() -> PathBuf {
 }
 
 pub fn encode(data: &SaveData) -> String {
+    let sim = serde_json::to_string(&data.sim).expect("sim state serializes");
     format!(
-        "version={VERSION}\nid={}\nseed={}\nsize_step={}\nwater_step={}\nterrain={}\ncam_x={}\ncam_y={}\nzoom={}\nrot={}\npitch={}\n",
+        "version={VERSION}\nid={}\nseed={}\nsize_step={}\nwater_step={}\nterrain={}\ncam_x={}\ncam_y={}\nzoom={}\nrot={}\npitch={}\nsim={sim}\n",
         data.world.id,
         data.world.seed,
         data.world.size_step,
@@ -105,7 +109,12 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
     }
     camera.angle = camera.target_angle();
     camera.clamp_to(world.size);
-    Ok(SaveData { world, camera })
+    // Saves before version 5 hold no simulation: start a fresh one.
+    let sim = match get("sim") {
+        Ok(json) => serde_json::from_str(json).map_err(|e| format!("bad sim state: {e}"))?,
+        Err(_) => Sim::new(0),
+    };
+    Ok(SaveData { world, camera, sim })
 }
 
 pub fn save(data: &SaveData) -> io::Result<PathBuf> {
@@ -159,9 +168,13 @@ mod tests {
         camera.zoom = 2.0;
         camera.rot_steps = -1; // saved as 3
         camera.pitch = 1.0;
+        let mut sim = Sim::new(1);
+        sim.tick = 12345;
+        sim.company_mut(1).money = 77;
         let text = encode(&SaveData {
             world: world.clone(),
             camera,
+            sim,
         });
         let back = decode(&text).unwrap();
         assert_eq!(back.world.id, 0xDEADBEEF);
@@ -179,6 +192,9 @@ mod tests {
         assert_eq!(back.camera.zoom, 2.0);
         assert_eq!(back.camera.rot_steps, 3);
         assert_eq!(back.camera.pitch, 1.0);
+        assert_eq!(back.sim.tick, 12345);
+        assert_eq!(back.sim.companies.len(), 2);
+        assert_eq!(back.sim.company(1).money, 77);
     }
 
     #[test]
@@ -203,13 +219,16 @@ mod tests {
         let text = encode(&SaveData {
             camera: Camera::centered(world.size),
             world,
+            sim: Sim::new(0),
         });
         let back = decode(&text).unwrap();
         assert_eq!(back.world.terrain, Terrain::Flat);
         assert_eq!(back.world.size_step, 1);
         let old =
             "version=3\nid=7\nseed=9\nsize_step=0\nwater_step=1\ncam_x=1\ncam_y=2\nzoom=1\nrot=0\n";
-        assert_eq!(decode(old).unwrap().world.terrain, Terrain::Generated);
+        let old = decode(old).unwrap();
+        assert_eq!(old.world.terrain, Terrain::Generated);
+        assert_eq!(old.sim.companies.len(), 1, "old saves get a fresh company");
     }
 
     #[test]

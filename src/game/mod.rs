@@ -5,6 +5,8 @@ use crate::save::{self, SaveData, SaveEntry};
 use crate::settings::{self, FIELDS, Settings};
 use crate::sim::Sim;
 use crate::sim::clock::Clock;
+use crate::sim::company::PLAYER;
+use crate::sim::economy::{fmt_money, fmt_money_short};
 use crate::ui::font;
 use crate::ui::gfx::{Canvas, shade};
 use crate::ui::icons::Icon;
@@ -46,6 +48,27 @@ pub enum Key {
     Comma,
     /// Faster.
     Period,
+    /// Company finances.
+    C,
+}
+
+impl Key {
+    /// A key by a short name, for the `--press` dev flag.
+    pub fn from_name(name: &str) -> Option<Key> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "c" => Key::C,
+            "space" => Key::Space,
+            "period" | "." => Key::Period,
+            "comma" | "," => Key::Comma,
+            "esc" | "escape" => Key::Escape,
+            "enter" => Key::Enter,
+            "q" => Key::Q,
+            "e" => Key::E,
+            "plus" | "+" => Key::Plus,
+            "minus" | "-" => Key::Minus,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -68,6 +91,8 @@ struct Session {
     debug_open: bool,
     /// The keyboard-shortcuts tooltip is open.
     help_open: bool,
+    /// The finances panel is open.
+    finance_open: bool,
 }
 
 impl Session {
@@ -76,7 +101,7 @@ impl Session {
         let mut camera = Camera::centered(world.size);
         camera.zoom = 0.4; // start far enough out to see the shape of the land
         (camera.x, camera.y) = world.land_near_centre();
-        let sim = Sim::new();
+        let sim = Sim::new(0);
         Self::with_camera(world, camera, sim)
     }
 
@@ -91,6 +116,7 @@ impl Session {
             hover: None,
             debug_open: false,
             help_open: false,
+            finance_open: false,
         }
     }
 }
@@ -154,6 +180,8 @@ enum UiButton {
     Help,
     /// A speed step in the top bar (0 is pause).
     Speed(usize),
+    /// The company's money in the top bar; opens the finances.
+    Money,
 }
 
 pub struct Game {
@@ -378,14 +406,21 @@ impl Game {
                 s.hover,
                 s.debug_open,
                 s.help_open,
-                s.sim.day(),
-                s.clock.speed,
             )
                 .hash(&mut h),
         }
         self.status.as_ref().map(|(m, _)| m).hash(&mut h);
         self.fps.hash(&mut h);
         self.settings.hash(&mut h);
+        if let Some(s) = self.session() {
+            (
+                s.sim.day(),
+                s.clock.speed,
+                s.finance_open,
+                s.sim.company(PLAYER).money,
+            )
+                .hash(&mut h);
+        }
         if let Screen::Play(s) = &self.screen {
             self.button_at(self.mouse.0, self.mouse.1).hash(&mut h);
             if s.debug_open {
@@ -400,6 +435,7 @@ fn save_session(s: &Session) -> String {
     let data = SaveData {
         world: s.world.clone(),
         camera: s.camera.clone(),
+        sim: s.sim.clone(),
     };
     match save::save(&data) {
         Ok(_) => format!("Saved world {}", s.world.id_string()),
