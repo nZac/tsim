@@ -214,7 +214,7 @@ trains add `RailState::reversed` at dead ends/terminals when routing.
 Commands: `PlaceSignal { tile, heading, kind }` (re-placing the other kind
 replaces it), `RemoveSignal { tile, heading }`; prices `Price::Signal(kind)`
 and `Price::SignalRemove` ($1,500 block, $3,000 path, $300 to remove).
-Not built yet: a signal tool and rendering.
+The signal tool and drawing are in "UI" below.
 
 ## Stations (Wave 2 `rail-stations`)
 
@@ -388,8 +388,9 @@ board and `capacity` is the whole consist.
   Route and track changes under a train: `Train::check` on each change of
   `versions.rail`; a planned path that is gone is replanned, but track missing
   under the body or the reserved tiles **wrecks** the train (removed, news
-  line, tiles released). The track remover does not refuse that yet; a
-  `TRAIN IN THE WAY` refusal in `quote_remove_track` would be kinder.
+  line, tiles released). Lifting track is refused with `TRAIN IN THE WAY` while
+  any train holds the tile (`quote_remove_track`), so a wreck can only come from
+  outside the commands.
 - **Reservation and signals** (`reserve_ahead`). Tiles are reserved with
   `needed` / `try_reserve_with` from the tile the nose is in. The train asks for
   the whole path to its stop; if that fails it takes the longest prefix ending
@@ -443,7 +444,37 @@ Sim::running_cost(&Vehicle), Sim::vehicle_value(&Vehicle)
 Routes on rail stations use the ordinary route commands (`CreateRoute`,
 `EditRoute`, `SetWaitFull`). Wagons need a route whose stops get and take that
 cargo (`Sim::route_cargoes`). Not built: a depot (trains appear at the first
-station), a signal tool and signal drawing, timetables.
+station), timetables.
+
+## UI (Wave 2 `rail-ui`)
+
+- **Buy a train** (Timetable window, `windows/timetable.rs`): a route of rail
+  stations shows `BUY A TRAIN...`, which turns the right side into the consist
+  builder (`Timetable::consist`): the locomotive, each car (X removes it), `+ COACH`
+  and one `+ <CARGO>` per cargo the route's stops get and take
+  (`Sim::route_cargoes`), size, top speed, capacity, yearly running cost. The
+  bar shows `Sim::quote` for `Command::BuyTrain` (price against cash, or the
+  refusal, e.g. no platform fits) and `BUY THIS TRAIN`; `BACK TO STOPS` returns to
+  the stop list. Clicks: `BuildTrain`, `AddCar`, `RemoveCar`, `BuyTrain`, `CloseTrain`.
+  Wait-to-fill toggles and stop lists work as for roads (`StationKind::Rail`
+  maps to `VehicleKind::Train` via `calls_at`; the NEW BUS tool only takes bus stops).
+- **Train inspector** (`inspect/vehicle.rs`): status from `train_view`
+  (`TO <stop>`, `AT <stop>`, `WAITING AT A SIGNAL`, `WAITING FOR TRACK`, `NO TRACK TO
+  <stop>`), speed and top speed, length, each car's load; `ADD ONE [N]` buys another
+  with the same consist. The Assets window lists trains and, in the route picker,
+  rail routes for them.
+- **Station inspector** (`inspect/station.rs`): platform count and each
+  platform's tiles and metres, cargo got and taken, passengers and cargo waiting.
+- **Signals**: tools `BLOCK SIGNAL` and `PATH SIGNAL` (`tools/signal.rs`, in the
+  rail menu `3 3 3` and `3 3 3 3`): drag from a tile of your track to the next
+  along it, the way trains go; the signal stands on that link (node = next tile,
+  heading). Dragging the same way over a signal of that kind removes it, over the
+  other kind swaps it. Ghost and price come from `Sim::quote`. Drawing:
+  `render/models/signal.rs`, called from `models::vehicles::build` every frame
+  (lights follow `RailState::aspect`, so it isn't a layer): a post on the right of
+  the track, a head with red and green lamps facing oncoming trains, a white cap
+  for block and a blue cap for path.
+- The rail station tool and the train use `Icon::Train` (`traffic-light.svg` for signals).
 
 ## How Wave 2 attaches
 

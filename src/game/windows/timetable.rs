@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::sim::economy::Price;
-use crate::sim::routes::RouteSpec;
+use crate::sim::rail::train::{LOCO_LEN_M, MAX_CARS};
+use crate::sim::rail::{CarKind, Train};
+use crate::sim::routes::{Route, RouteSpec};
 use crate::sim::vehicles::VehicleKind;
 
 pub(super) const WINDOW: WindowDef = WindowDef {
@@ -47,6 +49,8 @@ pub(in crate::game) struct Timetable {
     pub(super) draft: Vec<StationId>,
     /// How far down the list of stops to add.
     pub(super) scroll: usize,
+    /// Building a train for the route: the cars behind the locomotive so far.
+    pub(super) consist: Option<Vec<CarKind>>,
 }
 
 impl Timetable {
@@ -55,6 +59,7 @@ impl Timetable {
             route: None,
             draft: first.into_iter().collect(),
             scroll: 0,
+            consist: None,
         }
     }
 
@@ -66,6 +71,7 @@ impl Timetable {
                 .map(|r| r.stops.clone())
                 .unwrap_or_default(),
             scroll: 0,
+            consist: None,
         }
     }
 
@@ -91,7 +97,204 @@ impl Timetable {
     }
 }
 
+/// A car's name for the consist list: "COACH" or "ORE WAGON".
+fn car_name(c: CarKind) -> String {
+    match c {
+        CarKind::Coach => "COACH".to_string(),
+        CarKind::Wagon(cargo) => format!("{} WAGON", cargo.name()),
+    }
+}
+
 impl Session {
+    /// The right-hand side while building a train: the consist, buttons to
+    /// add cars, its size and price, and what `Sim::quote` says of buying it.
+    fn consist_pane(
+        &self,
+        sheet: &mut Sheet,
+        l: &Layout,
+        area: Rect,
+        route: &Route,
+        cars: &[CarKind],
+    ) {
+        let (rx, top, rw, bottom) = area;
+        let sim = &self.sim;
+        let row_h = l.t(13);
+        sheet.text(
+            rx,
+            top,
+            format!("BUY A TRAIN FOR {}", route.name()),
+            l.text,
+            ACCENT,
+        );
+        let mut y = top + l.t(14);
+        let row = |sheet: &mut Sheet, y: i32, cells: Vec<Cell>| {
+            sheet.items.push(Item::Row {
+                r: (rx, y, rw, row_h),
+                click: None,
+                cells,
+                selected: false,
+            });
+        };
+        let bw = l.t(18);
+        let price_x = rw - bw - l.t(6);
+        row(
+            sheet,
+            y,
+            vec![
+                cell(l.t(3), "LOCOMOTIVE", TEXT),
+                cell(l.t(120), format!("{LOCO_LEN_M:.0} M"), DIM),
+                cell_r(
+                    price_x,
+                    fmt_money(sim.price(Price::Vehicle(VehicleKind::Train))),
+                    DIM,
+                ),
+            ],
+        );
+        y += row_h;
+        // Room: the bar, status, summary (two lines) and the add buttons.
+        let list_end = bottom - l.t(16 + 14 + 28 + 22);
+        for (i, &c) in cars.iter().enumerate() {
+            if y + row_h > list_end {
+                row(
+                    sheet,
+                    y,
+                    vec![cell(l.t(3), format!("+{} MORE", cars.len() - i), DIM)],
+                );
+                break;
+            }
+            let what = match c {
+                CarKind::Coach => format!("{} PASSENGERS", c.capacity()),
+                CarKind::Wagon(_) => format!("{} T", c.capacity()),
+            };
+            row(
+                sheet,
+                y,
+                vec![
+                    cell(l.t(3), format!("{} {}", i + 1, car_name(c)), TEXT),
+                    cell(l.t(120), what, DIM),
+                    cell_r(price_x, fmt_money(sim.price(Price::Car(c.class()))), DIM),
+                ],
+            );
+            let by = y + l.t(1);
+            sheet.button(
+                (rx + rw - bw, by, bw, row_h - l.t(2)),
+                "X",
+                Click::RemoveCar(i),
+                Tone::Danger,
+            );
+            y += row_h;
+        }
+
+        // Cars to add: a coach, and a wagon for each cargo the route moves.
+        let adds_y = bottom - l.t(16 + 14 + 28 + 18);
+        let cargoes = sim.route_cargoes(&route.stops);
+        let full = cars.len() >= MAX_CARS;
+        let mut kinds = vec![CarKind::Coach];
+        kinds.extend(cargoes.iter().map(|&c| CarKind::Wagon(c)));
+        let gap = l.t(3);
+        let n = kinds.len() as i32 + 1;
+        let w1 = (rw - gap * (n - 1)) / n;
+        sheet.text(rx, adds_y - l.t(11), "ADD A CAR", l.text * 0.85, DIM);
+        for (k, &c) in kinds.iter().enumerate() {
+            let label = match c {
+                CarKind::Coach => "+ COACH".to_string(),
+                CarKind::Wagon(cargo) => format!("+ {}", cargo.name()),
+            };
+            sheet.button(
+                (rx + k as i32 * (w1 + gap), adds_y, w1, l.t(16)),
+                label,
+                Click::AddCar(c),
+                if full { Tone::Off } else { Tone::Normal },
+            );
+        }
+        if cargoes.is_empty() {
+            let x = rx + kinds.len() as i32 * (w1 + gap);
+            sheet.text(
+                x,
+                adds_y + l.t(4),
+                "NO CARGO BETWEEN THESE STOPS",
+                l.text * 0.85,
+                DIM,
+            );
+        }
+
+        // Size, speed, capacity and running cost.
+        let t = Train::new(cars);
+        let passengers: u32 = cars
+            .iter()
+            .filter(|c| matches!(c, CarKind::Coach))
+            .map(|c| c.capacity())
+            .sum();
+        let mut load = vec![];
+        if passengers > 0 {
+            load.push(format!("{passengers} PASSENGERS"));
+        }
+        for &cargo in &cargoes {
+            let tonnes: u32 = cars
+                .iter()
+                .filter(|&&c| c == CarKind::Wagon(cargo))
+                .map(|c| c.capacity())
+                .sum();
+            if tonnes > 0 {
+                load.push(format!("{tonnes} T {}", cargo.name()));
+            }
+        }
+        let size = format!(
+            "{} CARS, {:.0} M LONG (PLATFORMS OF {:.0} M OR MORE)   TOP SPEED {:.0} KM/H",
+            cars.len(),
+            t.length_m(),
+            t.length_m() + sim.scale.metres(1.0),
+            t.top_speed() * 3.6
+        );
+        let running = sim.price(Price::Running(VehicleKind::Train))
+            + cars
+                .iter()
+                .map(|c| sim.price(Price::CarRunning(c.class())))
+                .sum::<i64>();
+        let sum_y = bottom - l.t(16 + 14 + 28);
+        sheet.text(rx, sum_y, fit(&size, rw, l.text), l.text, TEXT);
+        let carry = if load.is_empty() {
+            "CARRIES NOTHING YET".to_string()
+        } else {
+            format!(
+                "CARRIES {}   RUNS {} A YEAR",
+                load.join(", "),
+                fmt_money(running)
+            )
+        };
+        sheet.text(rx, sum_y + l.t(13), fit(&carry, rw, l.text), l.text, DIM);
+
+        // The bar: the price or the refusal, and buttons.
+        let bar_y = bottom - l.t(16);
+        let status_y = bar_y - l.t(14);
+        let cmd = SimCommand::BuyTrain {
+            route: RouteSpec::Id(route.id),
+            cars: cars.to_vec(),
+        };
+        let (status, color, can_buy) = match sim.quote(&self.world, PLAYER, &cmd) {
+            Ok(cost) => {
+                let (line, ok) = super::super::tools::price_line(cost, sim.company(PLAYER).money);
+                (line, if ok { POSITIVE } else { NEGATIVE }, ok)
+            }
+            Err(r) => (r.to_string(), NEGATIVE, false),
+        };
+        sheet.text(rx, status_y, fit(&status, rw, l.text), l.text, color);
+        let gap = l.t(4);
+        let b2 = (rw - gap) / 2;
+        sheet.button(
+            (rx, bar_y, b2, l.t(16)),
+            "BUY THIS TRAIN",
+            Click::BuyTrain,
+            if can_buy { Tone::Active } else { Tone::Off },
+        );
+        sheet.button(
+            (rx + b2 + gap, bar_y, b2, l.t(16)),
+            "BACK TO STOPS",
+            Click::CloseTrain,
+            Tone::Normal,
+        );
+    }
+
     fn timetable_sheet(&self, l: &Layout, t: &Timetable) -> Sheet {
         let mut sheet = Sheet::new(l.window_rect());
         self.title(&mut sheet, l, WindowKind::Timetable);
@@ -147,6 +350,10 @@ impl Session {
             Some(r) => r.name(),
             None => "NEW ROUTE".to_string(),
         };
+        if let (Some(cars), Some(r)) = (&t.consist, route) {
+            self.consist_pane(&mut sheet, l, (rx, top, rw, bottom), r, cars);
+            return sheet;
+        }
         sheet.text(rx, top, heading, l.text, ACCENT);
         sheet.text(
             rx + l.t(70),
@@ -258,7 +465,14 @@ impl Session {
         let mid = (rx + b3 + gap, bar_y, b3, l.t(16));
         let kind = route_vehicle(sim, &t.draft);
         let (what, price) = (kind.spec().name, sim.price(Price::Vehicle(kind)));
-        if kind.spec().stop.gathers_passengers() {
+        if kind == VehicleKind::Train {
+            sheet.button(
+                mid,
+                "BUY A TRAIN...",
+                Click::BuildTrain,
+                if can_buy { Tone::Normal } else { Tone::Off },
+            );
+        } else if kind.spec().stop.gathers_passengers() {
             sheet.button(
                 mid,
                 format!("BUY {what} {}", fmt_money(price)),
@@ -317,7 +531,7 @@ impl Session {
             sheet.text(
                 rx,
                 area.1 + l.t(2),
-                "YOU HAVE NO STOPS YET: BUILD SOME WITH THE ROAD MENU [2]",
+                "YOU HAVE NO STOPS YET: BUILD SOME WITH THE ROAD [2] OR RAIL [3] MENU",
                 l.text,
                 DIM,
             );
@@ -341,7 +555,13 @@ impl Session {
                     ),
                     cell_r(
                         rw - l.t(60),
-                        if st.kind.gathers_passengers() {
+                        if st.is_rail() {
+                            format!(
+                                "{} WAITING +{}T",
+                                st.waiting,
+                                st.waiting_total() - st.waiting
+                            )
+                        } else if st.kind.gathers_passengers() {
                             format!("{} WAITING", st.waiting)
                         } else {
                             let what = calls_at(st.kind).spec().name;
@@ -421,6 +641,39 @@ fn click(s: &mut Session, c: Click) -> Option<String> {
                 }
                 Err(r) => return Some(r.to_string()),
             }
+        }
+        Click::BuildTrain => {
+            let t = tt?;
+            t.consist.get_or_insert_with(|| vec![CarKind::Coach; 2]);
+        }
+        Click::CloseTrain => {
+            tt?.consist = None;
+        }
+        Click::AddCar(kind) => {
+            let cars = tt?.consist.as_mut()?;
+            if cars.len() < MAX_CARS {
+                cars.push(kind);
+            }
+        }
+        Click::RemoveCar(i) => {
+            let cars = tt?.consist.as_mut()?;
+            if i < cars.len() {
+                cars.remove(i);
+            }
+        }
+        Click::BuyTrain => {
+            let t = tt?;
+            let (id, cars) = (t.route?, t.consist.clone()?);
+            let first = s.sim.route(id).and_then(|r| r.stops.first().copied());
+            let at = first.and_then(|id| s.sim.station(id)).map(|st| st.tile);
+            let cmd = SimCommand::BuyTrain {
+                route: RouteSpec::Id(id),
+                cars,
+            };
+            return match s.act_player(cmd, at) {
+                Ok(_) => Some(format!("{} BOUGHT", s.sim.vehicles.last()?.name)),
+                Err(r) => Some(r.to_string()),
+            };
         }
         Click::WaitFull(i) => {
             let t = tt?;

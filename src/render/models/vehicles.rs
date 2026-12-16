@@ -46,6 +46,7 @@ const CLEARANCE: f32 = 0.36;
 pub fn build(world: &World, sim: &Sim, alpha: f32, selected: Option<VehicleId>) -> MeshBuf {
     let mut buf = MeshBuf::default();
     let scale = world.scale();
+    super::signal::draw(&mut buf, world, sim);
     for v in &sim.vehicles {
         if v.kind() == VehicleKind::Train {
             if let Some(front) = train::draw(&mut buf, world, sim, v, alpha)

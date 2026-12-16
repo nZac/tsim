@@ -207,7 +207,6 @@ impl RailState {
     }
 
     /// Every signal, in node order.
-    #[allow(dead_code)] // for signal drawing and tools (rail-ui)
     pub fn signals(&self) -> impl Iterator<Item = (TrackNode, SignalKind)> + '_ {
         self.sig.signals.iter().map(|(&n, &k)| (n, k))
     }

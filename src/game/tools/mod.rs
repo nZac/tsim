@@ -19,6 +19,7 @@ mod inspect;
 mod rail;
 mod rail_station;
 mod road;
+mod signal;
 mod stop;
 mod truck_stop;
 
@@ -32,6 +33,8 @@ pub(super) enum Tool {
     Bus,
     Rail,
     RailStation,
+    BlockSignal,
+    PathSignal,
     Bulldoze,
 }
 
@@ -44,6 +47,8 @@ pub(super) static TOOLS: &[ToolDef] = &[
     bus_route::TOOL,
     rail::TOOL,
     rail_station::TOOL,
+    signal::BLOCK,
+    signal::PATH,
     bulldoze::TOOL,
 ];
 
@@ -298,7 +303,7 @@ pub(super) struct Preview {
 }
 
 /// A price against the cash on hand: the text, and whether it is affordable.
-fn price_line(cost: Money, cash: Money) -> (String, bool) {
+pub(in crate::game) fn price_line(cost: Money, cash: Money) -> (String, bool) {
     if cost > cash {
         (
             format!("{}  (YOU HAVE {})", fmt_money(cost), fmt_money(cash)),

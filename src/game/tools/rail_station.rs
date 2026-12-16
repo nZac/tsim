@@ -10,7 +10,7 @@ pub(super) const TOOL: ToolDef = ToolDef {
     tool: Tool::RailStation,
     group: Group::Rail,
     name: "RAIL STATION",
-    icon: Icon::Stop,
+    icon: Icon::Train,
     hint: "DRAG ALONG YOUR STRAIGHT TRACK FOR A PLATFORM. PARALLEL RUNS JOIN",
     preview,
     press: None,

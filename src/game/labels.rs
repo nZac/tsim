@@ -220,7 +220,9 @@ pub(super) const POPUPS: PanelDef = PanelDef {
 
 /// What waits at a stop, short: "12" passengers, or "30T" of cargo.
 pub(super) fn waiting_label(st: &crate::sim::stations::Station) -> String {
-    if st.kind.gathers_passengers() {
+    if st.is_rail() {
+        format!("{} +{}T", st.waiting, st.waiting_total() - st.waiting)
+    } else if st.kind.gathers_passengers() {
         st.waiting.to_string()
     } else {
         format!("{}T", st.waiting_total())

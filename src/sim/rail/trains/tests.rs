@@ -466,17 +466,26 @@ fn selling_lets_the_track_go() {
 }
 
 #[test]
-fn lifting_track_under_a_train_wrecks_it() {
+fn lifting_track_under_a_train_is_refused() {
     let (w, mut s, a, b) = line();
     let id = buy(&w, &mut s, &[a, b], &COACHES);
     run(&w, &mut s, 40);
-    go(
-        &w,
-        &mut s,
-        Command::RemoveTrack {
-            tiles: vec![(70, 60)],
-        },
-    );
+    let lift = |t| Command::RemoveTrack { tiles: vec![t] };
+    let r = s.quote(&w, PLAYER, &lift((70, 60)));
+    assert!(r.unwrap_err().to_string().starts_with("TRAIN IN THE WAY"));
+    // Track nobody holds can still go.
+    assert!(s.quote(&w, PLAYER, &lift((21, 60))).is_ok());
+    assert!(s.vehicle(id).is_some());
+}
+
+#[test]
+fn track_gone_from_under_a_train_wrecks_it() {
+    let (w, mut s, a, b) = line();
+    let id = buy(&w, &mut s, &[a, b], &COACHES);
+    run(&w, &mut s, 40);
+    // Not through a command (those refuse): as a rival's bankruptcy might.
+    s.rail.remove((70, 60));
+    s.versions.rail += 1;
     run(&w, &mut s, 5);
     assert!(s.vehicle(id).is_none(), "wrecked");
     assert!(s.rail.held_tiles(id).is_empty());

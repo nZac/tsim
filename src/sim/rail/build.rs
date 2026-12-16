@@ -226,6 +226,9 @@ impl Sim {
             {
                 return Err(Refusal::at("STATION IN THE WAY", at));
             }
+            if self.rail.owner(t) == Some(company) && self.rail.held_by(t).is_some() {
+                return Err(Refusal::at("TRAIN IN THE WAY", t));
+            }
             match self.rail.owner(t) {
                 Some(id) if id == company => count += seen.insert(t) as Money,
                 Some(id) => {

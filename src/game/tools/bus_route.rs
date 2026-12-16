@@ -4,6 +4,7 @@
 use super::*;
 use crate::sim::economy::Price;
 use crate::sim::routes::RouteSpec;
+use crate::sim::stations::StationKind;
 use crate::sim::vehicles::VehicleKind;
 
 pub(super) const TOOL: ToolDef = ToolDef {
@@ -53,6 +54,10 @@ fn preview(s: &Session, hover: Tile) -> Preview {
     match hovered {
         Some(st) if st.owner != PLAYER => {
             detail = "NOT YOUR STOP".into();
+            ok = false;
+        }
+        Some(st) if st.kind != StationKind::Bus => {
+            detail = format!("THAT IS NOT A BUS STOP ({})", st.kind.plural());
             ok = false;
         }
         Some(st) => {
@@ -115,6 +120,9 @@ fn release(s: &mut Session, _pressed: Tile, t: Tile) -> Option<String> {
     match s.sim.station_at(t) {
         None => Some("CLICK ONE OF YOUR STOPS".into()),
         Some(st) if st.owner != PLAYER => Some("NOT YOUR STOP".into()),
+        Some(st) if st.kind != StationKind::Bus => {
+            Some(format!("THAT IS NOT A BUS STOP ({})", st.kind.plural()))
+        }
         Some(st) => {
             let id = st.id;
             if s.tools.route.len() >= 2 && s.tools.route[0] == id {
