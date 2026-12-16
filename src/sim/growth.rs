@@ -113,12 +113,7 @@ impl Sim {
     /// A dry, gentle, empty tile beside a road, without a stop next to it
     /// blocking anything (stops are on roads, so any free non-road tile works).
     fn free_for_house(&self, world: &World, t: Tile) -> bool {
-        !self.roads.has(t)
-            && self.house_at(t).is_none()
-            && self.industry_at(t).is_none()
-            && !world.tile_is_wet(t.0, t.1)
-            && world.tile_slope(t.0, t.1) <= 2.0
-            && self.beside_road(t)
+        self.tile_use(t).is_empty() && self.site_free(world, t, 2.0) && self.beside_road(t)
     }
 
     /// Lengthens one of the town's dead-end streets by up to three tiles.
@@ -155,11 +150,7 @@ impl Sim {
             let Some(next) = step(at, dir, self.size) else {
                 break;
             };
-            if self.house_at(next).is_some()
-                || self.industry_at(next).is_some()
-                || world.tile_is_wet(next.0, next.1)
-                || world.tile_slope(next.0, next.1) > super::economy::ROAD_MAX_SLOPE
-            {
+            if !self.site_free(world, next, super::economy::ROAD_MAX_SLOPE) {
                 break;
             }
             if !self.roads.has(next) {

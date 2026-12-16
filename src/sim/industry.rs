@@ -263,8 +263,7 @@ impl Sim {
                     return false;
                 }
                 let c = (x as u32, z as u32);
-                if self.roads.has(c) || self.house_at(c).is_some() || self.industry_at(c).is_some()
-                {
+                if !self.tile_use(c).is_empty() {
                     return false;
                 }
                 let inside = (0..n).contains(&dx) && (0..n).contains(&dz);

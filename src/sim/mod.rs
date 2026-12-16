@@ -22,6 +22,7 @@ pub mod rng;
 pub mod roads;
 pub mod routes;
 pub mod stations;
+pub mod tile_use;
 pub mod towns;
 pub mod vehicles;
 

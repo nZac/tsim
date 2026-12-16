@@ -135,13 +135,14 @@ impl Sim {
         if !world.contains(t.0 as i64, t.1 as i64) {
             return Err(Refusal::at("OUTSIDE THE WORLD", t));
         }
-        if self.roads.has(t) {
+        let here = self.tile_use(t);
+        if here.road {
             return Ok(0);
         }
         if world.tile_is_wet(t.0, t.1) {
             return Err(Refusal::at("WATER", t));
         }
-        if self.house_at(t).is_some() || self.industry_at(t).is_some() {
+        if here.building() {
             return Err(Refusal::at("BUILDING IN THE WAY", t));
         }
         let slope = world.tile_slope(t.0, t.1);

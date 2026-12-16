@@ -67,11 +67,6 @@ fn town_name(rng: &mut Rng, taken: &[Town]) -> String {
     format!("TOWN {}", taken.len() + 1)
 }
 
-/// Whether a tile is good for a street or a house.
-fn buildable(world: &World, t: Tile, max_slope: f32) -> bool {
-    !world.tile_is_wet(t.0, t.1) && world.tile_slope(t.0, t.1) <= max_slope
-}
-
 impl Sim {
     /// Lays out the world's towns. Deterministic for a given world.
     pub(super) fn generate_towns(&mut self, world: &World) {
@@ -91,7 +86,7 @@ impl Sim {
             let ok = (-2..=2).all(|dz| {
                 (-2..=2).all(|dx| {
                     let (tx, tz) = (x + dx, z + dz);
-                    world.contains(tx, tz) && buildable(world, (tx as u32, tz as u32), 1.6)
+                    world.contains(tx, tz) && self.site_free(world, (tx as u32, tz as u32), 1.6)
                 })
             });
             if !ok {
@@ -149,7 +144,7 @@ impl Sim {
         }
         for (start, dir, reach) in lines {
             // Walk out both ways from the line's middle until blocked.
-            if !buildable(world, start, ROAD_MAX_SLOPE) {
+            if !self.site_free(world, start, ROAD_MAX_SLOPE) {
                 continue;
             }
             self.roads.place(start, Owner::Town);
@@ -159,7 +154,7 @@ impl Sim {
                     let Some(next) = step(at, d, world.size) else {
                         break;
                     };
-                    if !buildable(world, next, ROAD_MAX_SLOPE) {
+                    if !self.site_free(world, next, ROAD_MAX_SLOPE) {
                         break;
                     }
                     self.roads.place(next, Owner::Town);
@@ -203,10 +198,10 @@ impl Sim {
                 }
                 let t = (x as u32, z as u32);
                 let d = (dx as f32).hypot(dz as f32) / r as f32;
-                if d > 1.0 || self.roads.has(t) || self.house_at(t).is_some() {
+                if d > 1.0 || !self.tile_use(t).is_empty() {
                     continue;
                 }
-                if !buildable(world, t, 2.0) || !self.beside_road(t) {
+                if !self.site_free(world, t, 2.0) || !self.beside_road(t) {
                     continue;
                 }
                 if !rng.chance(0.92 - 0.45 * d) {
