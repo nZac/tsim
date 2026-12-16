@@ -528,4 +528,31 @@ mod tests {
         let cost = s.quote(&w, PLAYER, &build(&path)).unwrap();
         assert!(cost > PER_TILE, "{cost}");
     }
+
+    #[test]
+    fn track_survives_a_save_and_load() {
+        use crate::save::{CameraState, SaveData, decode, encode};
+        let (w, mut s) = flat();
+        let a = open_area(&s, 8, 4);
+        let path = vec![a, (a.0 + 1, a.1), (a.0 + 2, a.1 + 1), (a.0 + 3, a.1 + 1)];
+        s.apply(&w, PLAYER, &build(&path)).unwrap();
+        s.apply(&w, 1, &build(&east((a.0, a.1 + 3), 3))).unwrap();
+        let data = SaveData {
+            camera: CameraState::centered(w.size),
+            world: w,
+            sim: s,
+        };
+        let back = decode(&encode(&data)).expect("loads");
+        assert_eq!(back.sim.rail, data.sim.rail);
+        assert_eq!(back.sim.rail.owner((a.0, a.1 + 3)), Some(1));
+        assert_eq!(back.sim.tile_use(a).rail, Some(TrackKind::Heavy));
+        // Upkeep is charged on loaded track like any other.
+        let mut sim = back.sim;
+        let before = sim.company(PLAYER).money;
+        for _ in 0..31 * crate::sim::TICKS_PER_DAY {
+            sim.step(&back.world);
+        }
+        let upkeep = 4 * crate::sim::economy::RAIL_UPKEEP / 12;
+        assert_eq!(sim.company(PLAYER).money, before - upkeep);
+    }
 }
