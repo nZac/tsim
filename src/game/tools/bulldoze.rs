@@ -1,5 +1,5 @@
 //! Bulldoze: click a stop or a house to knock it down, or drag along an L to
-//! remove your road.
+//! remove your track (if the L crosses any) or else your road.
 
 use super::*;
 use crate::sim::economy::{OPINION_LOW, demolish_opinion};
@@ -10,7 +10,7 @@ pub(super) const TOOL: ToolDef = ToolDef {
     group: Group::Bulldoze,
     name: "BULLDOZE",
     icon: Icon::Bulldoze,
-    hint: "CLICK A STOP OR HOUSE, OR DRAG OVER YOUR ROADS",
+    hint: "CLICK A STOP OR HOUSE, OR DRAG OVER YOUR ROADS OR TRACK",
     preview,
     press: None,
     release,
@@ -48,6 +48,22 @@ fn preview(s: &Session, hover: Tile) -> Option<Preview> {
     }
     let start = s.tools.pressed.unwrap_or(hover);
     let path = l_path(start, hover);
+    if path.iter().any(|&t| s.sim.rail.owner(t) == Some(me)) {
+        let tiles = path
+            .iter()
+            .map(|&t| match s.sim.rail.owner(t) {
+                Some(id) if id == me => (t, DEMOLISH_TINT),
+                _ => (t, NEUTRAL_TINT),
+            })
+            .collect();
+        let (detail, ok) = quote_line(s, &SimCommand::RemoveTrack { tiles: path });
+        return Some(Preview {
+            tiles,
+            title: "REMOVE TRACK".to_string(),
+            detail,
+            ok,
+        });
+    }
     let tiles = path
         .iter()
         .map(|&t| {
@@ -72,9 +88,14 @@ fn release(s: &mut Session, pressed: Tile, t: Tile) -> Option<String> {
     let cmd = match s.sim.station_at(t) {
         Some(st) if t == pressed => SimCommand::RemoveStation { station: st.id },
         _ if t == pressed && s.sim.house_at(t).is_some() => SimCommand::DemolishHouse { tile: t },
-        _ => SimCommand::RemoveRoad {
-            tiles: l_path(pressed, t),
-        },
+        _ => {
+            let tiles = l_path(pressed, t);
+            if tiles.iter().any(|&t| s.sim.rail.owner(t) == Some(PLAYER)) {
+                SimCommand::RemoveTrack { tiles }
+            } else {
+                SimCommand::RemoveRoad { tiles }
+            }
+        }
     };
     report(s.act_player(cmd, s.hover))
 }

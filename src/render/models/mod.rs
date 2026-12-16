@@ -14,6 +14,7 @@ pub mod house;
 pub mod industry;
 pub mod office;
 pub mod preview;
+pub mod rail;
 pub mod road;
 pub mod shop;
 pub mod stop;

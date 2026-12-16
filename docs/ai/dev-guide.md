@@ -37,11 +37,11 @@ draws the 3D scene, then alpha-blends the canvas over it.
 | `ui/gfx.rs`   | `Canvas`: ARGB pixel buffer, rect and text drawing for the UI.     |
 | `ui/font.rs`  | Text via `fontdue`: embedded Noto Sans (`assets/fonts`, SIL OFL), glyphs cached per size. |
 | `save.rs`     | `key=value` save files (version 5; the sim is one `sim=<json>` line; `grid=` metres per tile), atomic write. The camera is a plain `CameraState`; `game/saved_camera.rs` clamps it into a render `Camera`. |
-| `sim/`        | The game simulation, with no rendering or windowing: `mod.rs` (`Sim`, ticks, day/month/year ends, bankruptcy), `clock.rs` (speed and tick accumulator), `calendar.rs`, `economy.rs` (1950 base prices, the `Prices` table and inflation, `Sim::price`, `Sim::delivery_pay`, `Sim::resale`), `company.rs` (money and books), `command.rs` (the `Command` list and the shared quote/apply checks), `grid.rs` (`Tile`, `Dir`, `step`, `l_path`), `path.rs` (`Graph` trait and the one `astar`), `tile_use.rs` (what is on a tile), `roads.rs`, `towns.rs` (generation, zones and tiers, demolition), `growth.rs` (tiers, redevelopment, street grid), `authority.rs` (town councils), `stations.rs` (stops, catchment, passengers), `freight.rs` (cargo at stops, deliveries), `vehicles.rs` (`VehicleKind`/`VehicleSpec`, driving, `call_at`), `routes.rs`, `planner.rs` (road planning), `compat.rs` (save-tolerant arrays), `testdata/` (golden save), `rival.rs` (built-in AI), `news.rs`, `rng.rs`. |
+| `sim/`        | The game simulation, with no rendering or windowing: `mod.rs` (`Sim`, ticks, day/month/year ends, bankruptcy), `clock.rs` (speed and tick accumulator), `calendar.rs`, `economy.rs` (1950 base prices, the `Prices` table and inflation, `Sim::price`, `Sim::delivery_pay`, `Sim::resale`), `company.rs` (money and books), `command.rs` (the `Command` list and the shared quote/apply checks), `grid.rs` (`Tile`, `Dir`, `step`, `l_path`), `path.rs` (`Graph` trait and the one `astar`), `tile_use.rs` (what is on a tile), `roads.rs`, `towns.rs` (generation, zones and tiers, demolition), `growth.rs` (tiers, redevelopment, street grid), `authority.rs` (town councils), `stations.rs` (stops, catchment, passengers), `freight.rs` (cargo at stops, deliveries), `vehicles.rs` (`VehicleKind`/`VehicleSpec`, driving, `call_at`), `routes.rs`, `planner.rs` (road planning), `rail/` (track: `mod.rs` data and `Dir8` links, `build.rs` commands and costs, `graph.rs` the train search, `plan.rs` track lines and planning; see `docs/ai/rail.md`), `compat.rs` (save-tolerant arrays), `testdata/` (golden save), `rival.rs` (built-in AI), `news.rs`, `rng.rs`. |
 | `agent.rs`    | The agent protocol: JSON requests (observe, map, quote, do, plan_road, wait...) handled against a `Sim` for one company. |
 | `headless.rs`, `agent_server.rs` | `--headless` (stdin/stdout, time moves on `wait`) and `--agent-port` (TCP, served between frames by `game::AgentLink`). |
 | `game/tools/`, `game/inspect/`, `game/windows/`, `game/news.rs` | Building tools, one file per tool (`TOOLS`); the inspector, one file per kind of selection; the Timetable and Assets windows, one file each (`WINDOWS`), built as `Sheet`s; the news ticker, panel and bankruptcy banner. |
-| `render/models/` | One file per model: `road`, `stop`, `house` (homes), `shop`, `office`, `works` (industry lots; shared plot helpers in `building.rs`), `industry`, `bus`, `truck`, `preview` (tile tints); `vehicles.rs` builds every vehicle each frame, picking the model by `VehicleKind`. `mod.rs` holds `MeshBuf` and shape helpers (`cuboid`, `wall`, `drape`, `oriented_box`). |
+| `render/models/` | One file per model: `road`, `rail` (track beds, sleepers and rails, and the build ghost), `stop`, `house` (homes), `shop`, `office`, `works` (industry lots; shared plot helpers in `building.rs`), `industry`, `bus`, `truck`, `preview` (tile tints); `vehicles.rs` builds every vehicle each frame, picking the model by `VehicleKind`. `mod.rs` holds `MeshBuf` and shape helpers (`cuboid`, `wall`, `drape`, `oriented_box`). |
 | `render/layers.rs` | `LAYERS`, the registry of static layers (one GPU buffer each, rebuilt when the layer's version changes). |
 | `render/units.rs` | World-to-render units: `m(scale, metres)` turns metres into tiles with `World::scale()`. |
 | `render/structures.rs` | Re-exports `MeshBuf` for code still on the old path. |
@@ -184,12 +184,22 @@ owner's routes whose stops fit the vehicle's kind.
 **Paths.** A network implements `path::Graph` (nodes, edges with costs, an
 estimate); `path::astar` searches it with a cap from `path::cap_for` (grows
 with the world). Roads: `vehicles::RoadGraph` (`find_path`) and
-`planner::RoadPlanGraph` (`plan_road`). Rail will search (tile, direction).
+`planner::RoadPlanGraph` (`plan_road`). Rail searches (tile, heading):
+`rail::graph::TrackGraph` for trains, `Sim::plan_track` for new track.
 
 **Occupancy.** `Sim::tile_use(t)` returns a `TileUse` with one field per
-layer (road, house, industry, stop; not exclusive, so tram track can share a
-road tile). `Sim::site_free` adds terrain. Road building, towns, growth and
-industry siting all ask it; a new layer adds a field.
+layer (road, house, industry, stop, rail; not exclusive, so tram track can
+share a road tile). `Sim::site_free` adds terrain and refuses track. Road
+building, towns, growth and industry siting all ask it; a new layer adds a
+field.
+
+**Rail track.** `Sim::rail` stores, per tile, links in eight directions
+(`Dir8`); pairs at least 135 degrees apart are the pieces trains run on
+(straights and 45 degree curves), three or more links a switch or crossing.
+Heavy rail meets roads only at straight, right-angle level crossings.
+`Command::BuildTrack { path, kind }` / `RemoveTrack { tiles }`; prices
+`Price::Rail*`; layer `Layer::Rail`. Design and Wave 2 hooks:
+`docs/ai/rail.md`.
 
 **Deterministic.** Randomness comes from the sim's own seeded `Rng`, which is
 saved. Towns are generated from the world seed, so the same seed gives the same
@@ -201,7 +211,7 @@ month figures roll over, upkeep is charged, towns grow and solvency is
 checked. Every year the books roll over and results make the news.
 
 **Render invalidation.** `Sim::changed_layer(Layer)` bumps one of
-`Sim::versions` (roads, buildings, stations, routes); `Sim::version` is the
+`Sim::versions` (roads, buildings, stations, routes, rail); `Sim::version` is the
 newest of them. Each entry of `render::layers::LAYERS` has its own GPU buffer
 and a `version: fn(&Sim) -> u64` reading the sim layers it draws; `gpu.rs`
 rebuilds a layer only when that value (or the world) changes. Vehicles are rebuilt

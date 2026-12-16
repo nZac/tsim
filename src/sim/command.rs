@@ -7,12 +7,14 @@
 //! and is solvent, it can afford the cost, the cost is booked). Each command's
 //! rules live with its subsystem as a `quote_*` / `apply_*` pair: roads in
 //! `roads.rs`, stops in `stations.rs`, houses in `towns.rs`, vehicles in
-//! `vehicles.rs`, routes in `routes.rs`. A new command is a variant here, one
-//! line in each match, and its handlers in its subsystem.
+//! `vehicles.rs`, routes in `routes.rs`, track in `rail/build.rs`. A new
+//! command is a variant here, one line in each match, and its handlers in its
+//! subsystem.
 
 use super::company::{Category, CompanyId};
 use super::economy::{Money, fmt_money};
 use super::industry::Cargo;
+use super::rail::TrackKind;
 use super::roads::Tile;
 use super::routes::{RouteId, RouteSpec};
 use super::stations::{StationId, StationKind};
@@ -61,6 +63,17 @@ pub enum Command {
     },
     /// Removes a route that has no vehicles left.
     DeleteRoute { route: RouteId },
+    /// Track along a run of tiles, each a neighbour of the one before
+    /// (diagonals count), turning at most 45 degrees per tile. Links that
+    /// already exist are free. `kind` defaults to heavy rail, the only kind
+    /// that can be built yet.
+    BuildTrack {
+        path: Vec<Tile>,
+        #[serde(default)]
+        kind: TrackKind,
+    },
+    /// Removes the company's own track from these tiles (others are skipped).
+    RemoveTrack { tiles: Vec<Tile> },
     /// Turns "load until full" on or off at a route's `stop`th stop (from 0).
     SetWaitFull {
         route: RouteId,
@@ -86,6 +99,7 @@ impl Command {
             | Command::EditRoute { .. }
             | Command::DeleteRoute { .. }
             | Command::SetWaitFull { .. } => Layer::Routes,
+            Command::BuildTrack { .. } | Command::RemoveTrack { .. } => Layer::Rail,
         }
     }
 
@@ -97,7 +111,9 @@ impl Command {
             | Command::BuildStation { .. }
             | Command::BuildTruckStop { .. }
             | Command::RemoveStation { .. }
-            | Command::DemolishHouse { .. } => Category::Construction,
+            | Command::DemolishHouse { .. }
+            | Command::BuildTrack { .. }
+            | Command::RemoveTrack { .. } => Category::Construction,
             Command::BuyBus { .. }
             | Command::BuyTruck { .. }
             | Command::SellBus { .. }
@@ -179,6 +195,10 @@ impl Sim {
             Command::SetWaitFull { route, stop, .. } => {
                 self.quote_set_wait_full(company, *route, *stop)
             }
+            Command::BuildTrack { path, kind } => {
+                self.quote_build_track(world, company, *kind, path)
+            }
+            Command::RemoveTrack { tiles } => self.quote_remove_track(company, tiles),
         }
     }
 
@@ -217,6 +237,8 @@ impl Sim {
             Command::SetWaitFull { route, stop, on } => {
                 self.apply_set_wait_full(*route, *stop, *on)
             }
+            Command::BuildTrack { path, kind } => self.apply_build_track(company, *kind, path),
+            Command::RemoveTrack { tiles } => self.apply_remove_track(company, tiles),
         }
         if cost != 0 {
             self.company_mut(company).book(cmd.category(), -cost);

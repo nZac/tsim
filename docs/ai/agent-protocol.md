@@ -72,7 +72,12 @@ The same commands the player's tools send (`src/sim/command.rs`):
 {"type": "buy_bus", "route": [1, 2]}
 {"type": "sell_bus", "vehicle": 1}
 {"type": "set_route", "vehicle": 1, "route": 2}
+{"type": "build_track", "path": [[10, 4], [11, 4], [12, 5]]}
+{"type": "remove_track", "tiles": [[11, 4]]}
 ```
+
+Track paths step to any of the eight neighbours and turn at most 45 degrees
+per tile; see `docs/ai/rail.md`. The map does not show track yet.
 
 A **route** is a numbered list of your stops; vehicles are assigned to one and
 drive its stops in order, round and round. Editing a route changes every

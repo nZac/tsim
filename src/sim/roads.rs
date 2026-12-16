@@ -139,6 +139,11 @@ impl Sim {
         if here.road {
             return Ok(0);
         }
+        if here.rail.is_some() {
+            // Level crossings are made by `quote_build_road`, which knows the
+            // road's direction.
+            return Err(Refusal::at("TRACK IN THE WAY", t));
+        }
         if world.tile_is_wet(t.0, t.1) {
             return Err(Refusal::at("WATER", t));
         }
@@ -162,8 +167,12 @@ impl Sim {
             return Err(Refusal::at("ROAD TILES MUST BE ADJACENT", w[1]));
         }
         let mut cost = 0;
-        for &t in path {
-            cost += self.road_tile_cost(world, t)?;
+        for (i, &t) in path.iter().enumerate() {
+            cost += if self.rail.has(t) {
+                self.road_over_track(world, path, i)?
+            } else {
+                self.road_tile_cost(world, t)?
+            };
         }
         Ok(cost)
     }

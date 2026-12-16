@@ -22,6 +22,10 @@ company pays goes through `Sim::price`, `Sim::delivery_pay`,
 | Road, slope extra | $400 / tile / height unit | 50% of level / height unit | $270 | Cut, fill and retaining walls; steepest buildable tile costs 2.5x |
 | Road removal | $150 / tile | $6,000 / km | $72 / tile | Breaking up and hauling away pavement, a fraction of building |
 | Road upkeep | $25 / tile / yr | $1,000 / km / yr | $12 / tile / yr | State highway maintenance ran about $1,000–2,000 a mile a year; urban streets more, rural less |
+| Rail track, level | | $120,000 / km | $1,440 / straight tile | A 1950 single-track main line cost about $100k–150k a km with grading, ballast, sleepers and 100 lb rail. Charged by length laid: a diagonal tile is 1.41x |
+| Rail, slope extra | | 50% of a level tile / height unit | $720 | Per tile getting its first track; cut and fill |
+| Rail removal | | $12,000 / km | $144 / tile | Lifting rail and sleepers |
+| Rail upkeep | | $2,500 / km / yr | $30 / tile / yr | Track gangs, ballast and sleeper renewal; roughly twice a road's |
 | Bus stop | $5,000 | $1,500 | | Sign, shelter and a paved bay |
 | Truck stop | $6,000 | $5,000 | | A paved loading yard with a small dock |
 | Stop removal | $1,000 | $400 | | |

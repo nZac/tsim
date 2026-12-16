@@ -90,7 +90,7 @@ speed buttons are top right.
   shows the price level against 1950.
 - **Towns grow** every month, much faster where many people ride your buses
   (see Towns below).
-- **Demolishing buildings**: the bulldozer (**3**) knocks down a building you
+- **Demolishing buildings**: the bulldozer (**4**) knocks down a building you
   click, to make room for a road. It costs money (in 1950, $800 to wreck it
   plus $1,500 per resident or worker to buy them out), the people leave town,
   the town council marks you down and may fine you (see Town councils), and
@@ -190,6 +190,24 @@ the finance panel (**C**) lists every company's cash and fleet. An outside
 program, such as Claude, can also play a rival: see
 `docs/ai/agent-protocol.md`.
 
+### Rail track
+
+**Rail (3)** builds railway track. There are no trains yet; they come later.
+
+- Drag, or click point to point, as with roads; right-click ends. Track runs
+  in eight directions, diagonals included, and turns at most 45 degrees per
+  tile, so a right-angle bend takes two tiles. A drag lays one straight run and
+  one diagonal run; if neither way is clear, the tool plans a way around.
+- A see-through preview of the track follows the cursor, with the price.
+  Green tiles are new track, blue tiles your existing track, red can't be
+  built (water, buildings, stops, a rival's track, too steep).
+- Joining new track onto your line makes a junction. Crossing two straight
+  lines at right angles makes a diamond crossing.
+- Track crosses a road only straight and at right angles: a level crossing.
+  It can't run along a road or end on one.
+- Track costs more on slopes and has yearly upkeep per tile. The bulldozer
+  (**4**) removes your track: drag over it.
+
 ### Routes
 
 A route is a numbered list of your stops. Every bus is on one route, and
@@ -235,9 +253,9 @@ off for the new route's first stop, keeping what it carries.
 
 | Input                       | Action                                    |
 |-----------------------------|-------------------------------------------|
-| 1 / 2 / 3                   | Inspect / Road menu / Bulldoze. Pressing 2 again moves along the menu (Build Road, Bus Stop, Truck Stop, New Bus); it reopens on the one last used |
+| 1 / 2 / 3 / 4               | Inspect / Road menu / Rail / Bulldoze. Pressing 2 again moves along the menu (Build Road, Bus Stop, Truck Stop, New Bus); it reopens on the one last used |
 | Left click / drag           | Use the tool (Inspect: select / pan)      |
-| Right click                 | Cancel: end a road, back out of a tool    |
+| Right click                 | Cancel: end a road or track, back out of a tool |
 | Right drag                  | Pan the camera                            |
 | Enter                       | Buy the bus for the route being picked    |
 | N / Delete                  | Add a bus to the selected route / sell or remove the selection |

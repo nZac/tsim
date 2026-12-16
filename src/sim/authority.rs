@@ -119,8 +119,7 @@ pub enum Act {
         tiles: u32,
     },
     BuildStop,
-    /// New rail track on this many tiles (for the rail builders to report).
-    #[allow(dead_code)]
+    /// New rail track on this many tiles.
     BuildRail {
         tiles: u32,
     },
@@ -291,6 +290,14 @@ impl Sim {
             Command::BuildStation { tile } | Command::BuildTruckStop { tile } => {
                 self.authority_check(company, *tile, Permit::Build)
             }
+            Command::BuildTrack { path, .. } => path
+                .iter()
+                .filter(|&&t| self.size > t.0 && self.size > t.1 && !self.rail.has(t))
+                .try_for_each(|&t| self.authority_check(company, t, Permit::Build)),
+            Command::RemoveTrack { tiles } => tiles
+                .iter()
+                .filter(|&&t| self.rail.owner(t) == Some(company))
+                .try_for_each(|&t| self.authority_check(company, t, Permit::Demolish)),
             _ => Ok(()),
         }
     }
@@ -307,6 +314,11 @@ impl Sim {
             Command::BuildStation { tile } | Command::BuildTruckStop { tile } => {
                 vec![(*tile, Act::BuildStop)]
             }
+            Command::BuildTrack { path, .. } => path
+                .iter()
+                .filter(|&&t| !self.rail.has(t))
+                .map(|&t| (t, Act::BuildRail { tiles: 1 }))
+                .collect(),
             _ => Vec::new(),
         }
     }

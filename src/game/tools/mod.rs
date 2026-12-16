@@ -16,6 +16,7 @@ use crate::sim::roads::Tile;
 mod bulldoze;
 mod bus_route;
 mod inspect;
+mod rail;
 mod road;
 mod stop;
 mod truck_stop;
@@ -28,6 +29,7 @@ pub(super) enum Tool {
     Stop,
     TruckStop,
     Bus,
+    Rail,
     Bulldoze,
 }
 
@@ -38,6 +40,7 @@ pub(super) static TOOLS: &[ToolDef] = &[
     stop::TOOL,
     truck_stop::TOOL,
     bus_route::TOOL,
+    rail::TOOL,
     bulldoze::TOOL,
 ];
 
@@ -68,6 +71,7 @@ pub(super) struct ToolDef {
 pub(super) enum Group {
     Inspect,
     Road,
+    Rail,
     Bulldoze,
 }
 
@@ -89,6 +93,11 @@ static GROUPS: &[GroupDef] = &[
         group: Group::Road,
         name: "ROAD",
         hint: Some("ROADS, STOPS AND VEHICLES. PRESS AGAIN FOR THE NEXT"),
+    },
+    GroupDef {
+        group: Group::Rail,
+        name: "RAIL",
+        hint: None,
     },
     GroupDef {
         group: Group::Bulldoze,
@@ -200,7 +209,8 @@ pub(super) const LEG_TINT: u32 = 0xFFF0B0;
 #[derive(Clone, Debug)]
 pub(super) struct ToolState {
     pub(super) tool: Tool,
-    /// Road tool: where the next segment starts (the end of the road so far).
+    /// Road and rail tools: where the next segment starts (the end of the
+    /// road or track so far).
     pub(super) anchor: Option<Tile>,
     /// The left button went down over the world on this tile.
     pub(super) pressed: Option<Tile>,
@@ -436,7 +446,8 @@ mod tests {
     fn hotkeys_follow_the_registry_order() {
         assert_eq!(Group::Inspect.key(), 1);
         assert_eq!(Group::Road.key(), 2);
-        assert_eq!(Group::Bulldoze.key(), 3);
+        assert_eq!(Group::Rail.key(), 3);
+        assert_eq!(Group::Bulldoze.key(), 4);
         assert_eq!(Tool::Road.key_label(), "2");
         assert_eq!(Tool::Stop.key_label(), "2 2");
         assert_eq!(Tool::Bus.key_label(), "2 2 2 2");

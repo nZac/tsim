@@ -351,7 +351,7 @@ fn bulldozer_removes_own_road_and_right_click_cancels() {
     g.mouse_right(false);
     assert_eq!(play(&mut g).tools.anchor, None, "right-click ends the road");
     assert_eq!(play(&mut g).tools.tool, Tool::Road);
-    tap(&mut g, Key::Tool(3));
+    tap(&mut g, Key::Tool(4));
     let s = play(&mut g);
     s.hover = Some((3, 2));
     s.tool_press();
@@ -666,4 +666,84 @@ fn a_vehicle_is_moved_to_another_route_and_full_load_is_toggled() {
         Some("SAVE THE ROUTE FIRST")
     );
     assert!(s.sim.route(second).unwrap().orders.is_empty());
+}
+
+#[test]
+fn rail_tool_lays_curving_track_and_the_bulldozer_lifts_it() {
+    let mut g = flat_game();
+    tap(&mut g, Key::Tool(3));
+    assert_eq!(play(&mut g).tools.tool, Tool::Rail);
+    // An open patch of the flat world, away from towns.
+    let s = play(&mut g);
+    let a = (2..s.sim.size - 12)
+        .flat_map(|z| (2..s.sim.size - 12).map(move |x| (x, z)))
+        .find(|&(x, z)| (0..10).all(|j| (0..10).all(|i| s.sim.tile_use((x + i, z + j)).is_empty())))
+        .unwrap();
+    // Drag east and a little south: a straight and a diagonal run.
+    s.hover = Some(a);
+    s.tool_press();
+    s.hover = Some((a.0 + 6, a.1 + 2));
+    let p = s.preview().unwrap();
+    assert!(p.ok && p.detail.starts_with('$'), "{p:?}");
+    assert_eq!(p.tiles.len(), 7);
+    assert!(s.ghost().is_some_and(|m| !m.vertices.is_empty()));
+    s.tool_release();
+    assert!(s.sim.rail.has((a.0 + 6, a.1 + 2)));
+    assert_eq!(s.tools.anchor, Some((a.0 + 6, a.1 + 2)));
+    // Continue: the next segment must leave without a sharp turn, so the
+    // tool picks the line that fits (diagonal on, then straight).
+    click_tile(&mut g, (a.0 + 8, a.1 + 6));
+    let s = play(&mut g);
+    assert!(
+        s.sim.rail.has((a.0 + 8, a.1 + 6)),
+        "{:?}",
+        s.sim.rail.links((a.0 + 6, a.1 + 2))
+    );
+    let tiles = s.sim.rail.tiles().count();
+    assert_eq!(tiles, 7 + 4);
+    // Finish, then bulldoze the first run.
+    click_tile(&mut g, (a.0 + 8, a.1 + 6));
+    assert_eq!(play(&mut g).tools.anchor, None);
+    let money = play(&mut g).sim.company(PLAYER).money;
+    tap(&mut g, Key::Tool(4));
+    let s = play(&mut g);
+    s.hover = Some(a);
+    s.tool_press();
+    s.hover = Some((a.0 + 2, a.1 + 2));
+    assert_eq!(s.preview().unwrap().title, "REMOVE TRACK");
+    s.tool_release();
+    // The first run went diagonal first; the L hit both its ends, and the
+    // tile between, left with no links, went too.
+    assert!(!s.sim.rail.has(a) && !s.sim.rail.has((a.0 + 2, a.1 + 2)));
+    assert!(!s.sim.rail.has((a.0 + 1, a.1 + 1)));
+    assert!(s.sim.rail.has((a.0 + 3, a.1 + 2)));
+    assert!(s.sim.company(PLAYER).money < money, "removal costs");
+}
+
+#[test]
+fn rail_tool_plans_round_what_is_in_the_way() {
+    let mut g = flat_game();
+    tap(&mut g, Key::Tool(3));
+    let s = play(&mut g);
+    let a = (2..s.sim.size - 12)
+        .flat_map(|z| (2..s.sim.size - 12).map(move |x| (x, z)))
+        .find(|&(x, z)| (0..10).all(|j| (0..10).all(|i| s.sim.tile_use((x + i, z + j)).is_empty())))
+        .unwrap();
+    // A rival's short line across the way.
+    let wall = (a.1 + 2..a.1 + 6).map(|z| (a.0 + 4, z)).collect();
+    let cmd = crate::sim::command::Command::BuildTrack {
+        path: wall,
+        kind: Default::default(),
+    };
+    s.sim.ensure_company(1);
+    s.sim.apply(&s.world, 1, &cmd).unwrap();
+    s.hover = Some((a.0, a.1 + 4));
+    s.tool_press();
+    s.hover = Some((a.0 + 8, a.1 + 4));
+    let p = s.preview().unwrap();
+    assert!(p.ok, "{p:?}");
+    let blocked = |t: (u32, u32)| t.0 == a.0 + 4 && (a.1 + 2..a.1 + 6).contains(&t.1);
+    assert!(p.tiles.iter().all(|&(t, _)| !blocked(t)), "a detour: {p:?}");
+    s.tool_release();
+    assert!(s.sim.rail.owner((a.0 + 8, a.1 + 4)) == Some(PLAYER));
 }
