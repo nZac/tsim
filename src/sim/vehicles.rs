@@ -82,7 +82,6 @@ const TRUCK: VehicleSpec = VehicleSpec {
 };
 
 impl VehicleKind {
-    #[allow(dead_code)] // For the UI tracks (buy menus); the sim needs no list.
     pub const ALL: [VehicleKind; 2] = [VehicleKind::Bus, VehicleKind::Truck];
 
     pub fn spec(self) -> &'static VehicleSpec {

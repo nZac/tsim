@@ -86,16 +86,6 @@ impl Default for Versions {
 }
 
 impl Versions {
-    #[allow(dead_code)] // For render's per-layer rebuilds (C4).
-    pub fn get(&self, layer: Layer) -> u64 {
-        match layer {
-            Layer::Roads => self.roads,
-            Layer::Buildings => self.buildings,
-            Layer::Stations => self.stations,
-            Layer::Routes => self.routes,
-        }
-    }
-
     fn max(&self) -> u64 {
         self.roads
             .max(self.buildings)
