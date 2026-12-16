@@ -24,7 +24,7 @@ pub const STATION_REMOVE: Money = 1_000;
 /// Yearly upkeep per bus stop, charged monthly.
 pub const STATION_UPKEEP: Money = 600;
 /// Tiles a stop reaches in each direction for passengers (a 7x7 square).
-pub const CATCHMENT: i32 = 3;
+pub const CATCHMENT: i64 = 3;
 
 /// Buying a bus.
 pub const BUS_PRICE: Money = 30_000;

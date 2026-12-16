@@ -7,6 +7,7 @@ use super::Sim;
 use super::company::{Category, CompanyId};
 use super::economy::*;
 use super::roads::{Dir, Owner, Tile};
+use super::stations::{START_RATING, Station, StationId, straight};
 use crate::world::World;
 use serde::{Deserialize, Serialize};
 
@@ -16,15 +17,23 @@ pub enum Command {
     /// Road along a run of adjacent tiles, joining each to the next. Tiles that
     /// already have road are reused for free.
     BuildRoad { path: Vec<Tile> },
-    /// Removes the company's own road from these tiles (others are skipped).
+    /// Removes the company's own road from these tiles (others, and tiles with
+    /// a stop on them, are skipped).
     RemoveRoad { tiles: Vec<Tile> },
+    /// A bus stop on a straight road tile.
+    BuildStation { tile: Tile },
+    /// Removes one of the company's stops.
+    RemoveStation { station: StationId },
 }
 
 impl Command {
     /// The ledger category the command's cost is booked under.
     fn category(&self) -> Category {
         match self {
-            Command::BuildRoad { .. } | Command::RemoveRoad { .. } => Category::Construction,
+            Command::BuildRoad { .. }
+            | Command::RemoveRoad { .. }
+            | Command::BuildStation { .. }
+            | Command::RemoveStation { .. } => Category::Construction,
         }
     }
 }
@@ -115,6 +124,10 @@ impl Sim {
                 let mut count = 0;
                 let mut last_refusal = None;
                 for &t in tiles {
+                    if self.station_at(t).is_some() {
+                        last_refusal = Some(Refusal::at("REMOVE THE STOP FIRST", t));
+                        continue;
+                    }
                     match self.roads.owner(t) {
                         Some(Owner::Company(id)) if id == company => count += 1,
                         Some(Owner::Town) => last_refusal = Some(Refusal::at("TOWN ROAD", t)),
@@ -132,6 +145,32 @@ impl Sim {
                 }
                 Ok(ROAD_REMOVE * count)
             }
+            Command::BuildStation { tile } => {
+                let t = *tile;
+                if !world.contains(t.0 as i64, t.1 as i64) {
+                    return Err(Refusal::at("OUTSIDE THE WORLD", t));
+                }
+                if !self.roads.has(t) {
+                    return Err(Refusal::at("STOPS GO ON ROADS", t));
+                }
+                if self.station_at(t).is_some() {
+                    return Err(Refusal::at("ALREADY A STOP HERE", t));
+                }
+                if !straight(self.roads.links(t)) {
+                    return Err(Refusal::at("NEEDS A STRAIGHT ROAD", t));
+                }
+                Ok(STATION)
+            }
+            Command::RemoveStation { station } => match self.station(*station) {
+                Some(s) if s.owner == company => {
+                    if self.vehicles_calling_at(*station) > 0 {
+                        return Err(Refusal::at("BUSES STILL CALL HERE", s.tile));
+                    }
+                    Ok(STATION_REMOVE)
+                }
+                Some(s) => Err(Refusal::at("NOT YOUR STOP", s.tile)),
+                None => Err(Refusal::new("NO SUCH STOP")),
+            },
         }
     }
 
@@ -157,10 +196,34 @@ impl Sim {
             }
             Command::RemoveRoad { tiles } => {
                 for &t in tiles {
-                    if self.roads.owner(t) == Some(Owner::Company(company)) {
+                    if self.roads.owner(t) == Some(Owner::Company(company))
+                        && self.station_at(t).is_none()
+                    {
                         self.roads.remove(t);
                     }
                 }
+            }
+            Command::BuildStation { tile } => {
+                let (town, name) = self.station_name(*tile);
+                let id = self.next_station_id;
+                self.next_station_id += 1;
+                self.stations.push(Station {
+                    id,
+                    owner: company,
+                    tile: *tile,
+                    name,
+                    town,
+                    waiting: 0,
+                    rating: START_RATING,
+                    last_pickup: None,
+                    boarded_month: 0,
+                    boarded_last_month: 0,
+                    delivered_month: 0,
+                    delivered_last_month: 0,
+                });
+            }
+            Command::RemoveStation { station } => {
+                self.stations.retain(|s| s.id != *station);
             }
         }
         if cost != 0 {
@@ -259,5 +322,43 @@ mod tests {
         assert_eq!(s.apply(&w, PLAYER, &both), Ok(2 * ROAD_REMOVE));
         assert!(s.roads.has((3, 1)), "the rival's tile stays");
         assert!(!s.roads.has((3, 2)));
+    }
+
+    #[test]
+    fn stops_need_a_straight_road_and_block_its_removal() {
+        let (w, mut s) = flat();
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuildRoad {
+                path: l_path((1, 1), (5, 3)),
+            },
+        )
+        .unwrap();
+        let corner = Command::BuildStation { tile: (5, 1) };
+        assert_eq!(
+            s.quote(&w, PLAYER, &corner).unwrap_err().reason,
+            "NEEDS A STRAIGHT ROAD"
+        );
+        let off = Command::BuildStation { tile: (1, 5) };
+        assert_eq!(
+            s.quote(&w, PLAYER, &off).unwrap_err().reason,
+            "STOPS GO ON ROADS"
+        );
+        let ok = Command::BuildStation { tile: (3, 1) };
+        assert_eq!(s.apply(&w, PLAYER, &ok), Ok(STATION));
+        let id = s.station_at((3, 1)).unwrap().id;
+        assert!(s.quote(&w, PLAYER, &ok).is_err(), "only one stop per tile");
+        let dig = Command::RemoveRoad {
+            tiles: vec![(3, 1)],
+        };
+        assert_eq!(
+            s.quote(&w, PLAYER, &dig).unwrap_err().reason,
+            "REMOVE THE STOP FIRST"
+        );
+        let theirs = Command::RemoveStation { station: id };
+        assert!(s.quote(&w, 1, &theirs).is_err());
+        assert_eq!(s.apply(&w, PLAYER, &theirs), Ok(STATION_REMOVE));
+        assert!(s.stations.is_empty());
     }
 }

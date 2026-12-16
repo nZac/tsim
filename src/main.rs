@@ -233,6 +233,10 @@ fn main() {
             eprintln!("--cmd {json}: {e}");
         }
     }
+    if args.iter().any(|a| a == "--list-towns") {
+        game.dev_list_towns();
+        return;
+    }
     if let Some(look) = value("--look") {
         let v: Vec<f32> = look.split(',').filter_map(|p| p.parse().ok()).collect();
         if let [x, z, zoom] = v[..] {

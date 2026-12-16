@@ -10,16 +10,18 @@ use crate::sim::roads::{Owner, Tile, l_path};
 pub(super) enum Tool {
     Inspect,
     Road,
+    Stop,
     Bulldoze,
 }
 
 impl Tool {
-    pub(super) const ALL: [Tool; 3] = [Tool::Inspect, Tool::Road, Tool::Bulldoze];
+    pub(super) const ALL: [Tool; 4] = [Tool::Inspect, Tool::Road, Tool::Stop, Tool::Bulldoze];
 
     pub(super) fn name(self) -> &'static str {
         match self {
             Tool::Inspect => "INSPECT",
             Tool::Road => "BUILD ROAD",
+            Tool::Stop => "BUS STOP",
             Tool::Bulldoze => "BULLDOZE",
         }
     }
@@ -28,6 +30,7 @@ impl Tool {
         match self {
             Tool::Inspect => Icon::Pointer,
             Tool::Road => Icon::Road,
+            Tool::Stop => Icon::Stop,
             Tool::Bulldoze => Icon::Bulldoze,
         }
     }
@@ -42,7 +45,8 @@ impl Tool {
         match self {
             Tool::Inspect => "CLICK TO SEE DETAILS, DRAG TO PAN",
             Tool::Road => "DRAG, OR CLICK POINT TO POINT. RIGHT-CLICK ENDS",
-            Tool::Bulldoze => "CLICK OR DRAG OVER YOUR ROADS",
+            Tool::Stop => "CLICK A STRAIGHT ROAD. THE SQUARE SHOWS WHO IT SERVES",
+            Tool::Bulldoze => "CLICK A STOP, OR DRAG OVER YOUR ROADS",
         }
     }
 }
@@ -53,6 +57,8 @@ pub(super) const REUSE_TINT: u32 = 0x9EC5FF;
 pub(super) const BAD_TINT: u32 = 0xFF4A4A;
 pub(super) const DEMOLISH_TINT: u32 = 0xFF8A3D;
 pub(super) const NEUTRAL_TINT: u32 = 0xC8C8C8;
+pub(super) const CATCHMENT_TINT: u32 = 0x4F9DFF;
+pub(super) const COVERED_TINT: u32 = 0xB6E3FF;
 
 #[derive(Clone, Debug)]
 pub(super) struct ToolState {
@@ -162,7 +168,52 @@ impl Session {
                     ok,
                 })
             }
+            Tool::Stop => {
+                let mut tiles: Vec<(Tile, u32)> = self
+                    .sim
+                    .catchment(hover)
+                    .filter(|&t| t != hover)
+                    .map(|t| {
+                        let tint = if self.sim.house_at(t).is_some() {
+                            COVERED_TINT
+                        } else {
+                            CATCHMENT_TINT
+                        };
+                        (t, tint)
+                    })
+                    .collect();
+                let cmd = SimCommand::BuildStation { tile: hover };
+                let quote = self.sim.quote(&self.world, me, &cmd);
+                tiles.push((hover, if quote.is_ok() { OK_TINT } else { BAD_TINT }));
+                let people = self.sim.catchment_population(hover);
+                let (detail, ok) = match quote {
+                    Ok(cost) => price_line(cost, cash),
+                    Err(r) => (r.to_string(), false),
+                };
+                Some(Preview {
+                    tiles,
+                    title: format!("BUS STOP  COVERS {people} PEOPLE"),
+                    detail,
+                    ok,
+                })
+            }
             Tool::Bulldoze => {
+                if self.tools.pressed.is_none_or(|p| p == hover)
+                    && let Some(st) = self.sim.station_at(hover)
+                {
+                    let cmd = SimCommand::RemoveStation { station: st.id };
+                    let (detail, ok) = match self.sim.quote(&self.world, me, &cmd) {
+                        Ok(cost) => price_line(cost, cash),
+                        Err(r) => (r.to_string(), false),
+                    };
+                    let tint = if ok { DEMOLISH_TINT } else { BAD_TINT };
+                    return Some(Preview {
+                        tiles: vec![(hover, tint)],
+                        title: format!("REMOVE {}", st.name),
+                        detail,
+                        ok,
+                    });
+                }
                 let start = self.tools.pressed.unwrap_or(hover);
                 let path = l_path(start, hover);
                 let tiles = path
@@ -193,10 +244,12 @@ impl Session {
 
     /// Selects whatever is under the mouse for the inspector (or clears it).
     pub(super) fn select_at_hover(&mut self) {
-        self.selected = self
-            .hover
-            .and_then(|t| self.sim.town_at(t))
-            .map(Selection::Town);
+        self.selected = self.hover.and_then(|t| {
+            if let Some(st) = self.sim.station_at(t) {
+                return Some(Selection::Station(st.id));
+            }
+            self.sim.town_at(t).map(Selection::Town)
+        });
     }
 
     /// Carries out a command for the player and reports the result.
@@ -245,12 +298,22 @@ impl Session {
                     Err(r) => Some(r.to_string()),
                 }
             }
-            Tool::Bulldoze => match self.act(SimCommand::RemoveRoad {
-                tiles: l_path(pressed, t),
-            }) {
+            Tool::Stop => match self.act(SimCommand::BuildStation { tile: t }) {
                 Ok(_) => None,
                 Err(r) => Some(r.to_string()),
             },
+            Tool::Bulldoze => {
+                let cmd = match self.sim.station_at(t) {
+                    Some(st) if t == pressed => SimCommand::RemoveStation { station: st.id },
+                    _ => SimCommand::RemoveRoad {
+                        tiles: l_path(pressed, t),
+                    },
+                };
+                match self.act(cmd) {
+                    Ok(_) => None,
+                    Err(r) => Some(r.to_string()),
+                }
+            }
         }
     }
 }

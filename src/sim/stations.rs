@@ -1,0 +1,214 @@
+//! Bus stops: where passengers wait. A stop gathers passengers from the houses
+//! within its catchment each day, more when it is served often; when stops of
+//! different companies cover the same houses, the better-rated one gets more.
+
+use super::Sim;
+use super::company::CompanyId;
+use super::economy::CATCHMENT;
+use super::roads::{Dir, Tile};
+use super::towns::TownId;
+use serde::{Deserialize, Serialize};
+
+pub type StationId = u32;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Station {
+    pub id: StationId,
+    pub owner: CompanyId,
+    pub tile: Tile,
+    pub name: String,
+    /// The town it was built in (or nearest to).
+    pub town: Option<TownId>,
+    /// Passengers waiting to board.
+    pub waiting: u32,
+    /// 0..=100: how well served the stop is; drives how many passengers come.
+    pub rating: u8,
+    /// The day a bus last called to pick up, if ever.
+    pub last_pickup: Option<u64>,
+    /// Passengers who boarded / got off here, this month and last.
+    pub boarded_month: u32,
+    pub boarded_last_month: u32,
+    pub delivered_month: u32,
+    pub delivered_last_month: u32,
+}
+
+/// Rating a new stop starts with.
+pub const START_RATING: u8 = 60;
+/// Passengers a house of population `p` makes per day at full rating, as `p / this`.
+pub const PEOPLE_PER_DAILY_PASSENGER: f32 = 50.0;
+/// Waiting passengers beyond this start to give up and leave.
+pub const PATIENCE: u32 = 120;
+/// A stop accepts arriving passengers only if it covers at least this many people.
+pub const MIN_ACCEPT_POPULATION: u32 = 10;
+
+const SUFFIXES: [&str; 9] = [
+    "CENTRAL", "NORTH", "EAST", "SOUTH", "WEST", "MARKET", "PARK", "CROSS", "HIGH ST",
+];
+
+/// Whether a stop may go on a road tile with these links: straight or a dead end.
+pub fn straight(links: u8) -> bool {
+    let ns = Dir::N.bit() | Dir::S.bit();
+    let ew = Dir::E.bit() | Dir::W.bit();
+    links != 0 && (links & !ns == 0 || links & !ew == 0)
+}
+
+impl Sim {
+    pub fn station(&self, id: StationId) -> Option<&Station> {
+        self.stations.iter().find(|s| s.id == id)
+    }
+
+    pub fn station_mut(&mut self, id: StationId) -> Option<&mut Station> {
+        self.stations.iter_mut().find(|s| s.id == id)
+    }
+
+    pub fn station_at(&self, t: Tile) -> Option<&Station> {
+        self.stations.iter().find(|s| s.tile == t)
+    }
+
+    /// Tiles a stop on `t` gathers passengers from.
+    pub fn catchment(&self, t: Tile) -> impl Iterator<Item = Tile> + use<> {
+        let size = self.size as i64;
+        let (cx, cz) = (t.0 as i64, t.1 as i64);
+        (-CATCHMENT..=CATCHMENT).flat_map(move |dz| {
+            (-CATCHMENT..=CATCHMENT).filter_map(move |dx| {
+                let (x, z) = (cx + dx, cz + dz);
+                (x >= 0 && z >= 0 && x < size && z < size).then_some((x as u32, z as u32))
+            })
+        })
+    }
+
+    /// People living within reach of a stop on `t`.
+    pub fn catchment_population(&self, t: Tile) -> u32 {
+        self.catchment(t)
+            .filter_map(|c| self.house_at(c))
+            .map(|h| h.population as u32)
+            .sum()
+    }
+
+    /// Whether passengers can get off at a stop (it is near enough people).
+    pub fn accepts(&self, s: &Station) -> bool {
+        self.catchment_population(s.tile) >= MIN_ACCEPT_POPULATION
+    }
+
+    /// A name for a new stop: its town and which part of town it is in.
+    pub(super) fn station_name(&self, t: Tile) -> (Option<TownId>, String) {
+        let Some((id, d)) = self.nearest_town(t) else {
+            return (None, format!("STOP {}", self.next_station_id));
+        };
+        let town = &self.towns[id as usize];
+        let (dx, dz) = (
+            t.0 as f32 - town.center.0 as f32,
+            t.1 as f32 - town.center.1 as f32,
+        );
+        let first = if d <= 1.5 {
+            0
+        } else if dz.abs() >= dx.abs() {
+            if dz < 0.0 { 1 } else { 3 }
+        } else if dx > 0.0 {
+            2
+        } else {
+            4
+        };
+        let base = &town.name;
+        let taken = |n: &str| self.stations.iter().any(|s| s.name == n);
+        for k in 0..SUFFIXES.len() {
+            let name = format!("{base} {}", SUFFIXES[(first + k) % SUFFIXES.len()]);
+            if !taken(&name) {
+                return (Some(id), name);
+            }
+        }
+        (Some(id), format!("{base} {}", self.next_station_id))
+    }
+
+    /// Daily: passengers arrive at served stops, impatient ones leave, ratings move.
+    pub(super) fn station_day(&mut self) {
+        let today = self.day();
+        let served = self.served_stations();
+        // Each house's daily passengers are shared among the served stops that
+        // reach it, in proportion to their ratings.
+        let mut gained = vec![0f32; self.stations.len()];
+        let mut covering: Vec<(usize, f32)> = Vec::new();
+        for h in &self.houses {
+            covering.clear();
+            for (i, s) in self.stations.iter().enumerate() {
+                let near = (s.tile.0 as i64 - h.tile.0 as i64).abs() <= CATCHMENT
+                    && (s.tile.1 as i64 - h.tile.1 as i64).abs() <= CATCHMENT;
+                if near && served.contains(&s.id) {
+                    covering.push((i, s.rating as f32 / 100.0));
+                }
+            }
+            if covering.is_empty() {
+                continue;
+            }
+            let best = covering.iter().map(|c| c.1).fold(0.0, f32::max);
+            let total: f32 = covering.iter().map(|c| c.1).sum::<f32>().max(1e-3);
+            let made = h.population as f32 / PEOPLE_PER_DAILY_PASSENGER * best;
+            for &(i, r) in &covering {
+                gained[i] += made * r / total;
+            }
+        }
+        for (i, s) in self.stations.iter_mut().enumerate() {
+            let g = gained[i];
+            let whole = g.floor() as u32 + self.rng.chance(g.fract()) as u32;
+            s.waiting += whole;
+            if s.waiting > PATIENCE {
+                s.waiting -= (s.waiting - PATIENCE).div_ceil(10);
+            }
+            // Rating drifts toward a target set by how recently a bus called and
+            // how many are left waiting.
+            let since = s.last_pickup.map(|d| today.saturating_sub(d));
+            let mut target: i32 = 30;
+            target += match since {
+                Some(0..=3) => 40,
+                Some(4..=7) => 30,
+                Some(8..=15) => 15,
+                Some(16..=30) => 5,
+                _ => 0,
+            };
+            target += match s.waiting {
+                0..50 => 20,
+                50..100 => 10,
+                100..200 => 0,
+                _ => -15,
+            };
+            let r = s.rating as i32;
+            s.rating = (r + (target - r).clamp(-2, 2)).clamp(0, 100) as u8;
+        }
+    }
+
+    /// How many buses have this stop on their route.
+    pub fn vehicles_calling_at(&self, _id: StationId) -> usize {
+        0
+    }
+
+    /// Stops that a bus has called at.
+    pub fn served_stations(&self) -> Vec<StationId> {
+        self.stations
+            .iter()
+            .filter(|s| s.last_pickup.is_some())
+            .map(|s| s.id)
+            .collect()
+    }
+
+    pub(super) fn station_month(&mut self) {
+        for s in &mut self.stations {
+            s.boarded_last_month = std::mem::take(&mut s.boarded_month);
+            s.delivered_last_month = std::mem::take(&mut s.delivered_month);
+        }
+        for t in &mut self.towns {
+            t.boarded_last_month = std::mem::take(&mut t.boarded_month);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stops_go_on_straight_road_only() {
+        let (n, e, s, w) = (Dir::N.bit(), Dir::E.bit(), Dir::S.bit(), Dir::W.bit());
+        assert!(straight(n | s) && straight(e | w) && straight(n) && straight(w));
+        assert!(!straight(n | e) && !straight(n | e | s) && !straight(0));
+    }
+}

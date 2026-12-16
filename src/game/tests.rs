@@ -343,7 +343,7 @@ fn bulldozer_removes_own_road_and_right_click_cancels() {
     g.mouse_right(false);
     assert_eq!(play(&mut g).tools.anchor, None, "right-click ends the road");
     assert_eq!(play(&mut g).tools.tool, Tool::Road);
-    tap(&mut g, Key::Tool(3));
+    tap(&mut g, Key::Tool(4));
     let s = play(&mut g);
     s.hover = Some((3, 2));
     s.tool_press();

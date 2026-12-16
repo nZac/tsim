@@ -152,13 +152,82 @@ pub fn road_tile(buf: &mut MeshBuf, world: &World, t: Tile, links: u8) {
     }
 }
 
-/// Everything drawn on the ground: every road tile.
+/// Everything drawn on the ground: every road tile, and stops' kerb markings.
 pub fn build_decals(world: &World, sim: &Sim) -> MeshBuf {
     let mut buf = MeshBuf::default();
     for (t, links, _) in sim.roads.tiles() {
         road_tile(&mut buf, world, t, links);
     }
+    for st in &sim.stations {
+        let (x, z) = (st.tile.0 as f32, st.tile.1 as f32);
+        let color = sim.company(st.owner).color;
+        // A painted bay along the kerb, on the side the shelter stands.
+        let r = if along_z(sim.roads.links(st.tile)) {
+            [
+                x + 0.5 + ROAD_HALF - 0.1,
+                z + 0.15,
+                x + 0.5 + ROAD_HALF,
+                z + 0.85,
+            ]
+        } else {
+            [
+                x + 0.15,
+                z + 0.5 + ROAD_HALF - 0.1,
+                x + 0.85,
+                z + 0.5 + ROAD_HALF,
+            ]
+        };
+        drape(&mut buf, world, r, 0.035, color);
+    }
     buf
+}
+
+/// Whether a road tile runs north-south.
+fn along_z(links: u8) -> bool {
+    links & (Dir::N.bit() | Dir::S.bit()) != 0
+}
+
+/// A bus shelter beside the road with a sign in the owner's colour.
+pub fn shelter(buf: &mut MeshBuf, world: &World, sim: &Sim, st: &crate::sim::stations::Station) {
+    let (x, z) = (st.tile.0 as f32, st.tile.1 as f32);
+    let color = sim.company(st.owner).color;
+    let ns = along_z(sim.roads.links(st.tile));
+    // Shelter footprint on the kerb (east side of a north-south road, south side
+    // of an east-west one).
+    let (x0, z0, x1, z1) = if ns {
+        (x + 0.84, z + 0.25, x + 1.0, z + 0.75)
+    } else {
+        (x + 0.25, z + 0.84, x + 0.75, z + 1.0)
+    };
+    let g = world.mesh_height((x0 + x1) / 2.0, (z0 + z1) / 2.0);
+    buf.cuboid(x0, z0, x1, z1, g - 0.05, g + 0.3, 0xB8C4CC, color);
+    // Sign: a post and a coloured plate.
+    let (px, pz) = if ns {
+        (x + 0.92, z + 0.18)
+    } else {
+        (x + 0.18, z + 0.92)
+    };
+    let pg = world.mesh_height(px, pz);
+    buf.cuboid(
+        px - 0.015,
+        pz - 0.015,
+        px + 0.015,
+        pz + 0.015,
+        pg - 0.05,
+        pg + 0.5,
+        0x444444,
+        0x444444,
+    );
+    buf.cuboid(
+        px - 0.08,
+        pz - 0.08,
+        px + 0.08,
+        pz + 0.08,
+        pg + 0.4,
+        pg + 0.56,
+        color,
+        color,
+    );
 }
 
 const WALLS: [u32; 6] = [0xE8DCC4, 0xD9C9A8, 0xCFD8DC, 0xF2E3C6, 0xC9B79C, 0xE6D0C0];
@@ -294,6 +363,9 @@ pub fn build_solids(world: &World, sim: &Sim) -> MeshBuf {
     let mut buf = MeshBuf::default();
     for h in &sim.houses {
         house(&mut buf, world, h);
+    }
+    for st in &sim.stations {
+        shelter(&mut buf, world, sim, st);
     }
     buf
 }

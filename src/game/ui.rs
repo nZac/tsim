@@ -11,7 +11,7 @@ pub(super) const SHORTCUTS: [(&str, &str); 14] = [
     ("+ / -", "ZOOM"),
     ("SCROLL", "ZOOM"),
     ("DRAG", "PAN"),
-    ("1 2 3", "TOOLS"),
+    ("1 - 4", "TOOLS"),
     ("RIGHT-CLICK", "CANCEL / PAN"),
     ("SPACE", "PAUSE TIME"),
     ("C", "FINANCES"),
@@ -579,6 +579,41 @@ impl Game {
                 );
             }
         }
+        self.draw_stop_labels(canvas, s, l);
+    }
+
+    /// Stop names and waiting passengers, shown when close enough to tell them apart.
+    pub(super) fn draw_stop_labels(&self, canvas: &mut Canvas, s: &Session, l: &Layout) {
+        if s.camera.distance() > 90.0 {
+            return;
+        }
+        for st in &s.sim.stations {
+            let (x, z) = (st.tile.0 as f32 + 0.5, st.tile.1 as f32 + 0.5);
+            let y = s.world.surface_at(x, z) + 0.9;
+            let Some((sx, sy)) = self.to_screen(s, [x, y, z]) else {
+                continue;
+            };
+            let selected = s.selected == Some(Selection::Station(st.id));
+            let scale = l.text * 0.85;
+            let count = st.waiting.to_string();
+            let nw = font::text_width(&st.name, scale) as i32;
+            let cw = font::text_width(&count, scale) as i32;
+            let w = nw + cw + l.t(16);
+            let h = l.t(11);
+            let (bx, by) = (sx - w / 2, sy - h);
+            canvas.fill_rect_alpha(bx, by, w, h, BACKGROUND, if selected { 240 } else { 200 });
+            let color = s.sim.company(st.owner).color;
+            canvas.fill_rect(bx, by, l.t(3), h, color);
+            let ty = by + (h - font::cap_height(scale)) / 2;
+            canvas.text_f(
+                bx + l.t(6),
+                ty,
+                &st.name,
+                scale,
+                if selected { ACCENT } else { TEXT },
+            );
+            canvas.text_f(bx + l.t(10) + nw, ty, &count, scale, ACCENT);
+        }
     }
 
     /// Details of the selected thing, top right.
@@ -607,6 +642,41 @@ impl Game {
                         (
                             "BOARDED LAST MONTH".into(),
                             t.boarded_last_month.to_string(),
+                        ),
+                    ],
+                )
+            }
+            Selection::Station(id) => {
+                let Some(st) = s.sim.station(id) else {
+                    return;
+                };
+                let owner = s.sim.company(st.owner);
+                let last = match st.last_pickup {
+                    Some(d) => match s.sim.day() - d {
+                        0 => "TODAY".to_string(),
+                        1 => "YESTERDAY".to_string(),
+                        n => format!("{n} DAYS AGO"),
+                    },
+                    None => "NEVER".to_string(),
+                };
+                (
+                    st.name.clone(),
+                    vec![
+                        ("BUS STOP".into(), owner.name.clone()),
+                        ("WAITING".into(), st.waiting.to_string()),
+                        ("RATING".into(), format!("{}%", st.rating)),
+                        (
+                            "COVERS".into(),
+                            format!("{} PEOPLE", s.sim.catchment_population(st.tile)),
+                        ),
+                        ("LAST BUS".into(), last),
+                        (
+                            "BOARDED LAST MONTH".into(),
+                            st.boarded_last_month.to_string(),
+                        ),
+                        (
+                            "ARRIVED LAST MONTH".into(),
+                            st.delivered_last_month.to_string(),
                         ),
                     ],
                 )

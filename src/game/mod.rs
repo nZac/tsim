@@ -110,6 +110,7 @@ struct Session {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Selection {
     Town(crate::sim::towns::TownId),
+    Station(crate::sim::stations::StationId),
 }
 
 impl Session {
@@ -318,6 +319,18 @@ impl Game {
             .map_err(|r| r.to_string())
     }
 
+    /// Dev: prints the open world's towns.
+    pub fn dev_list_towns(&self) {
+        if let Some(s) = self.session() {
+            for t in &s.sim.towns {
+                println!(
+                    "{} {} at {},{} pop {}",
+                    t.id, t.name, t.center.0, t.center.1, t.population
+                );
+            }
+        }
+    }
+
     /// Dev: points the camera at a tile with a zoom.
     pub fn dev_look(&mut self, x: f32, z: f32, zoom: f32) {
         if let Screen::Play(s) = &mut self.screen {
@@ -517,6 +530,7 @@ impl Game {
                 (s.camera.angle * 200.0) as i32,
                 (s.camera.focus_y * 8.0) as i32,
                 s.sim.version,
+                s.sim.day(),
             )
                 .hash(&mut h);
             if let Some(p) = s.preview() {
