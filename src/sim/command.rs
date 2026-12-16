@@ -61,6 +61,12 @@ pub enum Command {
     },
     /// Removes a route that has no vehicles left.
     DeleteRoute { route: RouteId },
+    /// Turns "load until full" on or off at a route's `stop`th stop (from 0).
+    SetWaitFull {
+        route: RouteId,
+        stop: usize,
+        on: bool,
+    },
 }
 
 impl Command {
@@ -78,7 +84,8 @@ impl Command {
             | Command::SetRoute { .. }
             | Command::CreateRoute { .. }
             | Command::EditRoute { .. }
-            | Command::DeleteRoute { .. } => Layer::Routes,
+            | Command::DeleteRoute { .. }
+            | Command::SetWaitFull { .. } => Layer::Routes,
         }
     }
 
@@ -97,7 +104,8 @@ impl Command {
             | Command::SetRoute { .. }
             | Command::CreateRoute { .. }
             | Command::EditRoute { .. }
-            | Command::DeleteRoute { .. } => Category::Vehicles,
+            | Command::DeleteRoute { .. }
+            | Command::SetWaitFull { .. } => Category::Vehicles,
         }
     }
 }
@@ -167,6 +175,9 @@ impl Sim {
             Command::CreateRoute { stops } => self.quote_create_route(company, stops),
             Command::EditRoute { route, stops } => self.quote_edit_route(company, *route, stops),
             Command::DeleteRoute { route } => self.quote_delete_route(company, *route),
+            Command::SetWaitFull { route, stop, .. } => {
+                self.quote_set_wait_full(company, *route, *stop)
+            }
         }
     }
 
@@ -201,6 +212,9 @@ impl Sim {
             Command::CreateRoute { stops } => self.apply_create_route(company, stops),
             Command::EditRoute { route, stops } => self.apply_edit_route(*route, stops),
             Command::DeleteRoute { route } => self.apply_delete_route(*route),
+            Command::SetWaitFull { route, stop, on } => {
+                self.apply_set_wait_full(*route, *stop, *on)
+            }
         }
         if cost != 0 {
             self.company_mut(company).book(cmd.category(), -cost);

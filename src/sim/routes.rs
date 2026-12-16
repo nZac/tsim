@@ -18,11 +18,65 @@ pub struct Route {
     /// Numbered per company: "ROUTE 3".
     pub number: u32,
     pub stops: Vec<StationId>,
+    /// Orders for each stop, by its place in `stops` (missing ones are the
+    /// default). Older saves have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orders: Vec<StopOrder>,
+}
+
+/// What a vehicle on a route does at one of its stops, beyond calling there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StopOrder {
+    /// "Load until full": stay at the stop, loading, until full or until
+    /// nothing more can come for it (see `Sim::can_fill`).
+    #[serde(default)]
+    pub wait_full: bool,
 }
 
 impl Route {
     pub fn name(&self) -> String {
         format!("ROUTE {}", self.number)
+    }
+
+    /// The orders at the `i`th stop.
+    pub fn order(&self, i: usize) -> StopOrder {
+        self.orders.get(i).copied().unwrap_or_default()
+    }
+
+    fn set_order(&mut self, i: usize, order: StopOrder) {
+        if self.orders.len() < self.stops.len() {
+            self.orders.resize(self.stops.len(), StopOrder::default());
+        }
+        if let Some(o) = self.orders.get_mut(i) {
+            *o = order;
+        }
+        if self.orders.iter().all(|o| *o == StopOrder::default()) {
+            self.orders.clear();
+        }
+    }
+
+    /// New stops; each keeps the orders it had (a stop on the route twice
+    /// takes its earlier places' orders in turn).
+    fn restop(&mut self, stops: Vec<StationId>) {
+        let mut old: Vec<(StationId, StopOrder)> = self
+            .stops
+            .iter()
+            .enumerate()
+            .map(|(i, &s)| (s, self.order(i)))
+            .collect();
+        let orders: Vec<StopOrder> = stops
+            .iter()
+            .map(|&s| match old.iter().position(|o| o.0 == s) {
+                Some(k) => old.remove(k).1,
+                None => StopOrder::default(),
+            })
+            .collect();
+        self.stops = stops;
+        self.orders = if orders.iter().all(|o| *o == StopOrder::default()) {
+            Vec::new()
+        } else {
+            orders
+        };
     }
 }
 
@@ -106,6 +160,7 @@ impl Sim {
             owner: company,
             number,
             stops,
+            orders: Vec::new(),
         });
         id
     }
@@ -113,8 +168,9 @@ impl Sim {
     /// Gives a route new stops, and every vehicle on it too. Vehicles keep
     /// heading for the stop they were heading for, if it is still on the route.
     pub(super) fn set_route_stops(&mut self, id: RouteId, stops: Vec<StationId>) {
+        use super::vehicles::State;
         if let Some(r) = self.routes.iter_mut().find(|r| r.id == id) {
-            r.stops = stops.clone();
+            r.restop(stops.clone());
         }
         for v in self.vehicles.iter_mut().filter(|v| v.line == id) {
             let target = v.target();
@@ -123,8 +179,8 @@ impl Sim {
                 Some(i) => v.next = i,
                 None => {
                     v.next = 0;
-                    if v.state == super::vehicles::State::Driving {
-                        v.state = super::vehicles::State::Lost(0); // re-plan next tick
+                    if matches!(v.state, State::Driving | State::Waiting) {
+                        v.state = State::Lost(0); // re-plan next tick
                     }
                 }
             }
@@ -135,8 +191,20 @@ impl Sim {
     /// no vehicles go.
     pub(super) fn drop_stop_from_routes(&mut self, stop: StationId) {
         for r in &mut self.routes {
-            r.stops.retain(|&s| s != stop);
-            r.stops.dedup();
+            let mut kept: Vec<(StationId, StopOrder)> = r
+                .stops
+                .iter()
+                .enumerate()
+                .filter(|&(_, &s)| s != stop)
+                .map(|(i, &s)| (s, r.order(i)))
+                .collect();
+            kept.dedup_by_key(|k| k.0);
+            r.stops = kept.iter().map(|k| k.0).collect();
+            r.orders = if kept.iter().all(|k| k.1 == StopOrder::default()) {
+                Vec::new()
+            } else {
+                kept.iter().map(|k| k.1).collect()
+            };
         }
         let used: Vec<RouteId> = self.vehicles.iter().map(|v| v.line).collect();
         self.routes
@@ -215,6 +283,39 @@ impl Sim {
             return Err(Refusal::new("SELL ITS VEHICLES FIRST"));
         }
         Ok(0)
+    }
+
+    /// `Command::SetWaitFull`: free, on the company's own route.
+    pub(super) fn quote_set_wait_full(
+        &self,
+        company: CompanyId,
+        route: RouteId,
+        stop: usize,
+    ) -> Result<Money, Refusal> {
+        let stops = self
+            .spec_stops(company, &RouteSpec::Id(route))
+            .map_err(Refusal::new)?;
+        if stop >= stops.len() {
+            return Err(Refusal::new("NO SUCH STOP ON THE ROUTE"));
+        }
+        Ok(0)
+    }
+
+    pub(super) fn apply_set_wait_full(&mut self, route: RouteId, stop: usize, on: bool) {
+        if let Some(r) = self.routes.iter_mut().find(|r| r.id == route) {
+            let mut order = r.order(stop);
+            order.wait_full = on;
+            r.set_order(stop, order);
+        }
+    }
+
+    /// The orders at the stop a vehicle is heading to or standing at (the
+    /// default if its route has changed under it).
+    pub fn stop_order(&self, v: &super::vehicles::Vehicle) -> StopOrder {
+        match self.route(v.line) {
+            Some(r) if v.next < r.stops.len() && r.stops[v.next] == v.target() => r.order(v.next),
+            _ => StopOrder::default(),
+        }
     }
 
     pub(super) fn apply_delete_route(&mut self, route: RouteId) {

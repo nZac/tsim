@@ -433,13 +433,17 @@ impl Game {
 
 /// What a vehicle is doing, in a few words.
 pub(super) fn vehicle_status(sim: &crate::sim::Sim, v: &crate::sim::vehicles::Vehicle) -> String {
-    use crate::sim::vehicles::State;
+    use crate::sim::vehicles::{Carries, State};
     let stop = sim
         .station(v.target())
         .map_or("?".to_string(), |s| s.name.clone());
     match v.state {
         State::Driving => format!("TO {stop}"),
         State::Loading(_) => format!("AT {stop}"),
+        State::Waiting => match v.carries() {
+            Carries::Passengers => format!("WAITING FOR PASSENGERS AT {stop}"),
+            Carries::Cargo(c) => format!("WAITING FOR {} AT {stop}", c.name()),
+        },
         State::Lost(_) => format!("NO ROAD TO {stop}"),
     }
 }

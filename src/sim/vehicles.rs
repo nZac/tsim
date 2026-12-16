@@ -107,6 +107,10 @@ pub enum State {
     Loading(u32),
     /// No road leads to the next stop; tries again at this tick.
     Lost(u64),
+    /// Standing at `route[next]` after its dwell, under a "load until full"
+    /// order: loads as things arrive, and leaves once full or once nothing
+    /// more can come (`Sim::can_fill`).
+    Waiting,
 }
 
 /// Passengers on board who got on at the same stop on the same day.
@@ -462,13 +466,82 @@ impl Sim {
             v.prev_heading = v.heading;
             match v.state {
                 State::Loading(0) => {
-                    v.next = (v.next + 1) % v.route.len();
-                    self.depart(i);
+                    if self.wants_more(i) {
+                        self.vehicles[i].state = State::Waiting;
+                    } else {
+                        self.leave(i);
+                    }
                 }
                 State::Loading(n) => self.vehicles[i].state = State::Loading(n - 1),
+                State::Waiting => self.wait(i),
                 State::Lost(at) if self.tick >= at => self.depart(i),
                 State::Lost(_) => {}
                 State::Driving => self.drive(i),
+            }
+        }
+    }
+
+    /// Done at this stop: on to the next.
+    fn leave(&mut self, i: usize) {
+        let v = &mut self.vehicles[i];
+        v.next = (v.next + 1) % v.route.len();
+        self.depart(i);
+    }
+
+    /// Whether a vehicle at the end of its dwell should stay and wait: its
+    /// stop's orders say to load until full, it has room, and more can come.
+    fn wants_more(&self, i: usize) -> bool {
+        let v = &self.vehicles[i];
+        self.stop_order(v).wait_full && v.passengers() < v.capacity && self.can_fill(v)
+    }
+
+    /// A tick waiting to fill: board what has arrived, then leave if full, if
+    /// the order was taken off, or (checked once a day) if nothing more can come.
+    fn wait(&mut self, i: usize) {
+        let (sid, what) = {
+            let v = &self.vehicles[i];
+            (v.target(), v.carries())
+        };
+        self.board(i, sid, what);
+        let v = &self.vehicles[i];
+        let full = v.passengers() >= v.capacity;
+        let daily = self.tick.is_multiple_of(super::TICKS_PER_DAY);
+        if full || !self.stop_order(v).wait_full || (daily && !self.can_fill(v)) {
+            self.leave(i);
+        }
+    }
+
+    /// Whether more of what a vehicle carries can still come to the stop it
+    /// is at, for it to load: the stop is its owner's and gathers that, and
+    /// something within reach makes it. Passengers: a house with people in
+    /// the stop's catchment. Cargo: an industry in reach that makes it, which
+    /// for a smelter or factory means it has stock to work or made something
+    /// this month or last. Depends only on saved state, so it is deterministic.
+    pub fn can_fill(&self, v: &Vehicle) -> bool {
+        let Some(st) = self.station(v.target()) else {
+            return false;
+        };
+        if st.owner != v.owner {
+            return false;
+        }
+        match v.carries() {
+            Carries::Passengers => {
+                st.kind.gathers_passengers()
+                    && self
+                        .houses
+                        .iter()
+                        .any(|h| h.population > 0 && self.station_covers(st, h.tile))
+            }
+            Carries::Cargo(c) => {
+                st.kind.gathers_cargo()
+                    && self.industries.iter().any(|ind| {
+                        ind.kind.produces() == Some(c)
+                            && (ind.kind.accepts().is_empty()
+                                || ind.stock > 0
+                                || ind.produced_month > 0
+                                || ind.produced_last_month > 0)
+                            && self.station_reaches(st, ind)
+                    })
             }
         }
     }
@@ -573,26 +646,14 @@ impl Sim {
         {
             self.deliver(here, c, delivered);
         }
-        let room = {
-            let v = &self.vehicles[i];
-            v.capacity - v.passengers()
-        };
         let st = self.station_mut(sid).expect("exists");
         st.delivered_month += delivered;
         let first_visit = st.owner == owner && st.last_pickup.is_none();
-        let mut loaded = 0;
-        if st.owner == owner
-            && let Some(n) = st.take(what, room)
-        {
-            loaded = n;
-            st.boarded_month += n;
-            st.last_pickup = Some(today);
-        }
         let town = st.town;
+        self.board(i, sid, what);
         if what == Carries::Passengers
             && let Some(t) = town
         {
-            self.towns[t as usize].boarded_month += loaded;
             // The company's first bus into this town makes the news.
             let before = self.stations.iter().any(|o| {
                 o.owner == owner && o.town == Some(t) && o.id != sid && o.last_pickup.is_some()
@@ -607,8 +668,44 @@ impl Sim {
                 self.post(super::news::NewsKind::Town, text, Some(owner), Some(here));
             }
         }
-        let v = &mut self.vehicles[i];
+        self.vehicles[i].state = State::Loading(spec.dwell);
+        if income > 0 {
+            self.company_mut(owner).book(Category::Income, income);
+            self.events.push(super::Event::Income {
+                company: owner,
+                tile: here,
+                amount: income,
+            });
+        }
+    }
+
+    /// Vehicle `i` loads what is waiting for it at its own stop `sid`, as
+    /// much as it has room for; the stop and town count who boarded.
+    fn board(&mut self, i: usize, sid: StationId, what: Carries) -> u32 {
+        let today = self.day();
+        let (owner, room) = {
+            let v = &self.vehicles[i];
+            (v.owner, v.capacity.saturating_sub(v.passengers()))
+        };
+        let Some(st) = self.station_mut(sid) else {
+            return 0;
+        };
+        if st.owner != owner {
+            return 0;
+        }
+        let Some(loaded) = st.take(what, room) else {
+            return 0;
+        };
+        st.boarded_month += loaded;
+        st.last_pickup = Some(today);
+        let town = st.town;
+        if what == Carries::Passengers
+            && let Some(t) = town
+        {
+            self.towns[t as usize].boarded_month += loaded;
+        }
         if loaded > 0 {
+            let v = &mut self.vehicles[i];
             match v.cargo.iter_mut().find(|l| l.from == sid && l.day == today) {
                 Some(l) => l.count += loaded,
                 None => v.cargo.push(Load {
@@ -618,15 +715,7 @@ impl Sim {
                 }),
             }
         }
-        v.state = State::Loading(spec.dwell);
-        if income > 0 {
-            self.company_mut(owner).book(Category::Income, income);
-            self.events.push(super::Event::Income {
-                company: owner,
-                tile: here,
-                amount: income,
-            });
-        }
+        loaded
     }
 
     /// Daily running costs.
@@ -976,5 +1065,276 @@ mod tests {
         s.after_load();
         assert_eq!(s.routes.len(), 1);
         assert_eq!(s.vehicles[0].line, s.routes[0].id);
+    }
+
+    /// A bus on `a - b` with "load until full" at `a`, standing out its dwell.
+    fn waiting_bus() -> (World, Sim, StationId, StationId) {
+        let (w, mut s, a, b) = line();
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuyBus {
+                route: RouteSpec::Stops(vec![a, b]),
+            },
+        )
+        .unwrap();
+        let route = s.vehicles[0].line;
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::SetWaitFull {
+                route,
+                stop: 0,
+                on: true,
+            },
+        )
+        .unwrap();
+        assert!(s.route(route).unwrap().order(0).wait_full);
+        assert!(!s.route(route).unwrap().order(1).wait_full);
+        for _ in 0..=BUS_DWELL {
+            s.step(&w);
+        }
+        (w, s, a, b)
+    }
+
+    #[test]
+    fn wait_to_fill_stays_until_full() {
+        let (w, mut s, a, _) = waiting_bus();
+        assert_eq!(s.vehicles[0].state, State::Waiting);
+        // Days pass with a few passengers at a time: it stays and boards them.
+        for _ in 0..3 * crate::sim::TICKS_PER_DAY {
+            s.step(&w);
+        }
+        let v = &s.vehicles[0];
+        assert_eq!((v.state.clone(), v.next), (State::Waiting, 0));
+        assert!(v.passengers() < v.capacity);
+        // Enough turn up to fill it: it boards them and leaves.
+        s.station_mut(a).unwrap().waiting = BUS_CAPACITY;
+        s.step(&w);
+        let v = &s.vehicles[0];
+        assert_eq!(v.passengers(), v.capacity);
+        assert_eq!((v.state.clone(), v.next), (State::Driving, 1));
+        assert!(
+            s.station(a).unwrap().waiting > 0,
+            "the rest wait for the next one"
+        );
+    }
+
+    #[test]
+    fn wait_to_fill_gives_up_when_nothing_more_can_come() {
+        // Nobody lives near the stop: it doesn't wait at all.
+        let (w, mut s, a, b) = line();
+        s.houses.retain(|h| h.tile != (12, 11));
+        s.after_load();
+        let near_a = s.station(a).unwrap().clone();
+        assert!(!s.houses.iter().any(|h| s.station_covers(&near_a, h.tile)));
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuyBus {
+                route: RouteSpec::Stops(vec![a, b]),
+            },
+        )
+        .unwrap();
+        let route = s.vehicles[0].line;
+        let on = Command::SetWaitFull {
+            route,
+            stop: 0,
+            on: true,
+        };
+        s.apply(&w, PLAYER, &on).unwrap();
+        assert!(!s.can_fill(&s.vehicles[0]));
+        for _ in 0..=BUS_DWELL {
+            s.step(&w);
+        }
+        assert_eq!(s.vehicles[0].state, State::Driving);
+
+        // Waiting, then the people go: it leaves by the next day's check.
+        let (w, mut s, _, _) = waiting_bus();
+        assert_eq!(s.vehicles[0].state, State::Waiting);
+        s.houses.clear();
+        s.after_load();
+        for _ in 0..crate::sim::TICKS_PER_DAY {
+            s.step(&w);
+        }
+        assert_eq!(s.vehicles[0].next, 1, "left for the next stop");
+        assert_ne!(s.vehicles[0].state, State::Waiting);
+    }
+
+    #[test]
+    fn turning_the_order_off_lets_a_waiting_vehicle_go() {
+        let (w, mut s, _, _) = waiting_bus();
+        let route = s.vehicles[0].line;
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::SetWaitFull {
+                route,
+                stop: 0,
+                on: false,
+            },
+        )
+        .unwrap();
+        assert!(
+            s.route(route).unwrap().orders.is_empty(),
+            "all off saves nothing"
+        );
+        s.step(&w);
+        assert_eq!(s.vehicles[0].state, State::Driving);
+        // Only the owner, and only stops on the route.
+        let bad = Command::SetWaitFull {
+            route,
+            stop: 2,
+            on: true,
+        };
+        assert!(s.quote(&w, PLAYER, &bad).is_err());
+        let theirs = Command::SetWaitFull {
+            route,
+            stop: 0,
+            on: true,
+        };
+        assert_eq!(
+            s.quote(&w, 1, &theirs).unwrap_err().reason,
+            "NOT YOUR ROUTE"
+        );
+    }
+
+    #[test]
+    fn orders_follow_their_stops_when_the_route_is_edited() {
+        let (w, mut s, a, b) = waiting_bus();
+        let route = s.vehicles[0].line;
+        s.apply(&w, PLAYER, &Command::BuildStation { tile: (25, 10) })
+            .unwrap();
+        let c = s.stations[2].id;
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::EditRoute {
+                route,
+                stops: vec![c, b, a],
+            },
+        )
+        .unwrap();
+        let r = s.route(route).unwrap();
+        assert_eq!(
+            (0..3).map(|i| r.order(i).wait_full).collect::<Vec<_>>(),
+            vec![false, false, true]
+        );
+        // The bus waiting at `a` still waits there.
+        assert_eq!(s.vehicles[0].next, 2);
+        assert_eq!(s.vehicles[0].state, State::Waiting);
+        // Removing a stop moves the later stops' orders up with them.
+        let bus = s.vehicles[0].id;
+        s.apply(&w, PLAYER, &Command::SellBus { vehicle: bus })
+            .unwrap();
+        let on_b = Command::SetWaitFull {
+            route,
+            stop: 1,
+            on: true,
+        };
+        s.apply(&w, PLAYER, &on_b).unwrap();
+        s.apply(&w, PLAYER, &Command::RemoveStation { station: c })
+            .unwrap();
+        let r = s.route(route).unwrap();
+        assert_eq!(r.stops, vec![b, a]);
+        assert!(r.order(0).wait_full && r.order(1).wait_full);
+    }
+
+    #[test]
+    fn old_saves_have_no_orders_and_saves_without_orders_are_unchanged() {
+        let (w, mut s, a, b) = line();
+        s.apply(&w, PLAYER, &Command::CreateRoute { stops: vec![a, b] })
+            .unwrap();
+        let json = serde_json::to_string(&s.routes[0]).unwrap();
+        assert!(!json.contains("orders"), "{json}");
+        let old: crate::sim::routes::Route = serde_json::from_str(&json).unwrap();
+        assert!(!old.order(0).wait_full && !old.order(1).wait_full);
+        // Commands that existed before keep their JSON.
+        let edit = Command::EditRoute {
+            route: 1,
+            stops: vec![a, b],
+        };
+        assert_eq!(
+            serde_json::to_string(&edit).unwrap(),
+            format!(r#"{{"type":"edit_route","route":1,"stops":[{a},{b}]}}"#)
+        );
+        let set: Command =
+            serde_json::from_str(r#"{"type":"set_wait_full","route":1,"stop":0,"on":true}"#)
+                .unwrap();
+        assert_eq!(
+            set,
+            Command::SetWaitFull {
+                route: 1,
+                stop: 0,
+                on: true
+            }
+        );
+    }
+
+    #[test]
+    fn trucks_wait_for_cargo_made_in_reach_and_not_for_other_cargo() {
+        use crate::sim::industry::IndustryKind;
+        let w = World::flat(1, 77, 1);
+        let mut s = Sim::new(&w, 0);
+        s.industries.clear();
+        s.houses.clear();
+        s.roads = crate::sim::roads::Roads::new(w.size);
+        s.after_load();
+        s.add_industry(IndustryKind::Mine, (14, 12));
+        s.add_industry(IndustryKind::Smelter, (43, 12));
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuildRoad {
+                path: l_path((8, 10), (46, 10)),
+            },
+        )
+        .unwrap();
+        for t in [(12, 10), (42, 10)] {
+            s.apply(&w, PLAYER, &Command::BuildTruckStop { tile: t })
+                .unwrap();
+        }
+        let (mine, smelter) = (s.stations[0].id, s.stations[1].id);
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuyTruck {
+                route: RouteSpec::Stops(vec![mine, smelter]),
+                cargo: Cargo::Ore,
+            },
+        )
+        .unwrap();
+        let route = s.vehicles[0].line;
+        for stop in [0, 1] {
+            s.apply(
+                &w,
+                PLAYER,
+                &Command::SetWaitFull {
+                    route,
+                    stop,
+                    on: true,
+                },
+            )
+            .unwrap();
+        }
+        for _ in 0..=BUS_DWELL {
+            s.step(&w);
+        }
+        assert_eq!(s.vehicles[0].state, State::Waiting, "ore is mined nearby");
+        // It leaves full once the mine has made enough.
+        let mut ticks = 0;
+        while s.vehicles[0].state == State::Waiting {
+            s.step(&w);
+            ticks += 1;
+            assert!(ticks < 40 * crate::sim::TICKS_PER_DAY, "never filled");
+        }
+        assert_eq!(s.vehicles[0].passengers(), TRUCK_CAPACITY);
+        // At the smelter nothing makes ore: it unloads and goes straight back.
+        while s.vehicles[0].next == 1 && s.vehicles[0].state != State::Waiting {
+            s.step(&w);
+            ticks += 1;
+            assert!(ticks < 80 * crate::sim::TICKS_PER_DAY, "never got back");
+        }
+        assert_eq!(s.vehicles[0].next, 0);
     }
 }
