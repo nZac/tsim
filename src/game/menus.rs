@@ -72,13 +72,15 @@ impl Game {
             Screen::NewWorld(o) => {
                 canvas.clear(BACKGROUND);
                 canvas.text_centered(cx, canvas.height as i32 / 6, "NEW WORLD", ui * 3, ACCENT);
-                let (label, tiles) = SIZES[o.size_step];
+                let label = SIZES[o.size_step].0;
+                let km = crate::world::size_km(o.size_step);
+                let tiles = crate::world::tiles_per_side(o.size_step, crate::world::Scale::NEW);
                 let bars =
                     "=".repeat(o.water_step + 1) + &"-".repeat(WATER_PCTS.len() - o.water_step - 1);
                 let generated = o.terrain == Terrain::Generated;
                 let rows = [
                     format!("TERRAIN  {}", if generated { "GENERATED" } else { "FLAT" }),
-                    format!("SIZE  {label}  ({tiles} X {tiles})"),
+                    format!("SIZE  {label}  {km} A SIDE  ({tiles} X {tiles} TILES)"),
                     if generated {
                         format!("WATER  {bars}  {}%", WATER_PCTS[o.water_step])
                     } else {
@@ -292,7 +294,7 @@ pub(super) fn load_key(sel: &mut usize, saves: &[SaveEntry], key: Key, out: &mut
                 match save::load(&entry.path) {
                     Ok(d) => {
                         out.message = Some(format!("Loaded world {}", d.world.id_string()));
-                        let camera = super::saved_camera::from_save(d.camera, d.world.size);
+                        let camera = super::saved_camera::from_save(d.camera, &d.world);
                         out.next = Some(Screen::Play(Session::with_camera(d.world, camera, d.sim)));
                     }
                     Err(e) => out.message = Some(format!("Load failed: {e}")),

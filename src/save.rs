@@ -121,7 +121,10 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
     let scale = match get("grid") {
         Ok(v) => {
             let metres_per_tile: f32 = parse("grid", v)?;
-            if !(metres_per_tile.is_finite() && metres_per_tile > 0.0) {
+            if !(metres_per_tile.is_finite()
+                && metres_per_tile > 0.0
+                && crate::world::grid_fits(size_step, Scale { metres_per_tile }))
+            {
                 return Err("bad value for 'grid'".into());
             }
             Scale { metres_per_tile }
@@ -130,11 +133,10 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
     };
     // Saves before version 4 have no terrain line and are always generated.
     let world = match get("terrain") {
-        Ok("flat") => World::flat(id, seed, size_step),
-        Ok("generated") | Err(_) => World::generate_with_id(id, seed, size_step, water_step),
+        Ok("flat") => World::flat_at(id, seed, size_step, scale),
+        Ok("generated") | Err(_) => World::generate_at(id, seed, size_step, water_step, scale),
         Ok(_) => return Err("bad value for 'terrain'".into()),
-    }
-    .with_scale(scale);
+    };
     let camera = CameraState {
         x: parse("cam_x", get("cam_x")?)?,
         y: parse("cam_y", get("cam_y")?)?,
@@ -284,7 +286,8 @@ mod tests {
         let fine = Scale {
             metres_per_tile: 6.0,
         };
-        let world = World::flat(5, 9, 0).with_scale(fine);
+        let world = World::flat(5, 9, 0);
+        assert_eq!(world.scale(), fine, "new worlds use the finer grid");
         let sim = Sim::new(&world, 0);
         let text = encode(&SaveData {
             camera: CameraState::centered(world.size),
@@ -301,6 +304,10 @@ mod tests {
             "version=3\nid=7\nseed=9\nsize_step=0\nwater_step=1\ncam_x=1\ncam_y=2\nzoom=1\nrot=0\n";
         assert_eq!(decode(v3).unwrap().world.scale(), Scale::LEGACY);
         assert!(decode(&text.replace("grid=6", "grid=0")).is_err());
+        assert!(
+            decode(&text.replace("grid=6", "grid=7")).is_err(),
+            "not whole chunks"
+        );
     }
 
     #[test]

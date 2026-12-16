@@ -113,6 +113,7 @@ fn new_world_screen_sets_options_and_seed() {
     tap(&mut g, Key::Up);
     tap(&mut g, Key::Up); // size row
     tap(&mut g, Key::Left);
+    tap(&mut g, Key::Left); // L -> M -> S
     tap(&mut g, Key::Left); // clamps at S
     tap(&mut g, Key::Down);
     tap(&mut g, Key::Right);
@@ -127,7 +128,8 @@ fn new_world_screen_sets_options_and_seed() {
         "the player and one rival"
     );
     let (world, _) = g.scene().expect("generated");
-    assert_eq!(world.size, 64);
+    assert_eq!(world.size_label(), "S");
+    assert_eq!(world.size, 128, "0.8 km on the 6 m grid");
     assert_eq!(world.water_pct(), 70);
     assert_eq!(
         world.seed & 0xFFF,
