@@ -140,6 +140,11 @@ pub struct Gpu {
     globals: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
     depth: wgpu::TextureView,
+    /// Samples per pixel for the 3D scene (4 = 4x MSAA, 1 = off).
+    samples: u32,
+    /// The multisampled colour target the 3D scene draws into, resolved into the
+    /// surface at the end of the pass. `None` without MSAA.
+    msaa: Option<wgpu::TextureView>,
     scene: Option<SceneBuffers>,
     /// Roads and other ground decals, rebuilt when the sim's structures change.
     decals: DynMesh,
@@ -232,40 +237,6 @@ impl Gpu {
             bind_group_layouts: &[Some(&globals_layout)],
             immediate_size: 0,
         });
-        let scene_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("scene"),
-            layout: Some(&scene_layout),
-            vertex: wgpu::VertexState {
-                module: &scene_shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
-                })],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &scene_shader,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(target_format.into())],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-
-        // Translucent pipelines share the scene's vertices and layout: water and the hover
-        // highlight (faint fill, brighter outline). They test depth but never write it.
         // Pulls ground decals towards the camera so they win against the terrain
         // they lie on, at any zoom, without visibly floating.
         let decal_bias = wgpu::DepthBiasState {
@@ -273,7 +244,14 @@ impl Gpu {
             slope_scale: -1.5,
             clamp: 0.0,
         };
-        let translucent = |label: &str, entry: &str, bias: wgpu::DepthBiasState| {
+        let samples = msaa_samples(&adapter, target_format);
+        // Every 3D pipeline shares the vertex layout, the globals and the sample count.
+        // They differ in fragment shader, blending, depth writes and depth bias.
+        let pipeline = |label: &str,
+                        entry: &str,
+                        blend: bool,
+                        depth_write: bool,
+                        bias: wgpu::DepthBiasState| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&scene_layout),
@@ -293,59 +271,35 @@ impl Gpu {
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: target_format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        blend: blend.then_some(wgpu::BlendState::ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
                 primitive: wgpu::PrimitiveState::default(),
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(false),
+                    depth_write_enabled: Some(depth_write),
                     depth_compare: Some(wgpu::CompareFunction::Less),
                     stencil: wgpu::StencilState::default(),
                     bias,
                 }),
-                multisample: wgpu::MultisampleState::default(),
+                multisample: wgpu::MultisampleState {
+                    count: samples,
+                    ..Default::default()
+                },
                 multiview_mask: None,
                 cache: None,
             })
         };
         let none = wgpu::DepthBiasState::default();
-        let water_pipeline = translucent("water", "fs_water", none);
-        let fill_pipeline = translucent("hover fill", "fs_fill", none);
-        let line_pipeline = translucent("hover line", "fs_line", none);
-        let ghost_pipeline = translucent("ghost", "fs_ghost", decal_bias);
-        let decal_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("decals"),
-            layout: Some(&scene_layout),
-            vertex: wgpu::VertexState {
-                module: &scene_shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3],
-                })],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &scene_shader,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(target_format.into())],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: decal_bias,
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        // Opaque: write depth, no blending.
+        let scene_pipeline = pipeline("scene", "fs_main", false, true, none);
+        let decal_pipeline = pipeline("decals", "fs_main", false, true, decal_bias);
+        // Translucent (water, the hover highlight, previews): test depth but never write it.
+        let water_pipeline = pipeline("water", "fs_water", true, false, none);
+        let fill_pipeline = pipeline("hover fill", "fs_fill", true, false, none);
+        let line_pipeline = pipeline("hover line", "fs_line", true, false, none);
+        let ghost_pipeline = pipeline("ghost", "fs_ghost", true, false, decal_bias);
         let water_index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("water indices"),
             contents: bytemuck::cast_slice(&[0u32, 1, 2, 0, 2, 3]),
@@ -446,7 +400,8 @@ impl Gpu {
             config.width,
             config.height,
         );
-        let depth = make_depth(&device, config.width, config.height);
+        let depth = make_depth(&device, config.width, config.height, samples);
+        let msaa = make_msaa(&device, target_format, config.width, config.height, samples);
         let decals = DynMesh::new(&device, "decals");
         let solids = DynMesh::new(&device, "solids");
         let ghost = DynMesh::new(&device, "ghost");
@@ -474,6 +429,8 @@ impl Gpu {
             globals,
             globals_bind_group,
             depth,
+            samples,
+            msaa,
             scene: None,
             decals,
             solids,
@@ -494,7 +451,9 @@ impl Gpu {
         self.config.width = width.max(1);
         self.config.height = height.max(1);
         self.surface.configure(&self.device, &self.config);
-        self.depth = make_depth(&self.device, self.config.width, self.config.height);
+        let (w, h) = (self.config.width, self.config.height);
+        self.depth = make_depth(&self.device, w, h, self.samples);
+        self.msaa = make_msaa(&self.device, self.target_format, w, h, self.samples);
         self.overlay = make_overlay(
             &self.device,
             &self.overlay_layout,
@@ -654,15 +613,22 @@ impl Gpu {
                 label: Some("frame"),
             });
         {
+            // With MSAA the scene draws into the multisampled target, and the GPU
+            // averages each pixel's samples into the surface (the "resolve") at the
+            // end of the pass. The samples themselves are then thrown away.
+            let (target, resolve_target, store) = match &self.msaa {
+                Some(msaa) => (msaa, Some(&view), wgpu::StoreOp::Discard),
+                None => (&view, None, wgpu::StoreOp::Store),
+            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("frame"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view: target,
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(SKY),
-                        store: wgpu::StoreOp::Store,
+                        store,
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -831,7 +797,41 @@ impl Gpu {
     }
 }
 
-fn make_depth(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+/// 4x MSAA if the GPU can multisample the surface format, otherwise none.
+fn msaa_samples(adapter: &wgpu::Adapter, format: wgpu::TextureFormat) -> u32 {
+    let flags = adapter.get_texture_format_features(format).flags;
+    if flags.sample_count_supported(4) { 4 } else { 1 }
+}
+
+fn make_msaa(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    width: u32,
+    height: u32,
+    samples: u32,
+) -> Option<wgpu::TextureView> {
+    (samples > 1).then(|| {
+        device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("msaa colour"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default())
+    })
+}
+
+fn make_depth(device: &wgpu::Device, width: u32, height: u32, samples: u32) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: Some("depth"),
@@ -841,7 +841,7 @@ fn make_depth(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureVi
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count: samples,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
