@@ -61,14 +61,6 @@ pub enum IndustryKind {
 }
 
 impl IndustryKind {
-    pub const ALL: [IndustryKind; 5] = [
-        IndustryKind::Farm,
-        IndustryKind::Mine,
-        IndustryKind::Smelter,
-        IndustryKind::Factory,
-        IndustryKind::Depot,
-    ];
-
     pub fn name(self) -> &'static str {
         match self {
             IndustryKind::Farm => "FARM",
@@ -111,8 +103,8 @@ impl IndustryKind {
     /// they are given).
     fn daily_output(self) -> f32 {
         match self {
-            IndustryKind::Farm => 3.0,
-            IndustryKind::Mine => 4.0,
+            IndustryKind::Farm => 6.0,
+            IndustryKind::Mine => 8.0,
             _ => 0.0,
         }
     }
@@ -172,11 +164,6 @@ impl Industry {
     pub fn tiles(&self) -> impl Iterator<Item = Tile> + '_ {
         let n = self.size();
         (0..n).flat_map(move |dz| (0..n).map(move |dx| (self.tile.0 + dx, self.tile.1 + dz)))
-    }
-
-    pub fn contains(&self, t: Tile) -> bool {
-        let n = self.size();
-        t.0 >= self.tile.0 && t.1 >= self.tile.1 && t.0 < self.tile.0 + n && t.1 < self.tile.1 + n
     }
 
     /// The middle of the footprint, in world units.
@@ -297,7 +284,7 @@ impl Sim {
         clear_of_towns && spread
     }
 
-    fn add_industry(&mut self, kind: IndustryKind, tile: Tile) -> IndustryId {
+    pub(super) fn add_industry(&mut self, kind: IndustryKind, tile: Tile) -> IndustryId {
         let id = self.next_industry_id;
         self.next_industry_id += 1;
         let n = kind.size() as f32 / 2.0;
@@ -422,9 +409,6 @@ impl Sim {
             ind.received_last_month = std::mem::take(&mut ind.received_month);
         }
     }
-
-    /// Output goes to the stops that can take it; for now there are none.
-    fn hand_out_cargo(&mut self, _industry: usize, _tonnes: u32) {}
 }
 
 #[cfg(test)]
@@ -474,7 +458,7 @@ mod tests {
             .find(|i| i.kind == IndustryKind::Farm)
             .unwrap();
         assert!(
-            (20..=40).contains(&farm.produced_month),
+            (40..=80).contains(&farm.produced_month),
             "{}",
             farm.produced_month
         );

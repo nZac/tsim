@@ -224,9 +224,23 @@ pub fn observe(sim: &Sim, me: CompanyId) -> Value {
                 json!({
                     "id": s.id,
                     "name": s.name,
+                    "kind": s.kind,
                     "tile": s.tile,
                     "town": s.town,
                     "waiting": s.waiting,
+                    "cargo_waiting": crate::sim::industry::Cargo::ALL
+                        .iter()
+                        .filter(|c| s.cargo[c.index()] > 0)
+                        .map(|c| (c.name().to_lowercase(), s.cargo[c.index()]))
+                        .collect::<std::collections::BTreeMap<_, _>>(),
+                    "gets": crate::sim::industry::Cargo::ALL
+                        .iter()
+                        .filter(|&&c| sim.supplies_cargo(s.tile, c))
+                        .collect::<Vec<_>>(),
+                    "takes": crate::sim::industry::Cargo::ALL
+                        .iter()
+                        .filter(|&&c| sim.accepts_cargo(s.tile, c))
+                        .collect::<Vec<_>>(),
                     "rating": s.rating,
                     "covers": sim.catchment_population(s.tile),
                     "buses": sim.vehicles_calling_at(s.id),
@@ -234,7 +248,7 @@ pub fn observe(sim: &Sim, me: CompanyId) -> Value {
                     "arrived_last_month": s.delivered_last_month,
                 })
             } else {
-                json!({ "id": s.id, "owner": s.owner, "name": s.name, "tile": s.tile, "town": s.town })
+                json!({ "id": s.id, "owner": s.owner, "name": s.name, "kind": s.kind, "tile": s.tile, "town": s.town })
             }
         })
         .collect();
@@ -261,6 +275,8 @@ pub fn observe(sim: &Sim, me: CompanyId) -> Value {
                 "heading_to": v.target(),
                 "state": state,
                 "tile": sim.vehicle_tile(v),
+                "carries": v.freight.map_or("passengers".to_string(), |c| c.name().to_lowercase()),
+                "load": v.passengers(),
                 "passengers": v.passengers(),
                 "capacity": v.capacity,
                 "profit_this_year": v.profit_this_year,
@@ -357,6 +373,14 @@ fn prices() -> Value {
         "bus_running_year": BUS_RUNNING,
         "bus_capacity": BUS_CAPACITY,
         "bus_tiles_per_day": BUS_SPEED * TICKS_PER_DAY as f32,
+        "truck_stop": TRUCK_STOP,
+        "truck": TRUCK_PRICE,
+        "truck_running_year": TRUCK_RUNNING,
+        "truck_capacity_tonnes": TRUCK_CAPACITY,
+        "freight_cents_per_tonne_base_and_per_tile": crate::sim::industry::Cargo::ALL
+            .iter()
+            .map(|&c| (c.name().to_lowercase(), freight_rates(c)))
+            .collect::<std::collections::BTreeMap<_, _>>(),
         "demolish_house_base": HOUSE_DEMOLISH,
         "demolish_house_per_resident": HOUSE_DEMOLISH_PER_RESIDENT,
         "opinion_lost_per_house": format!("{OPINION_PER_HOUSE} + 1 per {OPINION_RESIDENTS_PER_POINT} residents"),
@@ -443,6 +467,8 @@ fn help() -> Value {
             "remove_road": "{\"type\":\"remove_road\",\"tiles\":[[x,z],...]}: your own road only",
             "build_station": "{\"type\":\"build_station\",\"tile\":[x,z]}: a bus stop on a straight road",
             "remove_station": "{\"type\":\"remove_station\",\"station\":ID}",
+            "build_truck_stop": "{\"type\":\"build_truck_stop\",\"tile\":[x,z]}: on a straight road; gets cargo from industry within the catchment and delivers to industry there that takes it",
+            "buy_truck": "{\"type\":\"buy_truck\",\"route\":ROUTE_ID or [STOP_ID,...],\"cargo\":\"food|ore|steel|goods\"}: truck stops only; some stop must get the cargo and another take it",
             "demolish_house": "{\"type\":\"demolish_house\",\"tile\":[x,z]}: costs money and public opinion; below opinion_low fewer people ride",
             "buy_bus": "{\"type\":\"buy_bus\",\"route\":ROUTE_ID or [STOP_ID,...]}: a list is two or more of your stops joined by road (your route with those stops, made if new)",
             "sell_bus": "{\"type\":\"sell_bus\",\"vehicle\":ID}",

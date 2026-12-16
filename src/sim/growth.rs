@@ -47,11 +47,13 @@ impl Sim {
         let pop = town.population.max(1) as f32;
         // Share of the town that took a bus last month.
         let service = town.boarded_last_month as f32 / pop;
-        let served = town.boarded_last_month > 0;
+        // Food and goods in the depots help it grow too.
+        let supplied = town.supplied_last_month as f32 / pop;
+        let served = town.boarded_last_month > 0 || town.supplied_last_month > 0;
         // An unserved town adds a house or so a month at best; a well-served one
         // up to a dozen.
         let tries = if served {
-            2 + (service * 40.0).min(10.0) as u32
+            2 + (service * 40.0).min(10.0) as u32 + (supplied * 30.0).min(4.0) as u32
         } else {
             rng.chance(0.6) as u32
         };

@@ -11,6 +11,15 @@ use serde::{Deserialize, Serialize};
 
 pub type StationId = u32;
 
+/// What a stop is for: passengers (buses) or cargo (trucks).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StationKind {
+    #[default]
+    Bus,
+    Truck,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Station {
     pub id: StationId,
@@ -30,6 +39,21 @@ pub struct Station {
     pub boarded_last_month: u32,
     pub delivered_month: u32,
     pub delivered_last_month: u32,
+    #[serde(default)]
+    pub kind: StationKind,
+    /// Truck stops: tonnes of each cargo waiting (by `Cargo::index`).
+    #[serde(default)]
+    pub cargo: [u32; 4],
+}
+
+impl Station {
+    /// Passengers, or tonnes of cargo, waiting.
+    pub fn waiting_total(&self) -> u32 {
+        match self.kind {
+            StationKind::Bus => self.waiting,
+            StationKind::Truck => self.cargo.iter().sum(),
+        }
+    }
 }
 
 /// Rating a new stop starts with.
@@ -138,7 +162,7 @@ impl Sim {
             for (i, s) in self.stations.iter().enumerate() {
                 let near = (s.tile.0 as i64 - h.tile.0 as i64).abs() <= CATCHMENT
                     && (s.tile.1 as i64 - h.tile.1 as i64).abs() <= CATCHMENT;
-                if near && served.contains(&s.id) {
+                if near && served.contains(&s.id) && s.kind == StationKind::Bus {
                     covering.push((i, s.rating as f32 / 100.0));
                 }
             }
@@ -171,7 +195,7 @@ impl Sim {
                 Some(16..=30) => 5,
                 _ => 0,
             };
-            target += match s.waiting {
+            target += match s.waiting_total() {
                 0..50 => 20,
                 50..100 => 10,
                 100..200 => 0,
@@ -201,6 +225,7 @@ impl Sim {
         }
         for t in &mut self.towns {
             t.boarded_last_month = std::mem::take(&mut t.boarded_month);
+            t.supplied_last_month = std::mem::take(&mut t.supplied_month);
         }
     }
 }

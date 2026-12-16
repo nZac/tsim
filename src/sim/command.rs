@@ -6,9 +6,10 @@
 use super::Sim;
 use super::company::{Category, CompanyId};
 use super::economy::*;
+use super::industry::Cargo;
 use super::roads::{Dir, Owner, Tile};
 use super::routes::{RouteId, RouteSpec};
-use super::stations::{START_RATING, Station, StationId, straight};
+use super::stations::{START_RATING, Station, StationId, StationKind, straight};
 use super::vehicles::VehicleId;
 use crate::world::World;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,9 @@ pub enum Command {
     RemoveRoad { tiles: Vec<Tile> },
     /// A bus stop on a straight road tile.
     BuildStation { tile: Tile },
+    /// A truck stop on a straight road tile: it collects cargo from industry
+    /// within reach, and delivers cargo to industry that takes it.
+    BuildTruckStop { tile: Tile },
     /// Removes one of the company's stops.
     RemoveStation { station: StationId },
     /// Knocks down a house to make room. Its people leave town, and the public
@@ -32,7 +36,9 @@ pub enum Command {
     /// A new bus on a route: a route id, or a list of stops (the route with
     /// those stops, made if new). It drives the stops in order, round and round.
     BuyBus { route: RouteSpec },
-    /// Sells a bus for part of its price; passengers on board are lost.
+    /// A new truck carrying `cargo` on a route of truck stops.
+    BuyTruck { route: RouteSpec, cargo: Cargo },
+    /// Sells a bus or truck for part of its price; what it carries is lost.
     SellBus { vehicle: VehicleId },
     /// Moves a bus to another route (an id, or a list of stops).
     SetRoute {
@@ -57,9 +63,11 @@ impl Command {
             Command::BuildRoad { .. }
             | Command::RemoveRoad { .. }
             | Command::BuildStation { .. }
+            | Command::BuildTruckStop { .. }
             | Command::RemoveStation { .. }
             | Command::DemolishHouse { .. } => Category::Construction,
             Command::BuyBus { .. }
+            | Command::BuyTruck { .. }
             | Command::SellBus { .. }
             | Command::SetRoute { .. }
             | Command::CreateRoute { .. }
@@ -102,6 +110,36 @@ impl std::fmt::Display for Refusal {
 }
 
 impl Sim {
+    /// The kind of stop a route is made of (its first stop's).
+    pub fn stops_kind(&self, stops: &[StationId]) -> Option<StationKind> {
+        stops
+            .first()
+            .and_then(|&id| self.station(id))
+            .map(|s| s.kind)
+    }
+
+    /// Whether these vehicles can drive these stops: buses need bus stops and
+    /// trucks truck stops.
+    fn fits_vehicles<'a>(
+        &self,
+        stops: &[StationId],
+        vehicles: impl IntoIterator<Item = &'a super::vehicles::Vehicle>,
+    ) -> Result<(), String> {
+        let kind = self.stops_kind(stops);
+        for v in vehicles {
+            match (v.freight.is_some(), kind) {
+                (true, Some(StationKind::Bus)) => {
+                    return Err(format!("{} NEEDS TRUCK STOPS", v.name));
+                }
+                (false, Some(StationKind::Truck)) => {
+                    return Err(format!("{} NEEDS BUS STOPS", v.name));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// What it costs to put road on one tile (0 if it already has road).
     pub fn road_tile_cost(&self, world: &World, t: Tile) -> Result<Money, Refusal> {
         if !world.contains(t.0 as i64, t.1 as i64) {
@@ -176,7 +214,7 @@ impl Sim {
                 }
                 Ok(ROAD_REMOVE * count)
             }
-            Command::BuildStation { tile } => {
+            Command::BuildStation { tile } | Command::BuildTruckStop { tile } => {
                 let t = *tile;
                 if !world.contains(t.0 as i64, t.1 as i64) {
                     return Err(Refusal::at("OUTSIDE THE WORLD", t));
@@ -190,12 +228,15 @@ impl Sim {
                 if !straight(self.roads.links(t)) {
                     return Err(Refusal::at("NEEDS A STRAIGHT ROAD", t));
                 }
-                Ok(STATION)
+                Ok(match cmd {
+                    Command::BuildTruckStop { .. } => TRUCK_STOP,
+                    _ => STATION,
+                })
             }
             Command::RemoveStation { station } => match self.station(*station) {
                 Some(s) if s.owner == company => {
                     if self.vehicles_calling_at(*station) > 0 {
-                        return Err(Refusal::at("BUSES STILL CALL HERE", s.tile));
+                        return Err(Refusal::at("VEHICLES STILL CALL HERE", s.tile));
                     }
                     Ok(STATION_REMOVE)
                 }
@@ -209,10 +250,34 @@ impl Sim {
             Command::BuyBus { route } => {
                 let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
                 self.check_route(company, &stops).map_err(Refusal::new)?;
+                if self.stops_kind(&stops) != Some(StationKind::Bus) {
+                    return Err(Refusal::new("BUSES NEED BUS STOPS"));
+                }
                 Ok(BUS_PRICE)
             }
+            Command::BuyTruck { route, cargo } => {
+                let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
+                self.check_route(company, &stops).map_err(Refusal::new)?;
+                if self.stops_kind(&stops) != Some(StationKind::Truck) {
+                    return Err(Refusal::new("TRUCKS NEED TRUCK STOPS"));
+                }
+                if !self.route_cargoes(&stops).contains(cargo) {
+                    return Err(Refusal::new(format!(
+                        "NO STOP ON THIS ROUTE BOTH GETS AND TAKES {}",
+                        cargo.name()
+                    )));
+                }
+                Ok(TRUCK_PRICE)
+            }
             Command::SellBus { vehicle } => match self.vehicle(*vehicle) {
-                Some(v) if v.owner == company => Ok(-BUS_PRICE * BUS_RESALE_PCT / 100),
+                Some(v) if v.owner == company => {
+                    let price = if v.freight.is_some() {
+                        TRUCK_PRICE
+                    } else {
+                        BUS_PRICE
+                    };
+                    Ok(-price * BUS_RESALE_PCT / 100)
+                }
                 Some(_) => Err(Refusal::new("NOT YOUR BUS")),
                 None => Err(Refusal::new("NO SUCH BUS")),
             },
@@ -220,6 +285,7 @@ impl Sim {
                 Some(v) if v.owner == company => {
                     let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
                     self.check_route(company, &stops).map_err(Refusal::new)?;
+                    self.fits_vehicles(&stops, [v]).map_err(Refusal::new)?;
                     Ok(0)
                 }
                 Some(_) => Err(Refusal::new("NOT YOUR BUS")),
@@ -233,6 +299,8 @@ impl Sim {
                 self.spec_stops(company, &RouteSpec::Id(*route))
                     .map_err(Refusal::new)?;
                 self.check_route(company, stops).map_err(Refusal::new)?;
+                self.fits_vehicles(stops, self.vehicles_on(*route))
+                    .map_err(Refusal::new)?;
                 Ok(0)
             }
             Command::DeleteRoute { route } => {
@@ -275,8 +343,12 @@ impl Sim {
                     }
                 }
             }
-            Command::BuildStation { tile } => {
-                let (town, name) = self.station_name(*tile);
+            Command::BuildStation { tile } | Command::BuildTruckStop { tile } => {
+                let truck = matches!(cmd, Command::BuildTruckStop { .. });
+                let (town, mut name) = self.station_name(*tile);
+                if truck {
+                    name = self.truck_stop_name(*tile);
+                }
                 let id = self.next_station_id;
                 self.next_station_id += 1;
                 self.stations.push(Station {
@@ -292,6 +364,12 @@ impl Sim {
                     boarded_last_month: 0,
                     delivered_month: 0,
                     delivered_last_month: 0,
+                    kind: if truck {
+                        StationKind::Truck
+                    } else {
+                        StationKind::Bus
+                    },
+                    cargo: [0; 4],
                 });
             }
             Command::RemoveStation { station } => {
@@ -317,16 +395,27 @@ impl Sim {
                     );
                 }
             }
-            Command::BuyBus { route } => {
+            Command::BuyBus { .. } | Command::BuyTruck { .. } => {
+                let (route, freight) = match cmd {
+                    Command::BuyTruck { route, cargo } => (route, Some(*cargo)),
+                    Command::BuyBus { route } => (route, None),
+                    _ => unreachable!(),
+                };
                 let line = self.resolve_route(company, route);
                 let opens = self.vehicles_on(line).next().is_none();
-                self.spawn_bus(company, line);
+                self.spawn_vehicle(company, line, freight);
                 if opens {
                     let stops = self.route(line).expect("resolved").stops.clone();
                     let tile = self.station(stops[0]).map(|s| s.tile);
+                    let what = freight.map_or("A BUS", |c| c.name());
                     let text = format!(
-                        "{} OPENS A BUS ROUTE: {}",
+                        "{} OPENS {} ROUTE: {}",
                         self.company(company).name,
+                        if freight.is_some() {
+                            format!("A {what}")
+                        } else {
+                            what.to_string()
+                        },
                         self.route_summary(&stops)
                     );
                     self.post(super::news::NewsKind::Company, text, Some(company), tile);

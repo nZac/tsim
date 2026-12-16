@@ -63,6 +63,8 @@ The same commands the player's tools send (`src/sim/command.rs`):
 {"type": "build_station", "tile": [12, 4]}
 {"type": "remove_station", "station": 3}
 {"type": "demolish_house", "tile": [14, 6]}
+{"type": "build_truck_stop", "tile": [20, 9]}
+{"type": "buy_truck", "route": 2, "cargo": "ore"}
 {"type": "create_route", "stops": [1, 2]}
 {"type": "edit_route", "route": 1, "stops": [1, 2, 3]}
 {"type": "delete_route", "route": 1}
@@ -76,7 +78,16 @@ A **route** is a numbered list of your stops; vehicles are assigned to one and
 drive its stops in order, round and round. Editing a route changes every
 vehicle on it. Where a command takes `route`, a number is a route id and a
 list is stops (your route with exactly those stops, made if there is none).
-A route can be deleted once it has no vehicles. `observe` lists them under
+A route can be deleted once it has no vehicles.
+
+**Freight.** `observe` lists `industries` (kind, tile, size, what each
+`produces` and `accepts`, monthly figures). A truck stop gets the cargo made by
+industry within its catchment and delivers to industry there that accepts it;
+each of your stations shows `kind`, `gets`, `takes` and `cargo_waiting`. A
+truck route is truck stops only; `buy_truck` needs a cargo that one stop gets
+and another takes. Chains: farm → food → depot; mine → ore → smelter → steel →
+factory → goods → depot. Depots stand in towns (map letter `D`); food and
+goods delivered there help the town grow. `observe` lists them under
 `my_routes`; each vehicle's `route` is its route id and `stops` the stops.
 
 Road paths are adjacent tiles in order; existing road along the way is free.

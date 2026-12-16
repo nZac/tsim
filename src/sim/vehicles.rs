@@ -59,6 +59,9 @@ pub struct Vehicle {
     pub path: Vec<Tile>,
     pub cargo: Vec<Load>,
     pub capacity: u32,
+    /// Trucks: the cargo it carries (buses carry passengers).
+    #[serde(default)]
+    pub freight: Option<super::industry::Cargo>,
     pub profit_this_year: Money,
     pub profit_last_year: Money,
     pub bought_day: u64,
@@ -182,6 +185,13 @@ impl Sim {
             }
             tiles.push((s.tile, s.name.clone()));
         }
+        let kinds: Vec<_> = route
+            .iter()
+            .filter_map(|&id| self.station(id).map(|s| s.kind))
+            .collect();
+        if kinds.iter().any(|&k| k != kinds[0]) {
+            return Err("BUS STOPS AND TRUCK STOPS CANNOT SHARE A ROUTE".into());
+        }
         for i in 0..tiles.len() {
             let (a, b) = (&tiles[i], &tiles[(i + 1) % tiles.len()]);
             if a.0 == b.0 {
@@ -194,22 +204,33 @@ impl Sim {
         Ok(())
     }
 
-    /// A new bus on route `line`, standing at its first stop, about to load.
-    pub(super) fn spawn_bus(
+    /// A new vehicle on route `line` (a truck if it carries `freight`),
+    /// standing at its first stop, about to load.
+    pub(super) fn spawn_vehicle(
         &mut self,
         owner: CompanyId,
         line: super::routes::RouteId,
+        freight: Option<super::industry::Cargo>,
     ) -> VehicleId {
         let route = self.route(line).expect("checked").stops.clone();
         let id = self.next_vehicle_id;
         self.next_vehicle_id += 1;
-        let number = self.vehicles.iter().filter(|v| v.owner == owner).count() + 1;
+        let number = self
+            .vehicles
+            .iter()
+            .filter(|v| v.owner == owner && v.freight.is_some() == freight.is_some())
+            .count()
+            + 1;
+        let (kind, capacity) = match freight {
+            Some(_) => ("TRUCK", TRUCK_CAPACITY),
+            None => ("BUS", BUS_CAPACITY),
+        };
         let tile = self.station(route[0]).expect("checked").tile;
         let p = [tile.0 as f32 + 0.5, tile.1 as f32 + 0.5];
         self.vehicles.push(Vehicle {
             id,
             owner,
-            name: format!("BUS {number}"),
+            name: format!("{kind} {number}"),
             line,
             route,
             next: 0,
@@ -221,7 +242,8 @@ impl Sim {
             waypoints: Vec::new(),
             path: Vec::new(),
             cargo: Vec::new(),
-            capacity: BUS_CAPACITY,
+            capacity,
+            freight,
             profit_this_year: 0,
             profit_last_year: 0,
             bought_day: self.day(),
@@ -316,6 +338,10 @@ impl Sim {
 
     /// At a stop: passengers from elsewhere get off and pay; waiting ones get on.
     fn arrive(&mut self, i: usize) {
+        if self.vehicles[i].freight.is_some() {
+            self.arrive_truck(i);
+            return;
+        }
         let today = self.day();
         let (owner, sid) = {
             let v = &self.vehicles[i];
@@ -401,9 +427,12 @@ impl Sim {
 
     /// Daily running costs.
     pub(super) fn vehicles_day(&mut self) {
-        let daily = BUS_RUNNING / 365;
         for i in 0..self.vehicles.len() {
             let owner = self.vehicles[i].owner;
+            let daily = match self.vehicles[i].freight {
+                Some(_) => TRUCK_RUNNING / 365,
+                None => BUS_RUNNING / 365,
+            };
             self.vehicles[i].profit_this_year -= daily;
             self.company_mut(owner).book(Category::Running, -daily);
         }

@@ -397,7 +397,8 @@ fn bus_tool_builds_a_route_and_the_inspector_acts_on_the_bus() {
     click_tile(&mut g, (4, 60));
     click_tile(&mut g, (38, 60));
     assert_eq!(play(&mut g).sim.stations.len(), 2);
-    tap(&mut g, Key::Tool(2)); // and its third: buses
+    tap(&mut g, Key::Tool(2)); // its third: truck stops
+    tap(&mut g, Key::Tool(2)); // and its fourth: buses
     assert_eq!(play(&mut g).tools.tool, Tool::Bus);
     click_tile(&mut g, (4, 60));
     click_tile(&mut g, (38, 60));

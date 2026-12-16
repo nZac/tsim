@@ -8,9 +8,11 @@
 use super::input::inside;
 use super::*;
 use crate::sim::command::Command as SimCommand;
-use crate::sim::economy::BUS_PRICE;
+use crate::sim::economy::{BUS_PRICE, TRUCK_PRICE};
+use crate::sim::industry::Cargo;
 use crate::sim::routes::{RouteId, RouteSpec};
 use crate::sim::stations::StationId;
+use crate::sim::stations::StationKind;
 use crate::sim::vehicles::VehicleId;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -141,6 +143,7 @@ pub(super) enum Click {
     MoveDown(usize),
     Save,
     BuyBus,
+    BuyTruck(Cargo),
     DeleteRoute,
 }
 
@@ -452,7 +455,10 @@ impl Session {
                     cell(col(0.28), status, TEXT),
                     cell_r(
                         col(0.80),
-                        format!("{}/{}", v.passengers(), v.capacity),
+                        match v.freight {
+                            Some(c) => format!("{}/{}T {}", v.passengers(), v.capacity, c.name()),
+                            None => format!("{}/{}", v.passengers(), v.capacity),
+                        },
                         TEXT,
                     ),
                     cell_r(
@@ -478,7 +484,14 @@ impl Session {
                 Some(Click::Stop(st.id)),
                 vec![
                     cell(0, fit(&st.name, col(0.45), l.text), TEXT),
-                    cell_r(col(0.58), st.waiting.to_string(), ACCENT),
+                    cell_r(
+                        col(0.58),
+                        match st.kind {
+                            StationKind::Bus => st.waiting.to_string(),
+                            StationKind::Truck => format!("{}T", st.waiting_total()),
+                        },
+                        ACCENT,
+                    ),
                     cell_r(col(0.72), format!("{}%", st.rating), TEXT),
                     cell_r(col(0.86), on_routes.to_string(), TEXT),
                     cell_r(iw, sim.vehicles_calling_at(st.id).to_string(), TEXT),
@@ -552,11 +565,7 @@ impl Session {
                 click: Some(Click::OpenRoute(r.id)),
                 cells: vec![
                     cell(l.t(3), r.name(), TEXT),
-                    cell_r(
-                        lw - l.t(3),
-                        format!("{n} BUS{}", if n == 1 { "" } else { "ES" }),
-                        DIM,
-                    ),
+                    cell_r(lw - l.t(3), vehicle_count(sim, &r.stops, n), DIM),
                 ],
                 selected: t.route == Some(r.id),
             });
@@ -648,9 +657,8 @@ impl Session {
                     let p: i64 = on.iter().map(|v| v.profit_this_year).sum();
                     (
                         format!(
-                            "{} BUS{} ON THIS ROUTE. PROFIT THIS YEAR {}",
-                            on.len(),
-                            if on.len() == 1 { "" } else { "ES" },
+                            "{} ON THIS ROUTE. PROFIT THIS YEAR {}",
+                            vehicle_count(sim, &r.stops, on.len()),
                             fmt_money(p)
                         ),
                         TEXT,
@@ -676,12 +684,36 @@ impl Session {
             save_tone,
         );
         let can_buy = route.is_some() && !dirty;
-        sheet.button(
-            (rx + b3 + gap, bar_y, b3, l.t(16)),
-            format!("BUY BUS {}", fmt_money(BUS_PRICE)),
-            Click::BuyBus,
-            if can_buy { Tone::Normal } else { Tone::Off },
-        );
+        let mid = (rx + b3 + gap, bar_y, b3, l.t(16));
+        if sim.stops_kind(&t.draft) != Some(StationKind::Truck) {
+            sheet.button(
+                mid,
+                format!("BUY BUS {}", fmt_money(BUS_PRICE)),
+                Click::BuyBus,
+                if can_buy { Tone::Normal } else { Tone::Off },
+            );
+        } else {
+            // One button per cargo the route can carry.
+            let cargoes = sim.route_cargoes(&t.draft);
+            if cargoes.is_empty() {
+                sheet.button(mid, "NO CARGO TO CARRY", Click::BuyBus, Tone::Off);
+            }
+            let n = cargoes.len().max(1) as i32;
+            let w1 = (mid.2 - gap * (n - 1)) / n;
+            for (k, &c) in cargoes.iter().enumerate() {
+                let label = if n == 1 {
+                    format!("BUY {} TRUCK {}", c.name(), fmt_money(TRUCK_PRICE))
+                } else {
+                    format!("+{} TRUCK", c.name())
+                };
+                sheet.button(
+                    (mid.0 + k as i32 * (w1 + gap), mid.1, w1, mid.3),
+                    label,
+                    Click::BuyTruck(c),
+                    if can_buy { Tone::Normal } else { Tone::Off },
+                );
+            }
+        }
         let can_delete = route.is_some_and(|r| sim.vehicles_on(r.id).next().is_none());
         sheet.button(
             (rx + 2 * (b3 + gap), bar_y, b3, l.t(16)),
@@ -699,7 +731,12 @@ impl Session {
             rw,
             status_y - l.t(4) - (list_top + l.t(13)),
         );
-        let mine: Vec<_> = sim.stations.iter().filter(|s| s.owner == PLAYER).collect();
+        let kind = sim.stops_kind(&t.draft);
+        let mine: Vec<_> = sim
+            .stations
+            .iter()
+            .filter(|s| s.owner == PLAYER && kind.is_none_or(|k| s.kind == k))
+            .collect();
         let fits = (area.3 / row_h).max(0) as usize;
         sheet.max_scroll = mine.len().saturating_sub(fits);
         sheet.scroll_area = Some(area);
@@ -729,7 +766,14 @@ impl Session {
                         fit(&st.name, rw - l.t(120), l.text),
                         if same { DIM } else { TEXT },
                     ),
-                    cell_r(rw - l.t(60), format!("{} WAITING", st.waiting), DIM),
+                    cell_r(
+                        rw - l.t(60),
+                        match st.kind {
+                            StationKind::Bus => format!("{} WAITING", st.waiting),
+                            StationKind::Truck => format!("TRUCK STOP {}T", st.waiting_total()),
+                        },
+                        DIM,
+                    ),
                     cell_r(rw - l.t(3), format!("{}%", st.rating), DIM),
                 ],
                 selected: false,
@@ -805,10 +849,11 @@ impl Session {
                 }
                 return Some("ROUTE SAVED".into());
             }
-            Click::BuyBus => {
-                let route = tt?.route?;
-                let cmd = SimCommand::BuyBus {
-                    route: RouteSpec::Id(route),
+            Click::BuyBus | Click::BuyTruck(_) => {
+                let route = RouteSpec::Id(tt?.route?);
+                let cmd = match c {
+                    Click::BuyTruck(cargo) => SimCommand::BuyTruck { route, cargo },
+                    _ => SimCommand::BuyBus { route },
                 };
                 match self.sim.apply(&self.world, PLAYER, &cmd) {
                     Ok(cost) => {
@@ -890,6 +935,18 @@ impl Game {
         };
         sheet.draw(canvas, l, alpha, hovered);
     }
+}
+
+/// "3 BUSES" or "1 TRUCK", by the kind of stops.
+fn vehicle_count(sim: &crate::sim::Sim, stops: &[StationId], n: usize) -> String {
+    let truck = sim.stops_kind(stops) == Some(StationKind::Truck);
+    let what = if truck { "TRUCK" } else { "BUS" };
+    let plural = match (n, truck) {
+        (1, _) => "",
+        (_, false) => "ES",
+        (_, true) => "S",
+    };
+    format!("{n} {what}{plural}")
 }
 
 /// What a vehicle is doing, in a few words.

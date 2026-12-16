@@ -53,8 +53,8 @@ speed buttons are top right.
 ### A first route
 
 1. Pick two towns that are close together (town labels show their population).
-2. **Build Road (2)**: the road button opens a menu of Build Road, Bus Stop
-   and New Bus; press **2** again to move along it. Drag from one town's streets to the other's, or click
+2. **Build Road (2)**: the road button opens a menu of Build Road, Bus Stop,
+   Truck Stop and New Bus; press **2** again to move along it. Drag from one town's streets to the other's, or click
    point to point; right-click ends the road. Green tiles are new road, blue
    tiles reuse existing road, and red tiles can't be built (water, buildings, too
    steep). The price shows by the cursor before you build.
@@ -64,7 +64,7 @@ speed buttons are top right.
 4. **Timetable (T)**: click **+ New route**, click your stops in the list in
    the order buses should visit them (**Up**/**Dn**/**X** reorder and remove),
    press **Enter** to save, then **Buy bus**. The last stop leads back to the
-   first. Alternatively, **New Bus (2 2 2)** in the road menu: click your stops
+   first. Alternatively, **New Bus (2 2 2 2)** in the road menu: click your stops
    on the map in order, then press **Enter** (or click the first stop again).
 5. Watch the money float up as passengers arrive. Click the bus to see its load
    and profit; press **N** to add another bus on the same route when stops have
@@ -108,6 +108,23 @@ mines produce every day; smelters and factories make only what is delivered to
 them. Click an industry to see what it makes, how much last month, and how
 much of it was carried away.
 
+### Trucking
+
+1. **Truck Stop (2 2 2)** in the road menu: click a straight road within 3
+   tiles of an industry. The cursor tip says what the stop would **get** (made
+   nearby) and **take** (wanted nearby). Build one by a farm or mine, and one by
+   the industry or town depot that takes its cargo, joined by road.
+2. **Timetable (T)**: make a route of the two truck stops, save it, then **Buy
+   … truck**. A route offers one button per cargo it can carry. Each truck
+   carries one cargo, 20 tonnes at a time.
+3. Cargo pays on delivery: more per tonne than a passenger, more for longer
+   trips, less if slow. Ore delivered to a smelter becomes steel waiting at the
+   smelter's stop; steel to a factory becomes goods; food and goods delivered
+   to a depot help its town grow.
+
+Industry output is shared among the truck stops that reach it, by rating;
+what nobody picks up is lost. Bus stops and truck stops can't share a route.
+
 ### Rivals
 
 New worlds start with rival companies (choose none to 3 on the New World
@@ -144,7 +161,7 @@ route; a stop panel's **New route** starts one from that stop.
 
 | Input                       | Action                                    |
 |-----------------------------|-------------------------------------------|
-| 1 / 2 / 3                   | Inspect / Road menu / Bulldoze. Pressing 2 again moves along the menu (Build Road, Bus Stop, New Bus); it reopens on the one last used |
+| 1 / 2 / 3                   | Inspect / Road menu / Bulldoze. Pressing 2 again moves along the menu (Build Road, Bus Stop, Truck Stop, New Bus); it reopens on the one last used |
 | Left click / drag           | Use the tool (Inspect: select / pan)      |
 | Right click                 | Cancel: end a road, back out of a tool    |
 | Right drag                  | Pan the camera                            |

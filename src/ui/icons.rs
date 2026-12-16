@@ -19,6 +19,7 @@ pub enum Icon {
     Bus,
     Clock,
     List,
+    Package,
 }
 
 impl Icon {
@@ -34,6 +35,7 @@ impl Icon {
             Icon::Bus => include_str!("../../assets/icons/bus.svg"),
             Icon::Clock => include_str!("../../assets/icons/clock.svg"),
             Icon::List => include_str!("../../assets/icons/list.svg"),
+            Icon::Package => include_str!("../../assets/icons/package.svg"),
         }
     }
 }
@@ -94,6 +96,7 @@ mod tests {
             Icon::Bus,
             Icon::Clock,
             Icon::List,
+            Icon::Package,
         ] {
             let m = mask(icon, 32);
             assert_eq!(m.coverage.len(), 32 * 32);

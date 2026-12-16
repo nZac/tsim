@@ -754,7 +754,10 @@ impl Game {
             };
             let selected = s.selected == Some(Selection::Station(st.id));
             let scale = l.text * 0.85;
-            let count = st.waiting.to_string();
+            let count = match st.kind {
+                crate::sim::stations::StationKind::Bus => st.waiting.to_string(),
+                crate::sim::stations::StationKind::Truck => format!("{}T", st.waiting_total()),
+            };
             let nw = font::text_width(&st.name, scale) as i32;
             let cw = font::text_width(&count, scale) as i32;
             let w = nw + cw + l.t(16);

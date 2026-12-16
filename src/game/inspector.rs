@@ -4,7 +4,9 @@
 use super::input::inside;
 use super::*;
 use crate::sim::command::Command as SimCommand;
+use crate::sim::industry::Cargo;
 use crate::sim::routes::RouteSpec;
+use crate::sim::stations::StationKind;
 
 /// A button in the inspector.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -26,7 +28,7 @@ impl Action {
         match self {
             Action::Follow if following => "UNFOLLOW",
             Action::Follow => "FOLLOW",
-            Action::CloneBus => "ADD BUS [N]",
+            Action::CloneBus => "ADD ONE [N]",
             Action::SellBus => "SELL [DEL]",
             Action::StartRoute => "NEW ROUTE",
             Action::Timetable => "ROUTE [T]",
@@ -114,6 +116,54 @@ impl Session {
                     .last_pickup
                     .map(|d| days_ago(sim.day(), d))
                     .unwrap_or_else(|| "NEVER".into());
+                if st.kind == StationKind::Truck {
+                    let list = |f: &dyn Fn(Cargo) -> bool| {
+                        let v: Vec<_> = Cargo::ALL
+                            .into_iter()
+                            .filter(|&c| f(c))
+                            .map(|c| c.name())
+                            .collect();
+                        if v.is_empty() {
+                            "NOTHING".to_string()
+                        } else {
+                            v.join(", ")
+                        }
+                    };
+                    let mut rows = vec![
+                        ("TRUCK STOP".into(), sim.company(st.owner).name.clone()),
+                        ("GETS".into(), list(&|c| sim.supplies_cargo(st.tile, c))),
+                        ("TAKES".into(), list(&|c| sim.accepts_cargo(st.tile, c))),
+                        ("RATING".into(), format!("{}%", st.rating)),
+                    ];
+                    for c in Cargo::ALL {
+                        let n = st.cargo[c.index()];
+                        if n > 0 {
+                            rows.push((format!("{} WAITING", c.name()), format!("{n} T")));
+                        }
+                    }
+                    rows.push((
+                        "TRUCKS CALLING".into(),
+                        sim.vehicles_calling_at(id).to_string(),
+                    ));
+                    rows.push(("LAST TRUCK".into(), last));
+                    rows.push((
+                        "LOADED LAST MONTH".into(),
+                        format!("{} T", st.boarded_last_month),
+                    ));
+                    rows.push((
+                        "DELIVERED LAST MONTH".into(),
+                        format!("{} T", st.delivered_last_month),
+                    ));
+                    return Some(Inspector {
+                        title: st.name.clone(),
+                        rows,
+                        actions: if mine {
+                            vec![Action::StartRoute, Action::RemoveStop]
+                        } else {
+                            vec![]
+                        },
+                    });
+                }
                 Inspector {
                     title: st.name.clone(),
                     rows: vec![
@@ -157,10 +207,16 @@ impl Session {
                 let mut rows = vec![
                     ("OWNER".into(), sim.company(v.owner).name.clone()),
                     ("STATUS".into(), status),
-                    (
-                        "PASSENGERS".into(),
-                        format!("{} / {}", v.passengers(), v.capacity),
-                    ),
+                    match v.freight {
+                        Some(c) => (
+                            c.name().to_string(),
+                            format!("{} / {} T", v.passengers(), v.capacity),
+                        ),
+                        None => (
+                            "PASSENGERS".into(),
+                            format!("{} / {}", v.passengers(), v.capacity),
+                        ),
+                    },
                     ("PROFIT THIS YEAR".into(), fmt_money(v.profit_this_year)),
                     ("PROFIT LAST YEAR".into(), fmt_money(v.profit_last_year)),
                     ("BOUGHT".into(), days_ago(sim.day(), v.bought_day)),
@@ -210,13 +266,16 @@ impl Session {
                 let v = self.sim.vehicle(id)?;
                 let route = v.line;
                 let at = self.sim.station(v.route[0]).map(|s| s.tile);
-                match self.sim.apply(
-                    &self.world,
-                    PLAYER,
-                    &SimCommand::BuyBus {
+                let cmd = match v.freight {
+                    Some(cargo) => SimCommand::BuyTruck {
+                        route: RouteSpec::Id(route),
+                        cargo,
+                    },
+                    None => SimCommand::BuyBus {
                         route: RouteSpec::Id(route),
                     },
-                ) {
+                };
+                match self.sim.apply(&self.world, PLAYER, &cmd) {
                     Ok(cost) => {
                         if let Some(t) = at {
                             self.popups.push(Popup::money(t, -cost));

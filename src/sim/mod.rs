@@ -9,6 +9,7 @@ pub mod clock;
 pub mod command;
 pub mod company;
 pub mod economy;
+pub mod freight;
 mod growth;
 pub mod industry;
 pub mod news;
@@ -196,6 +197,7 @@ impl Sim {
     fn new_day(&mut self, world: &World) {
         self.industry_day();
         self.station_day();
+        self.spoil_cargo();
         self.vehicles_day();
         self.rivals_day(world);
         let date = self.date();

@@ -22,6 +22,11 @@ pub struct Town {
     /// Passengers who boarded at stops covering this town, this month and last.
     pub boarded_month: u32,
     pub boarded_last_month: u32,
+    /// Tonnes of food and goods delivered to its depots, this month and last.
+    #[serde(default)]
+    pub supplied_month: u32,
+    #[serde(default)]
+    pub supplied_last_month: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -113,6 +118,8 @@ impl Sim {
                 population: 0,
                 boarded_month: 0,
                 boarded_last_month: 0,
+                supplied_month: 0,
+                supplied_last_month: 0,
             });
             self.lay_streets(world, id, &mut rng);
             self.fill_houses(world, id, &mut rng);

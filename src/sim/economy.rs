@@ -73,6 +73,38 @@ pub const BUS_SPEED: f32 = 0.25;
 /// Ticks a bus stands at a stop to unload and load.
 pub const BUS_DWELL: u32 = 6;
 
+/// Building a truck stop.
+pub const TRUCK_STOP: Money = 6_000;
+
+/// Buying a truck.
+pub const TRUCK_PRICE: Money = 40_000;
+/// Yearly running cost of a truck, charged daily.
+pub const TRUCK_RUNNING: Money = 10_000;
+/// Tonnes a truck carries.
+pub const TRUCK_CAPACITY: u32 = 20;
+
+/// What a tonne of cargo pays on delivery: a base plus a rate per tile, in cents.
+pub fn freight_rates(c: crate::sim::industry::Cargo) -> (i64, i64) {
+    use crate::sim::industry::Cargo;
+    match c {
+        Cargo::Food => (400, 120),
+        Cargo::Ore => (300, 100),
+        Cargo::Steel => (500, 150),
+        Cargo::Goods => (600, 180),
+    }
+}
+
+/// What a tonne of `c` pays for a trip of `tiles` that took `days` days (the
+/// same allowance for lateness as passengers).
+pub fn freight_pay(c: crate::sim::industry::Cargo, tiles: u32, days: u64) -> Money {
+    let (base, per_tile) = freight_rates(c);
+    let full = base + per_tile * tiles as i64;
+    let allowed = FARE_GRACE_DAYS + tiles as u64 / FARE_TILES_PER_DAY;
+    let late = days.saturating_sub(allowed) as i64;
+    let pct = (100 - late * FARE_LATE_PCT_PER_DAY).max(FARE_MIN_PCT);
+    full * pct / 100 / 100
+}
+
 /// Fare paid per passenger on delivery: a base plus a rate per tile, in cents.
 pub const FARE_BASE_CENTS: i64 = 200;
 pub const FARE_PER_TILE_CENTS: i64 = 50;

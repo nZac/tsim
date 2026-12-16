@@ -508,7 +508,21 @@ impl Game {
             let (p, heading) = crate::sim::Sim::vehicle_pose(v, alpha);
             let color = s.sim.company(v.owner).color;
             let selected = s.selected == Some(Selection::Vehicle(v.id));
-            crate::render::structures::bus(&mut buf, &s.world, p, heading, color, selected);
+            match v.freight {
+                Some(c) => crate::render::structures::truck(
+                    &mut buf,
+                    &s.world,
+                    p,
+                    heading,
+                    color,
+                    c.color(),
+                    v.passengers() as f32 / v.capacity as f32,
+                    selected,
+                ),
+                None => {
+                    crate::render::structures::bus(&mut buf, &s.world, p, heading, color, selected)
+                }
+            }
         }
         buf
     }

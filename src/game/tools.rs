@@ -4,6 +4,7 @@
 use super::*;
 use crate::sim::command::{Command as SimCommand, Refusal};
 use crate::sim::economy::{BUS_PRICE, Money, OPINION_LOW, demolish_opinion};
+use crate::sim::industry::Cargo;
 use crate::sim::roads::{Owner, Tile, l_path};
 use crate::sim::routes::RouteSpec;
 
@@ -12,6 +13,7 @@ pub(super) enum Tool {
     Inspect,
     Road,
     Stop,
+    TruckStop,
     Bus,
     Bulldoze,
 }
@@ -31,7 +33,7 @@ impl Group {
     pub(super) fn tools(self) -> &'static [Tool] {
         match self {
             Group::Inspect => &[Tool::Inspect],
-            Group::Road => &[Tool::Road, Tool::Stop, Tool::Bus],
+            Group::Road => &[Tool::Road, Tool::Stop, Tool::TruckStop, Tool::Bus],
             Group::Bulldoze => &[Tool::Bulldoze],
         }
     }
@@ -78,6 +80,7 @@ impl Tool {
             Tool::Inspect => "INSPECT",
             Tool::Road => "BUILD ROAD",
             Tool::Stop => "BUS STOP",
+            Tool::TruckStop => "TRUCK STOP",
             Tool::Bus => "NEW BUS",
             Tool::Bulldoze => "BULLDOZE",
         }
@@ -88,6 +91,7 @@ impl Tool {
             Tool::Inspect => Icon::Pointer,
             Tool::Road => Icon::Road,
             Tool::Stop => Icon::Stop,
+            Tool::TruckStop => Icon::Package,
             Tool::Bus => Icon::Bus,
             Tool::Bulldoze => Icon::Bulldoze,
         }
@@ -106,6 +110,7 @@ impl Tool {
             Tool::Inspect => "CLICK TO SEE DETAILS, DRAG TO PAN",
             Tool::Road => "DRAG, OR CLICK POINT TO POINT. RIGHT-CLICK ENDS",
             Tool::Stop => "CLICK A STRAIGHT ROAD. THE SQUARE SHOWS WHO IT SERVES",
+            Tool::TruckStop => "CLICK A STRAIGHT ROAD NEAR INDUSTRY. IT LOADS AND DELIVERS CARGO",
             Tool::Bus => "CLICK YOUR STOPS IN ORDER, THEN ENTER (OR THE FIRST AGAIN)",
             Tool::Bulldoze => "CLICK A STOP OR HOUSE, OR DRAG OVER YOUR ROADS",
         }
@@ -315,6 +320,48 @@ impl Session {
                 Some(Preview {
                     tiles,
                     title: format!("BUS STOP  COVERS {people} PEOPLE"),
+                    detail,
+                    ok,
+                })
+            }
+            Tool::TruckStop => {
+                let mut tiles: Vec<(Tile, u32)> = self
+                    .sim
+                    .catchment(hover)
+                    .filter(|&t| t != hover)
+                    .map(|t| {
+                        let tint = if self.sim.industry_at(t).is_some() {
+                            COVERED_TINT
+                        } else {
+                            CATCHMENT_TINT
+                        };
+                        (t, tint)
+                    })
+                    .collect();
+                let cmd = SimCommand::BuildTruckStop { tile: hover };
+                let quote = self.sim.quote(&self.world, me, &cmd);
+                tiles.push((hover, if quote.is_ok() { OK_TINT } else { BAD_TINT }));
+                let list = |f: &dyn Fn(Cargo) -> bool| {
+                    let names: Vec<_> = Cargo::ALL
+                        .into_iter()
+                        .filter(|&c| f(c))
+                        .map(|c| c.name())
+                        .collect();
+                    if names.is_empty() {
+                        "NOTHING".to_string()
+                    } else {
+                        names.join(", ")
+                    }
+                };
+                let gets = list(&|c| self.sim.supplies_cargo(hover, c));
+                let takes = list(&|c| self.sim.accepts_cargo(hover, c));
+                let (detail, ok) = match quote {
+                    Ok(cost) => price_line(cost, cash),
+                    Err(r) => (r.to_string(), false),
+                };
+                Some(Preview {
+                    tiles,
+                    title: format!("TRUCK STOP  GETS {gets}  TAKES {takes}"),
                     detail,
                     ok,
                 })
@@ -590,6 +637,10 @@ impl Session {
                 }
             },
             Tool::Stop => match self.act(SimCommand::BuildStation { tile: t }) {
+                Ok(_) => None,
+                Err(r) => Some(r.to_string()),
+            },
+            Tool::TruckStop => match self.act(SimCommand::BuildTruckStop { tile: t }) {
                 Ok(_) => None,
                 Err(r) => Some(r.to_string()),
             },
