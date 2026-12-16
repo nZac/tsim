@@ -6,8 +6,8 @@
 //! once it runs out of room the town extends its own street grid.
 
 use super::news::NewsKind;
-use super::roads::{Dir, Owner, Tile, step};
 use super::rng::Rng;
+use super::roads::{Dir, Owner, Tile, step};
 use super::tile_use::TileUse;
 use super::towns::{House, MAX_RADIUS_M, TownId, TownStats, Zone, pick_zone};
 use super::{Layer, Sim};
@@ -37,9 +37,9 @@ pub fn tier_needs(zone: Zone, tier: u8) -> TierNeeds {
     };
     match (zone, tier) {
         (Zone::Residential, 1) => n(0.3, 150, 0.0, true),
-        (Zone::Residential, _) => n(0.4, 400, 0.05, true),
+        (Zone::Residential, _) => n(0.45, 2500, 0.05, true),
         (Zone::Commercial, _) => n(0.0, 400, 0.02, true),
-        (Zone::Office, _) => n(0.5, 1500, 0.05, true),
+        (Zone::Office, _) => n(0.5, 3000, 0.05, true),
         (Zone::Industrial, _) => n(0.0, 400, 0.0, true),
     }
 }
@@ -383,12 +383,12 @@ mod tests {
                 .filter(|h| h.town == t as TownId && h.zone == z && h.tier >= k)
                 .count()
         };
-        for _ in 0..60 {
+        for _ in 0..120 {
             a.towns[t].boarded_last_month = 0;
             a.towns[t].supplied_last_month = 0;
             a.grow_towns(&w);
         }
-        grow_served(&w, &mut b, t, 60);
+        grow_served(&w, &mut b, t, 120);
         // Every building holds no more than its tier allows.
         for h in &b.houses {
             assert!(h.occupants() <= b.lot_capacity(h.zone, h.tier) || h.tier == 0);
@@ -398,9 +398,15 @@ mod tests {
         assert!(apartments > 0, "apartment blocks when served");
         assert!(tier(&a, Zone::Residential, 2) < apartments);
         let stats = b.town_stats(t as TownId);
-        assert!(stats.lots[Zone::Commercial as usize] > 0, "shops: {stats:?}");
+        assert!(
+            stats.lots[Zone::Commercial as usize] > 0,
+            "shops: {stats:?}"
+        );
         assert!(stats.total_jobs() > 0);
-        assert!(tier(&b, Zone::Commercial, 1) > 0, "a high street: {stats:?}");
+        assert!(
+            tier(&b, Zone::Commercial, 1) > 0,
+            "a high street: {stats:?}"
+        );
     }
 
     #[test]
@@ -415,15 +421,18 @@ mod tests {
         let mut h = s.houses[i].clone();
         let town = h.town as usize;
         h.population = s.lot_capacity(Zone::Residential, 0);
-        s.towns[town].population = 1000;
+        s.towns[town].population = tier_needs(Zone::Residential, 2).population;
         s.towns[town].boarded_last_month = 0;
         s.towns[town].supplied_last_month = 0;
         assert!(!s.may_upgrade(&h, 0.5), "unserved: no terrace off-centre");
-        assert!(s.may_upgrade(&h, 0.9), "unserved: terraces right in the middle");
-        s.towns[town].boarded_last_month = 100;
+        assert!(
+            s.may_upgrade(&h, 0.9),
+            "unserved: terraces right in the middle"
+        );
+        s.towns[town].boarded_last_month = 300;
         assert!(s.may_upgrade(&h, 0.5));
         h.tier = 1;
-        assert!(s.may_upgrade(&h, 0.6), "10% riding: apartments near the centre");
+        assert!(s.may_upgrade(&h, 0.6), "riders: apartments near the centre");
         assert!(!s.may_upgrade(&h, 0.2), "not on the edge");
         h.tier = Zone::Residential.top_tier();
         assert!(!s.may_upgrade(&h, 1.0));
@@ -441,7 +450,11 @@ mod tests {
         assert_eq!(d[Zone::Industrial as usize], 100);
         assert_eq!(st.most_wanted(), Zone::Commercial);
         assert_eq!(pick_zone(&st, 0.1), Zone::Commercial);
-        assert_eq!(pick_zone(&st, 0.9), Zone::Industrial, "industry on the outskirts");
+        assert_eq!(
+            pick_zone(&st, 0.9),
+            Zone::Industrial,
+            "industry on the outskirts"
+        );
         st.jobs[Zone::Commercial as usize] = 300;
         st.jobs[Zone::Office as usize] = 200;
         st.jobs[Zone::Industrial as usize] = 100;
@@ -483,13 +496,22 @@ mod tests {
         assert!(!mine.is_empty());
         let stop = mine
             .iter()
-            .find(|(t, _, _)| s.quote(&w, PLAYER, &Command::BuildStation { tile: *t }).is_ok())
+            .find(|(t, _, _)| {
+                s.quote(&w, PLAYER, &Command::BuildStation { tile: *t })
+                    .is_ok()
+            })
             .map(|m| m.0);
         if let Some(stop) = stop {
-            s.apply(&w, PLAYER, &Command::BuildStation { tile: stop }).unwrap();
+            s.apply(&w, PLAYER, &Command::BuildStation { tile: stop })
+                .unwrap();
         }
         let stations = s.stations.clone();
-        let town_tiles = |s: &Sim| s.roads.tiles().filter(|(_, _, o)| *o == Owner::Town).count();
+        let town_tiles = |s: &Sim| {
+            s.roads
+                .tiles()
+                .filter(|(_, _, o)| *o == Owner::Town)
+                .count()
+        };
         let before = town_tiles(&s);
         let mut rng = Rng::new(7);
         let mut laid = 0;
@@ -512,7 +534,9 @@ mod tests {
             let ew = links & (Dir::E.bit() | Dir::W.bit()) != 0;
             let ns = links & (Dir::N.bit() | Dir::S.bit()) != 0;
             assert!(
-                (ew && dz.rem_euclid(block) == 0) || (ns && dx.rem_euclid(block) == 0) || !(ew || ns),
+                (ew && dz.rem_euclid(block) == 0)
+                    || (ns && dx.rem_euclid(block) == 0)
+                    || !(ew || ns),
                 "{tile:?} links {links:b} is off the grid"
             );
         }

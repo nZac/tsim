@@ -54,14 +54,15 @@ pub const DEMOLISH_MAX: Rating = 250;
 /// and costs points each month after.
 pub const ABANDONED_DAYS: u64 = 60;
 pub const ABANDONED_POINTS: Rating = -20;
-/// Monthly: a served stop earns (its rating - this) / 3 points.
-pub const SERVED_STOP_PAR: i32 = 40;
+/// Monthly: a served stop earns (its rating - this) / 5 points.
+pub const SERVED_STOP_PAR: i32 = 50;
 /// Monthly: a point per this many passengers boarded in town.
-pub const RIDERS_PER_POINT: u32 = 15;
-/// Monthly cap on what service earns.
-pub const SERVICE_MAX: Rating = 60;
+pub const RIDERS_PER_POINT: u32 = 40;
+/// Monthly cap on what service earns (with forgiveness pulling back to
+/// neutral, the best service settles near 740, very good).
+pub const SERVICE_MAX: Rating = 20;
 /// Monthly: the rating moves this fraction of the way back to neutral.
-pub const FORGIVE_DIVISOR: Rating = 16;
+pub const FORGIVE_DIVISOR: Rating = 12;
 
 /// What the council thinks, in words.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -114,13 +115,19 @@ pub enum Permit {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Act {
     /// New road on this many tiles.
-    BuildRoad { tiles: u32 },
+    BuildRoad {
+        tiles: u32,
+    },
     BuildStop,
     /// New rail track on this many tiles (for the rail builders to report).
     #[allow(dead_code)]
-    BuildRail { tiles: u32 },
+    BuildRail {
+        tiles: u32,
+    },
     /// A building knocked down, with this many residents and workers.
-    Demolish { people: u32 },
+    Demolish {
+        people: u32,
+    },
 }
 
 impl Act {
@@ -338,7 +345,7 @@ impl Sim {
                     .filter(|s| s.owner == company && s.town == Some(town))
                 {
                     if served.contains(&s.id) {
-                        service += (s.rating as i32 - SERVED_STOP_PAR) / 3;
+                        service += (s.rating as i32 - SERVED_STOP_PAR) / 5;
                         boarded += s.boarded_last_month;
                     } else if self
                         .authority
@@ -450,7 +457,10 @@ mod tests {
         assert!(r.reason.contains("COUNCIL REFUSES"), "{}", r.reason);
         assert!(s.news.iter().any(|n| n.text.contains("ANY MORE BUILDING")));
         assert!(s.authority_check(PLAYER, t, Permit::Build).is_err());
-        assert!(s.authority_check(1, t, Permit::Build).is_ok(), "rivals are rated apart");
+        assert!(
+            s.authority_check(1, t, Permit::Build).is_ok(),
+            "rivals are rated apart"
+        );
         let far = (0..s.size)
             .flat_map(|z| (0..s.size).map(move |x| (x, z)))
             .find(|&t| s.town_at(t).is_none())
@@ -482,17 +492,25 @@ mod tests {
         let theirs = twin.apply(&w, 1, &cmd).unwrap();
         assert_eq!(mine, theirs, "same price and fine");
         assert_eq!(s.rating(0, PLAYER), twin.rating(0, 1));
-        assert_eq!(twin.rating(0, PLAYER), RATING_START, "the player is not blamed");
+        assert_eq!(
+            twin.rating(0, PLAYER),
+            RATING_START,
+            "the player is not blamed"
+        );
         assert_eq!(s.company(PLAYER).opinion, twin.company(1).opinion);
         // A rival that keeps knocking houses down loses its permits.
         while twin.rating(0, 1) >= PERMIT_DEMOLISH {
             let t = twin.houses.iter().find(|h| h.town == 0).unwrap().tile;
-            twin.apply(&w, 1, &Command::DemolishHouse { tile: t }).unwrap();
+            twin.apply(&w, 1, &Command::DemolishHouse { tile: t })
+                .unwrap();
         }
         let t = twin.houses.iter().find(|h| h.town == 0).unwrap().tile;
         let r = twin.quote(&w, 1, &Command::DemolishHouse { tile: t });
         assert!(r.unwrap_err().reason.contains("COUNCIL REFUSES"));
-        assert!(twin.quote(&w, PLAYER, &Command::DemolishHouse { tile: t }).is_ok());
+        assert!(
+            twin.quote(&w, PLAYER, &Command::DemolishHouse { tile: t })
+                .is_ok()
+        );
     }
 
     #[test]

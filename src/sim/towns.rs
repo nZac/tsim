@@ -9,10 +9,10 @@
 //! `Scale`, so a finer grid gets the same towns on more, smaller lots.
 
 use super::Sim;
+use super::authority::{Act, Permit};
 use super::command::Refusal;
 use super::company::CompanyId;
 use super::economy::{Money, OPINION_LOW, ROAD_MAX_SLOPE, demolish_opinion};
-use super::authority::{Act, Permit};
 use super::rng::Rng;
 use super::roads::{Dir, Owner, Tile, step};
 use crate::world::World;
@@ -49,7 +49,11 @@ pub struct Town {
 impl Town {
     /// Tiles between parallel streets.
     pub fn block(&self) -> i64 {
-        if self.block == 0 { 3 } else { self.block as i64 }
+        if self.block == 0 {
+            3
+        } else {
+            self.block as i64
+        }
     }
 
     /// How well the town is served, 0 and up: the share of its people who
@@ -442,6 +446,13 @@ impl Sim {
         let (c, r) = (town.center, town.radius as i64 + 1);
         let big = self.scale.metres(town.radius as f32) / 108.0;
         let area = self.lot_area();
+        // Only cities start with apartment blocks; elsewhere terraces at most.
+        let top = if self.scale.metres(town.radius as f32) >= CITY_M {
+            2
+        } else {
+            1
+        };
+        let most = self.lot_capacity(Zone::Residential, top);
         // Nearest the centre first, so the core fills before the edge and
         // shops go where the people already are.
         let mut lots: Vec<(i64, i64)> = Vec::new();
@@ -475,7 +486,7 @@ impl Sim {
             }
             let centre = 1.0 - d;
             let pop = (6.0 + 60.0 * centre * centre * (0.5 + big)) * rng.range(0.6, 1.3) * area;
-            let pop = pop.round().max(3.0) as u16;
+            let pop = (pop.round().max(3.0) as u16).min(most);
             let style = rng.below(256) as u8;
             let mut h = House {
                 tile: t,
@@ -658,7 +669,9 @@ impl Sim {
     /// the company (news if that turns them against it), and the town council
     /// marks it down and fines it (news). Rivals are treated the same.
     pub(super) fn apply_demolish(&mut self, company: CompanyId, t: Tile) {
-        let fine = self.house_at(t).map_or(0, |h| self.demolition_fine(company, h));
+        let fine = self
+            .house_at(t)
+            .map_or(0, |h| self.demolition_fine(company, h));
         let h = self.remove_house(t).expect("quoted");
         let people = h.people().min(u16::MAX as u32) as u16;
         let c = self.company_mut(company);

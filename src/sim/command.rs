@@ -10,7 +10,6 @@
 //! `vehicles.rs`, routes in `routes.rs`. A new command is a variant here, one
 //! line in each match, and its handlers in its subsystem.
 
-use super::{Layer, Sim};
 use super::company::{Category, CompanyId};
 use super::economy::{Money, fmt_money};
 use super::industry::Cargo;
@@ -18,6 +17,7 @@ use super::roads::Tile;
 use super::routes::{RouteId, RouteSpec};
 use super::stations::{StationId, StationKind};
 use super::vehicles::{VehicleId, VehicleKind};
+use super::{Layer, Sim};
 use crate::world::World;
 use serde::{Deserialize, Serialize};
 
@@ -393,7 +393,10 @@ mod tests {
         // Residents and workers both count; the town council adds its fine.
         let people = h.people() as u16;
         let fine = s.demolition_fine(PLAYER, &h);
-        assert_eq!(s.quote(&w, PLAYER, &cmd), Ok(s.demolish_cost(people) + fine));
+        assert_eq!(
+            s.quote(&w, PLAYER, &cmd),
+            Ok(s.demolish_cost(people) + fine)
+        );
         s.apply(&w, PLAYER, &cmd).unwrap();
         assert!(s.house_at(h.tile).is_none());
         assert_eq!(
@@ -416,7 +419,10 @@ mod tests {
                 .houses
                 .iter()
                 .map(|h| h.tile)
-                .find(|&t| s.quote(&w, PLAYER, &Command::DemolishHouse { tile: t }).is_ok())
+                .find(|&t| {
+                    s.quote(&w, PLAYER, &Command::DemolishHouse { tile: t })
+                        .is_ok()
+                })
                 .expect("somewhere still lets us demolish");
             s.apply(&w, PLAYER, &Command::DemolishHouse { tile: t })
                 .unwrap();
