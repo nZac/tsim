@@ -20,6 +20,19 @@ pub enum StationKind {
     Truck,
 }
 
+#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+impl StationKind {
+    /// Whether houses in its catchment send passengers to it.
+    pub fn gathers_passengers(self) -> bool {
+        self == StationKind::Bus
+    }
+
+    /// Whether industries in its catchment send cargo to it.
+    pub fn gathers_cargo(self) -> bool {
+        self == StationKind::Truck
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Station {
     pub id: StationId,
@@ -233,6 +246,12 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_kind_gathers_one_thing() {
+        assert!(StationKind::Bus.gathers_passengers() && !StationKind::Bus.gathers_cargo());
+        assert!(StationKind::Truck.gathers_cargo() && !StationKind::Truck.gathers_passengers());
+    }
 
     #[test]
     fn stops_go_on_straight_road_only() {

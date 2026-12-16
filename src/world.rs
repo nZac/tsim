@@ -39,6 +39,44 @@ pub const RELIEF: f32 = 20.0;
 const WAVELENGTH: f32 = 128.0;
 const OCTAVES: u32 = 6;
 
+/// How big a tile is on the ground.
+///
+/// Today's grid is `Scale::LEGACY`: 12 m per tile. That is what the drawn
+/// world already implies: a road is 0.58 tiles wide (7 m, two 3.5 m lanes),
+/// vehicles drive 0.14 tiles right of the centre line (1.7 m, the middle of a
+/// lane), and a house fills most of a tile (a 10 m detached house on its plot).
+#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scale {
+    pub metres_per_tile: f32,
+}
+
+#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+impl Scale {
+    /// The scale of every world made so far.
+    pub const LEGACY: Scale = Scale {
+        metres_per_tile: 12.0,
+    };
+
+    /// `tiles` tiles in metres.
+    pub fn metres(self, tiles: f32) -> f32 {
+        tiles * self.metres_per_tile
+    }
+
+    /// `metres` metres in tiles.
+    pub fn tiles(self, metres: f32) -> f32 {
+        metres / self.metres_per_tile
+    }
+}
+
+/// Time compression (decision D5): vehicles have real speeds and the world
+/// real distances, and movement is slowed by this one factor so trips take
+/// game days, not game hours. A vehicle covers `real speed / TIME_SCALE` per
+/// game hour. A placeholder until the scale track tunes it: 16 000 makes a
+/// 48 km/h bus drive 0.25 legacy tiles an hour, today's `BUS_SPEED`.
+#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+pub const TIME_SCALE: f32 = 16_000.0;
+
 #[derive(Clone, Debug)]
 pub struct World {
     pub id: u32,
@@ -64,6 +102,12 @@ pub fn random_seed() -> u64 {
 }
 
 impl World {
+    /// How big a tile is on the ground. Every world is legacy scale for now.
+    #[allow(dead_code)] // A0 contract; drop once a caller lands.
+    pub fn scale(&self) -> Scale {
+        Scale::LEGACY
+    }
+
     /// Generates a world with a fresh unique id.
     pub fn generate(seed: u64, size_step: usize, water_step: usize) -> Self {
         let nanos = SystemTime::now()
@@ -353,6 +397,18 @@ fn fbm(seed: u64, x: f32, y: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_scale_converts_both_ways() {
+        let w = World::flat(1, 1, 0);
+        let s = w.scale();
+        assert_eq!(s, Scale::LEGACY);
+        assert_eq!(s.metres(2.0), 24.0);
+        assert_eq!(s.tiles(s.metres(3.5)), 3.5);
+        // A 48 km/h bus under TIME_SCALE drives today's 0.25 tiles an hour.
+        let per_hour = s.tiles(48_000.0 / TIME_SCALE);
+        assert!((per_hour - crate::sim::economy::BUS_SPEED).abs() < 1e-6);
+    }
 
     #[test]
     fn same_inputs_same_world() {

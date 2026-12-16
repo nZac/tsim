@@ -1,6 +1,9 @@
 //! Prices and rates. Every number that balances the game lives here so it can be
 //! tuned in one place. Money is whole dollars.
 
+use crate::sim::stations::StationKind;
+use crate::sim::vehicles::VehicleKind;
+
 pub type Money = i64;
 
 /// Cash every company starts with.
@@ -125,6 +128,52 @@ pub fn fare(tiles: u32, days: u64) -> Money {
     full * pct / 100 / 100
 }
 
+/// Something a company pays for. `Sim::price` gives what it costs today.
+#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Price {
+    /// Building a road on a level tile.
+    RoadTile,
+    /// Extra per unit of height difference across a road tile.
+    RoadSlope,
+    RoadRemove,
+    /// Yearly, per road tile.
+    RoadUpkeep,
+    /// Building a stop of this kind.
+    Stop(StationKind),
+    StopRemove,
+    /// Yearly, per stop.
+    StopUpkeep,
+    /// Buying a vehicle of this kind.
+    Vehicle(VehicleKind),
+    /// Yearly running cost of a vehicle of this kind.
+    Running(VehicleKind),
+    /// Knocking down a house: a base plus a rate per resident.
+    HouseDemolish,
+    HouseDemolishPerResident,
+}
+
+#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+impl super::Sim {
+    /// What `p` costs. For now these are the fixed constants in this file.
+    pub fn price(&self, p: Price) -> Money {
+        match p {
+            Price::RoadTile => ROAD_TILE,
+            Price::RoadSlope => ROAD_SLOPE,
+            Price::RoadRemove => ROAD_REMOVE,
+            Price::RoadUpkeep => ROAD_UPKEEP,
+            Price::Stop(StationKind::Bus) => STATION,
+            Price::Stop(StationKind::Truck) => TRUCK_STOP,
+            Price::StopRemove => STATION_REMOVE,
+            Price::StopUpkeep => STATION_UPKEEP,
+            Price::Vehicle(k) => k.spec().price,
+            Price::Running(k) => k.spec().running,
+            Price::HouseDemolish => HOUSE_DEMOLISH,
+            Price::HouseDemolishPerResident => HOUSE_DEMOLISH_PER_RESIDENT,
+        }
+    }
+}
+
 /// "$1,234,567" or "-$1,234".
 pub fn fmt_money(v: Money) -> String {
     let digits = v.unsigned_abs().to_string();
@@ -154,6 +203,31 @@ pub fn fmt_money_short(v: Money) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prices_are_the_old_constants() {
+        let w = crate::world::World::flat(1, 1, 0);
+        let sim = crate::sim::Sim::new(&w, 1);
+        let cases = [
+            (Price::RoadTile, ROAD_TILE),
+            (Price::RoadSlope, ROAD_SLOPE),
+            (Price::RoadRemove, ROAD_REMOVE),
+            (Price::RoadUpkeep, ROAD_UPKEEP),
+            (Price::Stop(StationKind::Bus), STATION),
+            (Price::Stop(StationKind::Truck), TRUCK_STOP),
+            (Price::StopRemove, STATION_REMOVE),
+            (Price::StopUpkeep, STATION_UPKEEP),
+            (Price::Vehicle(VehicleKind::Bus), BUS_PRICE),
+            (Price::Vehicle(VehicleKind::Truck), TRUCK_PRICE),
+            (Price::Running(VehicleKind::Bus), BUS_RUNNING),
+            (Price::Running(VehicleKind::Truck), TRUCK_RUNNING),
+            (Price::HouseDemolish, HOUSE_DEMOLISH),
+            (Price::HouseDemolishPerResident, HOUSE_DEMOLISH_PER_RESIDENT),
+        ];
+        for (p, want) in cases {
+            assert_eq!(sim.price(p), want, "{p:?}");
+        }
+    }
 
     #[test]
     fn money_formats_with_separators() {

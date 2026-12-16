@@ -10,6 +10,7 @@ pub mod command;
 pub mod company;
 pub mod economy;
 pub mod freight;
+pub mod grid;
 mod growth;
 pub mod industry;
 pub mod news;
