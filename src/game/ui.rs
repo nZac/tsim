@@ -705,7 +705,40 @@ impl Game {
                 );
             }
         }
+        self.draw_industry_labels(canvas, s, l);
         self.draw_stop_labels(canvas, s, l);
+    }
+
+    /// Industry names, with what they make, when close enough.
+    pub(super) fn draw_industry_labels(&self, canvas: &mut Canvas, s: &Session, l: &Layout) {
+        if s.camera.distance() > 70.0 {
+            return;
+        }
+        for ind in &s.sim.industries {
+            let c = ind.center();
+            let y = s.world.surface_at(c[0], c[1]) + 1.6;
+            let Some((sx, sy)) = self.to_screen(s, [c[0], y, c[1]]) else {
+                continue;
+            };
+            let selected = s.selected == Some(Selection::Industry(ind.id));
+            let scale = l.text * 0.85;
+            let what = match ind.kind.produces() {
+                Some(c) => c.name(),
+                None => "FOOD, GOODS",
+            };
+            let nw = font::text_width(&ind.name, scale) as i32;
+            let ww = font::text_width(what, scale) as i32;
+            let w = nw + ww + l.t(16);
+            let h = l.t(11);
+            let (bx, by) = (sx - w / 2, sy - h);
+            canvas.fill_rect_alpha(bx, by, w, h, BACKGROUND, if selected { 240 } else { 180 });
+            let swatch = ind.kind.produces().map_or(0x8A8F96, |c| c.color());
+            canvas.fill_rect(bx, by, l.t(3), h, swatch);
+            let ty = by + (h - font::cap_height(scale)) / 2;
+            let ink = if selected { ACCENT } else { TEXT };
+            canvas.text_f(bx + l.t(6), ty, &ind.name, scale, ink);
+            canvas.text_f(bx + l.t(10) + nw, ty, what, scale, DIM);
+        }
     }
 
     /// Stop names and waiting passengers, shown when close enough to tell them apart.

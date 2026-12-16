@@ -1,5 +1,6 @@
 pub mod camera;
 pub mod gpu;
+pub mod industry;
 pub mod math;
 pub mod mesh;
 pub mod structures;

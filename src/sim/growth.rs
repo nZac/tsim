@@ -27,6 +27,11 @@ impl Sim {
             self.grow_town(world, id, &mut rng);
             self.recount_population();
             let after = self.towns[id as usize].population;
+            if self.add_depots(world, id) > 0 {
+                let t = &self.towns[id as usize];
+                let text = format!("{} OPENS A NEW DEPOT", t.name);
+                self.post(NewsKind::Town, text, None, Some(t.center));
+            }
             if let Some(&m) = MILESTONES.iter().find(|&&m| before < m && after >= m) {
                 let t = &self.towns[id as usize];
                 let text = format!("{} PASSES {m} PEOPLE", t.name);
@@ -108,6 +113,7 @@ impl Sim {
     fn free_for_house(&self, world: &World, t: Tile) -> bool {
         !self.roads.has(t)
             && self.house_at(t).is_none()
+            && self.industry_at(t).is_none()
             && !world.tile_is_wet(t.0, t.1)
             && world.tile_slope(t.0, t.1) <= 2.0
             && self.beside_road(t)
@@ -148,6 +154,7 @@ impl Sim {
                 break;
             };
             if self.house_at(next).is_some()
+                || self.industry_at(next).is_some()
                 || world.tile_is_wet(next.0, next.1)
                 || world.tile_slope(next.0, next.1) > super::economy::ROAD_MAX_SLOPE
             {

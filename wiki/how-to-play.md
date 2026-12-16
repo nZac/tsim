@@ -91,6 +91,23 @@ speed buttons are top right.
 - **Bankruptcy**: end three months in a row with negative cash and the company
   goes bankrupt.
 
+### Industry
+
+Every world has industry as well as towns:
+
+| Industry | Makes            | Takes          |
+|----------|------------------|----------------|
+| Farm     | Food             |                |
+| Mine     | Ore              |                |
+| Smelter  | Steel (from ore) | Ore            |
+| Factory  | Goods (from steel) | Steel        |
+| Depot    |                  | Food and goods |
+
+Depots stand in towns; a town gets another for every 800 people. Farms and
+mines produce every day; smelters and factories make only what is delivered to
+them. Click an industry to see what it makes, how much last month, and how
+much of it was carried away.
+
 ### Rivals
 
 New worlds start with rival companies (choose none to 3 on the New World

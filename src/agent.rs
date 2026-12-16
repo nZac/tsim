@@ -281,6 +281,25 @@ pub fn observe(sim: &Sim, me: CompanyId) -> Value {
             })
         })
         .collect();
+    let industries: Vec<Value> = sim
+        .industries
+        .iter()
+        .map(|i| {
+            json!({
+                "id": i.id,
+                "kind": i.kind,
+                "name": i.name,
+                "tile": i.tile,
+                "size": i.size(),
+                "town": i.town,
+                "produces": i.kind.produces(),
+                "accepts": i.kind.accepts(),
+                "produced_last_month": i.produced_last_month,
+                "transported_last_month": i.transported_last_month,
+                "received_last_month": i.received_last_month,
+            })
+        })
+        .collect();
     let companies: Vec<Value> = sim
         .companies
         .iter()
@@ -314,6 +333,7 @@ pub fn observe(sim: &Sim, me: CompanyId) -> Value {
         },
         "companies": companies,
         "towns": towns,
+        "industries": industries,
         "my_stations": mine.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
         "rival_stations": theirs.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
         "my_routes": routes,
@@ -348,6 +368,7 @@ fn prices() -> Value {
 
 pub const LEGEND: &str = "~ water, . land, ^ too steep for road, # town road, = your road, \
 r rival road, h house, H big house (60+ people), S your stop, s rival stop, \
+F farm, M mine, X smelter, K factory, D depot, \
 * town centre. Rows are z (north at top), columns are x; tile (x,z).";
 
 /// An ASCII map of the window starting at (x0, z0), with coordinate rulers.
@@ -387,6 +408,8 @@ pub fn map(sim: &Sim, world: &World, me: CompanyId, x0: u32, z0: u32, w: u32, h:
                         _ => 'r',
                     }
                 }
+            } else if let Some(ind) = sim.industry_at(t) {
+                ind.kind.letter()
             } else if let Some(hs) = sim.house_at(t) {
                 if hs.population >= 60 { 'H' } else { 'h' }
             } else if world.tile_is_wet(x, z) {

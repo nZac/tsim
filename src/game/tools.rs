@@ -404,6 +404,9 @@ impl Session {
             if let Some(st) = self.sim.station_at(t) {
                 return Some(Selection::Station(st.id));
             }
+            if let Some(ind) = self.sim.industry_at(t) {
+                return Some(Selection::Industry(ind.id));
+            }
             self.sim.town_at(t).map(Selection::Town)
         });
     }

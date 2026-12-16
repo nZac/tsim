@@ -155,6 +155,9 @@ pub fn road_tile(buf: &mut MeshBuf, world: &World, t: Tile, links: u8) {
 /// Everything drawn on the ground: every road tile, and stops' kerb markings.
 pub fn build_decals(world: &World, sim: &Sim) -> MeshBuf {
     let mut buf = MeshBuf::default();
+    for ind in &sim.industries {
+        super::industry::yard(&mut buf, world, ind);
+    }
     for (t, links, _) in sim.roads.tiles() {
         road_tile(&mut buf, world, t, links);
     }
@@ -363,6 +366,9 @@ pub fn build_solids(world: &World, sim: &Sim) -> MeshBuf {
     let mut buf = MeshBuf::default();
     for h in &sim.houses {
         house(&mut buf, world, h);
+    }
+    for ind in &sim.industries {
+        super::industry::buildings(&mut buf, world, ind);
     }
     for st in &sim.stations {
         shelter(&mut buf, world, sim, st);

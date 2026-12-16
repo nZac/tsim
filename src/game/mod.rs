@@ -144,6 +144,7 @@ enum Selection {
     Town(crate::sim::towns::TownId),
     Station(crate::sim::stations::StationId),
     Vehicle(crate::sim::vehicles::VehicleId),
+    Industry(crate::sim::industry::IndustryId),
 }
 
 impl Session {

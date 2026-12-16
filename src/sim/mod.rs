@@ -10,6 +10,7 @@ pub mod command;
 pub mod company;
 pub mod economy;
 mod growth;
+pub mod industry;
 pub mod news;
 pub mod planner;
 mod rival;
@@ -86,6 +87,16 @@ pub struct Sim {
     pub next_route_id: routes::RouteId,
     #[serde(default)]
     pub news: Vec<news::News>,
+    #[serde(default)]
+    pub industries: Vec<industry::Industry>,
+    #[serde(default = "first_id")]
+    pub next_industry_id: industry::IndustryId,
+    /// Whether industry has been placed (older saves have none yet).
+    #[serde(default)]
+    pub industries_placed: bool,
+    /// Per tile: index + 1 into `industries`, or 0. Rebuilt on load.
+    #[serde(skip)]
+    industry_grid: Vec<u32>,
     /// Things that just happened, for the UI to show (drained by it; not saved).
     #[serde(skip)]
     pub events: Vec<Event>,
@@ -118,16 +129,22 @@ impl Sim {
             next_route_id: 1,
             events: Vec::new(),
             news: Vec::new(),
+            industries: Vec::new(),
+            next_industry_id: 1,
+            industries_placed: false,
+            industry_grid: vec![0; (world.size * world.size) as usize],
             rng: Rng::new(world.seed),
             version: next_version(),
         };
         sim.generate_towns(world);
+        sim.generate_industries(world);
         sim
     }
 
     /// Restores what is not saved; call after deserializing.
     pub fn after_load(&mut self) {
         self.rebuild_house_grid();
+        self.rebuild_industry_grid();
         self.recount_population();
         self.adopt_routes();
     }
@@ -177,6 +194,7 @@ impl Sim {
     }
 
     fn new_day(&mut self, world: &World) {
+        self.industry_day();
         self.station_day();
         self.vehicles_day();
         self.rivals_day(world);
@@ -192,6 +210,7 @@ impl Sim {
 
     fn end_month(&mut self) {
         self.station_month();
+        self.industry_month();
         for i in 0..self.companies.len() {
             let id = i as CompanyId;
             let roads = self.roads.count_owned(id) as i64;

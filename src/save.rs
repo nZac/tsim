@@ -118,6 +118,7 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
                 return Err("sim state does not match the world".into());
             }
             sim.after_load();
+            sim.ensure_industries(&world);
             sim
         }
         Err(_) => Sim::new(&world, 0),
