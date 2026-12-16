@@ -28,6 +28,8 @@ struct App {
     ui_key: Option<(u64, usize, usize)>,
     last: Instant,
     start_fullscreen: bool,
+    /// Dev `--screenshot PATH`: frames to draw first, and where to save.
+    screenshot: Option<(u32, std::path::PathBuf)>,
 }
 
 impl App {
@@ -64,7 +66,19 @@ impl App {
             self.game.draw(&mut self.canvas);
             self.ui_key = Some(key);
         }
+        let mut quit = false;
+        if let Some((frames, path)) = &mut self.screenshot {
+            // Let the camera settle for a few frames, then save one and quit.
+            *frames = frames.saturating_sub(1);
+            if *frames == 0 {
+                gpu.screenshot = Some(path.clone());
+                quit = true;
+            }
+        }
         gpu.render(self.game.frame(), &self.canvas, ui_changed);
+        if quit {
+            std::process::exit(0);
+        }
         gpu.window.request_redraw();
     }
 }
@@ -310,6 +324,7 @@ fn main() {
         ui_key: None,
         last: Instant::now(),
         start_fullscreen,
+        screenshot: value("--screenshot").map(|p| (30, p.into())),
     };
     event_loop.run_app(&mut app).expect("event loop failed");
 }

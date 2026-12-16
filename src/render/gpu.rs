@@ -158,6 +158,10 @@ pub struct Gpu {
     overlay: Overlay,
     /// The overlay texture was just (re)created and holds no UI yet.
     overlay_stale: bool,
+    /// The surface can be copied from (needed for screenshots).
+    can_capture: bool,
+    /// Save the next frame to this PNG file (dev `--screenshot`).
+    pub screenshot: Option<std::path::PathBuf>,
 }
 
 impl Gpu {
@@ -185,6 +189,13 @@ impl Gpu {
         // surface; an sRGB view would encode them a second time and wash everything out.
         let target_format = config.format.remove_srgb_suffix();
         config.view_formats = vec![target_format];
+        let can_capture = surface
+            .get_capabilities(&adapter)
+            .usages
+            .contains(wgpu::TextureUsages::COPY_SRC);
+        if can_capture {
+            config.usage |= wgpu::TextureUsages::COPY_SRC;
+        }
         surface.configure(&device, &config);
 
         // --- scene pipeline ---
@@ -474,6 +485,8 @@ impl Gpu {
             overlay_sampler,
             overlay,
             overlay_stale: true,
+            can_capture,
+            screenshot: None,
         }
     }
 
@@ -729,9 +742,88 @@ impl Gpu {
             pass.set_bind_group(0, &self.overlay.bind_group, &[]);
             pass.draw(0..3, 0..1);
         }
+        let capture = self
+            .screenshot
+            .take()
+            .filter(|_| self.can_capture)
+            .map(|path| (path, self.copy_frame(&mut encoder, &frame.texture)));
         self.queue.submit([encoder.finish()]);
+        if let Some((path, buffer)) = capture {
+            match self.save_frame(&buffer, &path) {
+                Ok(()) => eprintln!("screenshot: wrote {}", path.display()),
+                Err(e) => eprintln!("screenshot: {e}"),
+            }
+        }
         self.window.pre_present_notify();
         self.queue.present(frame);
+    }
+}
+
+/// Bytes per row of a frame copied into a buffer (rows are padded to 256).
+fn padded_row(width: u32) -> u32 {
+    (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT
+}
+
+impl Gpu {
+    /// Queues a copy of the finished frame into a readable buffer.
+    fn copy_frame(&self, encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture) -> wgpu::Buffer {
+        let (w, h) = (self.config.width, self.config.height);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("screenshot"),
+            size: (padded_row(w) * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_row(w)),
+                    rows_per_image: None,
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        buffer
+    }
+
+    /// Waits for a copied frame and writes it as an RGB PNG.
+    fn save_frame(&self, buffer: &wgpu::Buffer, path: &std::path::Path) -> Result<(), String> {
+        let (w, h) = (self.config.width, self.config.height);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| e.to_string())?;
+        let data = buffer
+            .slice(..)
+            .get_mapped_range()
+            .map_err(|e| format!("{e:?}"))?;
+        let bgr = matches!(
+            self.config.format.remove_srgb_suffix(),
+            wgpu::TextureFormat::Bgra8Unorm
+        );
+        let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+        for row in data.chunks(padded_row(w) as usize).take(h as usize) {
+            for px in row[..(w * 4) as usize].chunks(4) {
+                if bgr {
+                    rgb.extend([px[2], px[1], px[0]]);
+                } else {
+                    rgb.extend([px[0], px[1], px[2]]);
+                }
+            }
+        }
+        let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(&rgb).map_err(|e| e.to_string())
     }
 }
 
