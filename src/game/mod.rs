@@ -55,7 +55,7 @@ pub enum Key {
     Period,
     /// Company finances.
     C,
-    /// Number keys pick tools (1 is the first).
+    /// Number keys pick toolbar buttons (1 is the first).
     Tool(usize),
     /// Another bus on the selected bus's route.
     N,
@@ -249,7 +249,9 @@ enum UiButton {
     Speed(usize),
     /// The company's money in the top bar; opens the finances.
     Money,
-    /// A tool on the toolbar.
+    /// A button on the toolbar.
+    Group(Group),
+    /// A tool in the menu open above the toolbar.
     Tool(Tool),
     /// A button in the inspector.
     Action(Action),

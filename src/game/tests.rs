@@ -351,7 +351,7 @@ fn bulldozer_removes_own_road_and_right_click_cancels() {
     g.mouse_right(false);
     assert_eq!(play(&mut g).tools.anchor, None, "right-click ends the road");
     assert_eq!(play(&mut g).tools.tool, Tool::Road);
-    tap(&mut g, Key::Tool(5));
+    tap(&mut g, Key::Tool(3));
     let s = play(&mut g);
     s.hover = Some((3, 2));
     s.tool_press();
@@ -391,11 +391,14 @@ fn bus_tool_builds_a_route_and_the_inspector_acts_on_the_bus() {
         path: crate::sim::roads::l_path((2, 60), (40, 60)),
     };
     s.sim.apply(&s.world, PLAYER, &road).unwrap();
-    tap(&mut g, Key::Tool(3));
+    tap(&mut g, Key::Tool(2));
+    tap(&mut g, Key::Tool(2)); // the road menu's second tool: stops
+    assert_eq!(play(&mut g).tools.tool, Tool::Stop);
     click_tile(&mut g, (4, 60));
     click_tile(&mut g, (38, 60));
     assert_eq!(play(&mut g).sim.stations.len(), 2);
-    tap(&mut g, Key::Tool(4));
+    tap(&mut g, Key::Tool(2)); // and its third: buses
+    assert_eq!(play(&mut g).tools.tool, Tool::Bus);
     click_tile(&mut g, (4, 60));
     click_tile(&mut g, (38, 60));
     let p = play(&mut g).preview().unwrap();
@@ -446,4 +449,28 @@ fn news_shows_on_the_ticker_and_the_panel_jumps_to_it() {
     g.mouse_button(false);
     let s = play(&mut g);
     assert_eq!((s.camera.x, s.camera.y), (30.5, 40.5));
+}
+
+#[test]
+fn the_road_button_opens_a_menu_that_remembers_the_last_tool() {
+    let mut g = flat_game();
+    g.set_view(1280.0, 720.0);
+    let l = Layout::new(g.view_w, g.view_h, &g.settings);
+    let click = |g: &mut Game, r: Rect| {
+        g.mouse_move((r.0 + r.2 / 2) as f32, (r.1 + r.3 / 2) as f32);
+        g.mouse_button(true);
+        g.mouse_button(false);
+    };
+    assert_eq!(play(&mut g).tools.open_menu(), None);
+    click(&mut g, l.rect(UiButton::Group(Group::Road)));
+    assert_eq!(play(&mut g).tools.tool, Tool::Road);
+    assert_eq!(play(&mut g).tools.open_menu(), Some(Group::Road));
+    click(&mut g, l.rect(UiButton::Tool(Tool::Stop)));
+    assert_eq!(play(&mut g).tools.tool, Tool::Stop);
+    tap(&mut g, Key::Tool(1));
+    assert_eq!(play(&mut g).tools.open_menu(), None);
+    tap(&mut g, Key::Tool(2));
+    assert_eq!(play(&mut g).tools.tool, Tool::Stop, "reopens on the last one");
+    let mut canvas = Canvas::new(1280, 720);
+    g.draw(&mut canvas);
 }

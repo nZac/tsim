@@ -148,8 +148,8 @@ impl Game {
                         _ => {}
                     },
                     Key::Tool(n) => {
-                        if let Some(&t) = Tool::ALL.get(n.wrapping_sub(1)) {
-                            s.tools.select(t);
+                        if let Some(&g) = Group::ALL.get(n.wrapping_sub(1)) {
+                            s.tools.pick_group(g);
                         }
                     }
                     Key::Q => s.camera.rotate(-1),
@@ -240,7 +240,13 @@ impl Game {
             (0..SPEEDS.len())
                 .map(UiButton::Speed)
                 .chain([UiButton::Money])
-                .chain(Tool::ALL.map(UiButton::Tool))
+                .chain(Group::ALL.map(UiButton::Group))
+                .chain(
+                    s.tools
+                        .open_menu()
+                        .into_iter()
+                        .flat_map(|g| g.tools().iter().map(|&t| UiButton::Tool(t))),
+                )
                 .find(|&b| inside(l.rect(b), x, y))
         })
     }
@@ -266,6 +272,11 @@ impl Game {
             return true;
         }
         if inside(l.toolbar_rect(), x, y) {
+            return true;
+        }
+        if let Some(g) = s.tools.open_menu()
+            && inside(l.menu_rect(g), x, y)
+        {
             return true;
         }
         if self.news_at(s, &l, x, y).is_some() {
@@ -306,6 +317,7 @@ impl Game {
                     UiButton::Speed(0) => s.clock.toggle_pause(),
                     UiButton::Speed(i) => s.clock.set_speed(i),
                     UiButton::Money => s.finance_open = !s.finance_open,
+                    UiButton::Group(g) => s.tools.pick_group(g),
                     UiButton::Tool(t) => s.tools.select(t),
                     UiButton::Action(a) => {
                         if let Some(msg) = s.do_action(a) {

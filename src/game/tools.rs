@@ -15,14 +15,62 @@ pub(super) enum Tool {
     Bulldoze,
 }
 
+/// A button on the toolbar: a tool, or a menu of tools that opens above it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) enum Group {
+    Inspect,
+    Road,
+    Bulldoze,
+}
+
+impl Group {
+    pub(super) const ALL: [Group; 3] = [Group::Inspect, Group::Road, Group::Bulldoze];
+
+    /// The tools it holds; more than one opens a menu.
+    pub(super) fn tools(self) -> &'static [Tool] {
+        match self {
+            Group::Inspect => &[Tool::Inspect],
+            Group::Road => &[Tool::Road, Tool::Stop, Tool::Bus],
+            Group::Bulldoze => &[Tool::Bulldoze],
+        }
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Group::Inspect => "INSPECT",
+            Group::Road => "ROAD",
+            Group::Bulldoze => "BULLDOZE",
+        }
+    }
+
+    pub(super) fn icon(self) -> Icon {
+        self.tools()[0].icon()
+    }
+
+    /// The number key that picks it.
+    pub(super) fn key(self) -> usize {
+        Group::ALL.iter().position(|&g| g == self).unwrap() + 1
+    }
+
+    pub(super) fn hint(self) -> &'static str {
+        match self {
+            Group::Road => "ROADS, STOPS AND VEHICLES. PRESS AGAIN FOR THE NEXT",
+            g => g.tools()[0].hint(),
+        }
+    }
+
+    pub(super) fn has_menu(self) -> bool {
+        self.tools().len() > 1
+    }
+}
+
 impl Tool {
-    pub(super) const ALL: [Tool; 5] = [
-        Tool::Inspect,
-        Tool::Road,
-        Tool::Stop,
-        Tool::Bus,
-        Tool::Bulldoze,
-    ];
+    pub(super) fn group(self) -> Group {
+        *Group::ALL
+            .iter()
+            .find(|g| g.tools().contains(&self))
+            .expect("every tool is in a group")
+    }
 
     pub(super) fn name(self) -> &'static str {
         match self {
@@ -44,9 +92,11 @@ impl Tool {
         }
     }
 
-    /// The number key that picks it.
-    pub(super) fn key(self) -> usize {
-        Tool::ALL.iter().position(|&t| t == self).unwrap() + 1
+    /// The key that picks it, as shown: "2", or "2 2" for the second in a menu.
+    pub(super) fn key_label(self) -> String {
+        let g = self.group();
+        let i = g.tools().iter().position(|&t| t == self).unwrap();
+        vec![g.key().to_string(); i + 1].join(" ")
     }
 
     /// What to do with the mouse, shown on the toolbar tooltip.
@@ -83,6 +133,8 @@ pub(super) struct ToolState {
     pub(super) began_chain: bool,
     /// Bus tool: the stops picked so far, in order.
     pub(super) route: Vec<crate::sim::stations::StationId>,
+    /// The tool last used from each menu, picked again when the menu opens.
+    pub(super) last_in_menu: Tool,
 }
 
 impl ToolState {
@@ -93,12 +145,40 @@ impl ToolState {
             pressed: None,
             began_chain: false,
             route: Vec::new(),
+            last_in_menu: Tool::Road,
         }
     }
 
     pub(super) fn select(&mut self, tool: Tool) {
+        let last = if tool.group().has_menu() {
+            tool
+        } else {
+            self.last_in_menu
+        };
         *self = Self::new();
         self.tool = tool;
+        self.last_in_menu = last;
+    }
+
+    /// A toolbar button or its number key: a plain tool is picked; a menu opens on
+    /// the tool last used from it, or, if already open, moves to its next tool.
+    pub(super) fn pick_group(&mut self, g: Group) {
+        let tools = g.tools();
+        let next = if self.tool.group() == g {
+            let i = tools.iter().position(|&t| t == self.tool).unwrap();
+            tools[(i + 1) % tools.len()]
+        } else if tools.contains(&self.last_in_menu) {
+            self.last_in_menu
+        } else {
+            tools[0]
+        };
+        self.select(next);
+    }
+
+    /// The menu open above the toolbar, if any.
+    pub(super) fn open_menu(&self) -> Option<Group> {
+        let g = self.tool.group();
+        g.has_menu().then_some(g)
     }
 
     /// Backs out one step: an unfinished road, then the tool. False if there was

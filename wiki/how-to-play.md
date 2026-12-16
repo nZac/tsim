@@ -53,14 +53,15 @@ speed buttons are top right.
 ### A first route
 
 1. Pick two towns that are close together (town labels show their population).
-2. **Road tool (2)**: drag from one town's streets to the other's, or click
+2. **Build Road (2)**: the road button opens a menu of Build Road, Bus Stop
+   and New Bus; press **2** again to move along it. Drag from one town's streets to the other's, or click
    point to point; right-click ends the road. Green tiles are new road, blue
    tiles reuse existing road, and red tiles can't be built (water, buildings, too
    steep). The price shows by the cursor before you build.
-3. **Stop tool (3)**: click a straight piece of road near each town's centre.
+3. **Bus Stop (2 2)**: click a straight piece of road near each town's centre.
    The blue square is the catchment: everyone living in it may use the stop.
    The cursor tip says how many people it covers.
-4. **New Bus tool (4)**: click your stops in the order the bus should visit
+4. **New Bus (2 2 2)**: click your stops in the order the bus should visit
    them, then press **Enter** (or click the first stop again). The route shows
    in yellow.
 5. Watch the money float up as passengers arrive. Click the bus to see its load
@@ -107,7 +108,7 @@ program, such as Claude, can also play a rival: see
 
 | Input                       | Action                                    |
 |-----------------------------|-------------------------------------------|
-| 1 – 5                       | Tools: Inspect, Road, Stop, New Bus, Bulldoze |
+| 1 / 2 / 3                   | Inspect / Road menu / Bulldoze. Pressing 2 again moves along the menu (Build Road, Bus Stop, New Bus); it reopens on the one last used |
 | Left click / drag           | Use the tool (Inspect: select / pan)      |
 | Right click                 | Cancel: end a road, back out of a tool    |
 | Right drag                  | Pan the camera                            |

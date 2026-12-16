@@ -11,7 +11,7 @@ pub(super) const SHORTCUTS: [(&str, &str); 17] = [
     ("+ / -", "ZOOM"),
     ("SCROLL", "ZOOM"),
     ("DRAG", "PAN"),
-    ("1 - 5", "TOOLS"),
+    ("1 - 3", "TOOLS (AGAIN: NEXT IN MENU)"),
     ("ENTER", "BUY BUS (ROUTE)"),
     ("N / DEL", "ADD BUS / SELL"),
     ("L", "NEWS"),
@@ -88,9 +88,17 @@ impl Layout {
                 (x, self.t(3), w - self.t(2), self.top_h() - self.t(6))
             }
             UiButton::Money => (0, 0, self.t(200), self.top_h()),
-            UiButton::Tool(t) => {
+            UiButton::Group(g) => {
                 let (x, y, _, h) = self.toolbar_rect();
-                let i = Tool::ALL.iter().position(|&o| o == t).unwrap() as i32;
+                let i = Group::ALL.iter().position(|&o| o == g).unwrap() as i32;
+                let size = self.tool_size();
+                let gap = self.t(4);
+                (x + gap + i * (size + gap), y + gap, size, h - gap * 2)
+            }
+            UiButton::Tool(t) => {
+                let g = t.group();
+                let (x, y, _, h) = self.menu_rect(g);
+                let i = g.tools().iter().position(|&o| o == t).unwrap() as i32;
                 let size = self.tool_size();
                 let gap = self.t(4);
                 (x + gap + i * (size + gap), y + gap, size, h - gap * 2)
@@ -113,9 +121,20 @@ impl Layout {
         self.t(26)
     }
 
+    /// The menu of a toolbar button, just above it.
+    pub(super) fn menu_rect(&self, g: Group) -> Rect {
+        let n = g.tools().len() as i32;
+        let (size, gap) = (self.tool_size(), self.t(4));
+        let w = n * size + (n + 1) * gap;
+        let h = size + gap * 2;
+        let (bx, by, bw, _) = self.rect(UiButton::Group(g));
+        let x = (bx + bw / 2 - w / 2).max(self.margin);
+        (x, by - gap - self.t(6) - h, w, h)
+    }
+
     /// The toolbar along the bottom middle.
     pub(super) fn toolbar_rect(&self) -> Rect {
-        let n = Tool::ALL.len() as i32;
+        let n = Group::ALL.len() as i32;
         let (size, gap) = (self.tool_size(), self.t(4));
         let w = n * size + (n + 1) * gap;
         let h = size + gap * 2;
@@ -480,15 +499,14 @@ impl Game {
         }
     }
 
-    /// The tool buttons, with the hovered one's name, key and hint above the bar.
+    /// The toolbar, the open menu above it, and the name, key and hint of the
+    /// hovered (or else active) tool above that.
     pub(super) fn draw_toolbar(&self, canvas: &mut Canvas, s: &Session, l: &Layout, alpha: u8) {
         let (bx, by, bw, bh) = l.toolbar_rect();
         canvas.fill_rect_alpha(bx, by, bw, bh, BACKGROUND, alpha);
         let hovered = self.button_at(self.mouse.0, self.mouse.1);
-        for t in Tool::ALL {
-            let b = UiButton::Tool(t);
+        let button = |canvas: &mut Canvas, b: UiButton, icon: Icon, active: bool, key: &str| {
             let (x, y, w, h) = l.rect(b);
-            let active = s.tools.tool == t;
             let bg = if active {
                 shade(ACCENT, 0.45)
             } else if hovered == Some(b) {
@@ -502,30 +520,55 @@ impl Game {
             canvas.icon(
                 x + (w - size as i32) / 2,
                 y + (h - size as i32) / 2,
-                t.icon(),
+                icon,
                 size,
                 ink,
             );
-            let key = t.key().to_string();
-            canvas.text_f(x + l.t(2), y + l.t(2), &key, l.text * 0.7, DIM);
+            canvas.text_f(x + l.t(2), y + l.t(2), key, l.text * 0.7, DIM);
+        };
+        for g in Group::ALL {
+            let b = UiButton::Group(g);
+            let active = s.tools.tool.group() == g;
+            button(canvas, b, g.icon(), active, &g.key().to_string());
+            if g.has_menu() {
+                // A notch on top: this button opens a menu.
+                let (x, y, w, _) = l.rect(b);
+                let ink = if active { ACCENT } else { DIM };
+                canvas.fill_rect(x + w / 2 - l.t(4), y, l.t(8), l.ui as i32, ink);
+            }
         }
-        // Name and hint of the hovered tool, or else of the active one.
+        let mut tip_bottom = by;
+        if let Some(g) = s.tools.open_menu() {
+            let r = l.menu_rect(g);
+            panel(canvas, l, r, alpha);
+            for &t in g.tools() {
+                button(canvas, UiButton::Tool(t), t.icon(), s.tools.tool == t, "");
+            }
+            tip_bottom = r.1;
+        }
+        // Name and hint of the hovered button, or else of the active tool.
         let shown = match hovered {
-            Some(UiButton::Tool(t)) => Some(t),
-            _ if s.tools.tool != Tool::Inspect => Some(s.tools.tool),
+            Some(UiButton::Tool(t)) => Some((t.name(), t.key_label(), t.hint())),
+            Some(UiButton::Group(g)) if s.tools.tool.group() != g => {
+                Some((g.name(), g.key().to_string(), g.hint()))
+            }
+            _ if s.tools.tool != Tool::Inspect => {
+                let t = s.tools.tool;
+                Some((t.name(), t.key_label(), t.hint()))
+            }
             _ => None,
         };
-        if let Some(t) = shown {
-            let title = format!("{}  [{}]", t.name(), t.key());
+        if let Some((name, key, hint)) = shown {
+            let title = format!("{name}  [{key}]");
             let tw = font::text_width(&title, l.text) as i32;
-            let hw = font::text_width(t.hint(), l.text) as i32;
+            let hw = font::text_width(hint, l.text) as i32;
             let w = tw.max(hw) + l.t(16);
             let h = l.t(34);
             let x = bx + bw / 2 - w / 2;
-            let y = by - l.t(6) - h;
+            let y = tip_bottom - l.t(6) - h;
             panel(canvas, l, (x, y, w, h), alpha);
             canvas.text_f(x + l.t(8), y + l.t(8), &title, l.text, ACCENT);
-            canvas.text_f(x + l.t(8), y + l.t(21), t.hint(), l.text, TEXT);
+            canvas.text_f(x + l.t(8), y + l.t(21), hint, l.text, TEXT);
         }
     }
 
