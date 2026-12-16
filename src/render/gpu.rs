@@ -2,6 +2,7 @@
 //! canvas (menus, HUD) over it.
 
 use crate::render::Frame;
+use crate::render::look::{self, Globals};
 use crate::render::math;
 use crate::render::mesh::{self, Vertex};
 use crate::render::structures::{self, MeshBuf};
@@ -14,12 +15,6 @@ use winit::window::Window;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const OVERLAY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
-const SKY: wgpu::Color = wgpu::Color {
-    r: 0.043,
-    g: 0.059,
-    b: 0.102,
-    a: 1.0,
-};
 
 /// One terrain chunk on the GPU, plus its optional water quad.
 struct Chunk {
@@ -120,7 +115,10 @@ pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    /// The sRGB view format the 3D scene renders through.
     target_format: wgpu::TextureFormat,
+    /// The plain (non-sRGB) view format the UI overlay renders through.
+    ui_format: wgpu::TextureFormat,
 
     scene_pipeline: wgpu::RenderPipeline,
     /// Opaque geometry lying on the ground (roads), pulled towards the camera in depth.
@@ -190,10 +188,12 @@ impl Gpu {
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .expect("surface unsupported");
-        // Colours are authored as plain sRGB bytes, so render through a non-sRGB view of the
-        // surface; an sRGB view would encode them a second time and wash everything out.
-        let target_format = config.format.remove_srgb_suffix();
-        config.view_formats = vec![target_format];
+        // The scene is lit in linear RGB and renders through an sRGB view of the
+        // surface, so the GPU encodes it for the screen. The UI canvas is already
+        // sRGB bytes, so it renders through a plain view that leaves them alone.
+        let ui_format = config.format.remove_srgb_suffix();
+        let target_format = ui_format.add_srgb_suffix();
+        config.view_formats = vec![ui_format, target_format];
         let can_capture = surface
             .get_capabilities(&adapter)
             .usages
@@ -206,7 +206,7 @@ impl Gpu {
         // --- scene pipeline ---
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
-            size: 64,
+            size: std::mem::size_of::<Globals>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -214,11 +214,11 @@ impl Gpu {
             label: Some("globals layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(64),
+                    min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<Globals>() as u64),
                 },
                 count: None,
             }],
@@ -377,7 +377,7 @@ impl Gpu {
                 entry_point: Some("fs_overlay"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
+                    format: ui_format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -415,6 +415,7 @@ impl Gpu {
             queue,
             config,
             target_format,
+            ui_format,
             scene_pipeline,
             decal_pipeline,
             ghost_pipeline,
@@ -547,8 +548,9 @@ impl Gpu {
             let (hover, outline_width) = (f.hover, f.outline_width);
             let aspect = self.config.width as f32 / self.config.height as f32;
             let vp = camera.view_proj(aspect);
+            let globals = Globals::new(vp, camera.eye());
             self.queue
-                .write_buffer(&self.globals, 0, bytemuck::cast_slice(&vp));
+                .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
             frustum = Some(math::frustum_planes(&vp));
             if let Some(tile) = hover {
                 let h = mesh::build_highlight(world, tile, camera.distance(), outline_width);
@@ -606,6 +608,10 @@ impl Gpu {
             format: Some(self.target_format),
             ..Default::default()
         });
+        let ui_view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(self.ui_format),
+            ..Default::default()
+        });
 
         let mut encoder = self
             .device
@@ -627,7 +633,12 @@ impl Gpu {
                     depth_slice: None,
                     resolve_target,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(SKY),
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: look::CLEAR[0] as f64,
+                            g: look::CLEAR[1] as f64,
+                            b: look::CLEAR[2] as f64,
+                            a: 1.0,
+                        }),
                         store,
                     },
                 })],
@@ -691,7 +702,7 @@ impl Gpu {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("overlay"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view: &ui_view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {

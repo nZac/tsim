@@ -27,12 +27,25 @@ pub struct ChunkMesh {
     pub max: [f32; 3],
 }
 
+/// A colour written as `0xRRGGBB` (sRGB, as in any colour picker), converted to
+/// the linear RGB the shaders light with.
 pub fn rgb(c: u32) -> [f32; 3] {
     [
-        ((c >> 16) & 0xFF) as f32 / 255.0,
-        ((c >> 8) & 0xFF) as f32 / 255.0,
-        (c & 0xFF) as f32 / 255.0,
+        srgb_to_linear((c >> 16) as u8),
+        srgb_to_linear((c >> 8) as u8),
+        srgb_to_linear(c as u8),
     ]
+}
+
+/// The exact sRGB decoding curve. sRGB spends more of its 256 steps on dark
+/// tones, as eyes do; light adds up linearly, so lighting needs it undone.
+pub fn srgb_to_linear(byte: u8) -> f32 {
+    let c = byte as f32 / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 pub fn chunks_per_side(world: &World) -> u32 {
@@ -336,6 +349,15 @@ mod tests {
             assert_eq!(edge[0].pos, edge[1].pos);
             assert_eq!(edge[2].pos, edge[3].pos);
         }
+    }
+
+    #[test]
+    fn srgb_decoding_keeps_the_ends_and_darkens_the_middle() {
+        assert_eq!(srgb_to_linear(0), 0.0);
+        assert!((srgb_to_linear(255) - 1.0).abs() < 1e-6);
+        // Mid-grey on screen is only about a fifth of white's light.
+        assert!((srgb_to_linear(128) - 0.2158).abs() < 1e-3);
+        assert_eq!(rgb(0xFF8000), [1.0, srgb_to_linear(0x80), 0.0]);
     }
 
     #[test]
