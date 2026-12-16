@@ -91,6 +91,12 @@ All ten steps are built and committed in order on the `3d` branch: time and
 clock, companies and money, roads, towns, stops and passengers, buses, town
 growth with news and bankruptcy, the agent protocol, built-in rivals, docs.
 
-Next candidates: loans, more vehicle types, depots and servicing, ratings that
-reward bus age and speed, route editing in the UI (SetRoute exists in the sim),
-an agent-driven rival launched from the menu, and a balance pass on prices.
+Second round (from review feedback), also committed in order: the Road
+button with a menu, first-class routes (`sim/routes.rs`), the Timetable and
+Assets windows (`game/window.rs`), house demolition with public opinion,
+industry (`sim/industry.rs`, `render/industry.rs`) and trucking
+(`sim/freight.rs`).
+
+Next candidates: built-in rivals that run trucks, loans, more vehicle types,
+servicing, ratings that reward vehicle age and speed, an agent-driven rival
+launched from the menu, and a balance pass on prices.
