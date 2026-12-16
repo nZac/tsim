@@ -20,7 +20,7 @@ pub enum Owner {
 const PRESENT: u8 = 0x80;
 const TOWN: u8 = 0xFF;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(from = "RoadsFile", into = "RoadsFile")]
 pub struct Roads {
     size: u32,

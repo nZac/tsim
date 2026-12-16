@@ -121,7 +121,10 @@ pub const BANKRUPT_AFTER_MONTHS: u8 = 3;
 /// One tick is one game hour.
 pub const TICKS_PER_DAY: u64 = 24;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// The whole game state. New feature state goes in its own `Default`
+/// sub-struct behind `#[serde(default)]` (like `prices`), so adding it is one
+/// line here and none in `Sim::new` (which fills the rest from `Default`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Sim {
     /// Ticks since the game began.
     pub tick: u64,
@@ -182,31 +185,20 @@ impl Sim {
         let companies = (0..=rivals)
             .map(|i| Company::new(i as CompanyId, i > 0))
             .collect();
+        let cells = (world.size * world.size) as usize;
         let mut sim = Self {
-            tick: 0,
             size: world.size,
             scale: world.scale(),
             companies,
             roads: Roads::new(world.size),
-            towns: Vec::new(),
-            houses: Vec::new(),
-            house_grid: vec![0; (world.size * world.size) as usize],
-            stations: Vec::new(),
+            house_grid: vec![0; cells],
             next_station_id: 1,
-            vehicles: Vec::new(),
             next_vehicle_id: 1,
-            routes: Vec::new(),
             next_route_id: 1,
-            events: Vec::new(),
-            news: Vec::new(),
-            industries: Vec::new(),
             next_industry_id: 1,
-            industries_placed: false,
-            industry_grid: vec![0; (world.size * world.size) as usize],
-            prices: economy::Prices::default(),
+            industry_grid: vec![0; cells],
             rng: Rng::new(world.seed),
-            version: 0,
-            versions: Versions::default(),
+            ..Self::default()
         };
         sim.version = sim.versions.max();
         sim.generate_towns(world);

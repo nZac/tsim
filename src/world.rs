@@ -50,6 +50,12 @@ pub struct Scale {
     pub metres_per_tile: f32,
 }
 
+impl Default for Scale {
+    fn default() -> Self {
+        Scale::LEGACY
+    }
+}
+
 impl Scale {
     /// The scale of every world made so far.
     pub const LEGACY: Scale = Scale {
@@ -60,6 +66,7 @@ impl Scale {
     pub fn legacy() -> Scale {
         Scale::LEGACY
     }
+
 
     /// `tiles` tiles in metres.
     pub fn metres(self, tiles: f32) -> f32 {
