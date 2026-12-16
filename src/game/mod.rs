@@ -14,20 +14,29 @@ use crate::world::{
     self, DEFAULT_SIZE_STEP, DEFAULT_WATER_STEP, SIZES, Terrain, WATER_PCTS, World,
 };
 use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 
+mod hud;
 mod input;
-mod inspector;
+mod inspect;
+mod labels;
+mod layout;
+mod menus;
 mod news;
+mod panels;
 #[cfg(test)]
 mod tests;
 mod tools;
-mod ui;
-mod window;
+mod windows;
 
-use inspector::*;
+use input::{inside, nav};
+use inspect::*;
+use labels::*;
+use layout::*;
+use menus::*;
+use panels::*;
 use tools::*;
-use ui::*;
-use window::*;
+use windows::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {
@@ -114,12 +123,8 @@ struct Session {
     paused: Option<usize>,
     /// The tile under the mouse cursor, if any.
     hover: Option<(u32, u32)>,
-    /// The debug drawer on the right is open.
-    debug_open: bool,
-    /// The keyboard-shortcuts tooltip is open.
-    help_open: bool,
-    /// The finances panel is open.
-    finance_open: bool,
+    /// Which panels are open.
+    panels: Panels,
     tools: ToolState,
     popups: Vec<Popup>,
     /// What the inspector panel shows.
@@ -129,7 +134,6 @@ struct Session {
     /// The camera follows this vehicle.
     follow: Option<crate::sim::vehicles::VehicleId>,
     preview_cache: std::cell::RefCell<Option<(u64, Option<Preview>)>>,
-    news_open: bool,
     /// The newest news item already shown, and the one on the ticker (with
     /// seconds left).
     news_seen: u32,
@@ -177,16 +181,13 @@ impl Session {
             clock: Clock::default(),
             paused: None,
             hover: None,
-            debug_open: false,
-            help_open: false,
-            finance_open: false,
+            panels: Panels::default(),
             tools: ToolState::new(),
             popups: Vec::new(),
             selected: None,
             hover_point: None,
             follow: None,
             preview_cache: std::cell::RefCell::new(None),
-            news_open: false,
             news_seen: 0,
             ticker: None,
             window: None,
@@ -194,34 +195,9 @@ impl Session {
     }
 }
 
-/// Choices on the new-world screen.
-struct NewWorldOpts {
-    sel: usize,
-    terrain: Terrain,
-    size_step: usize,
-    water_step: usize,
-    seed: u64,
-    rivals: usize,
-}
-
-impl NewWorldOpts {
-    fn new() -> Self {
-        Self {
-            sel: 5, // Generate
-            terrain: Terrain::Generated,
-            size_step: DEFAULT_SIZE_STEP,
-            water_step: DEFAULT_WATER_STEP,
-            seed: world::random_seed(),
-            rivals: DEFAULT_RIVALS,
-        }
-    }
-}
-
 /// Built-in rival companies in a new world, by default and at most.
 pub const DEFAULT_RIVALS: usize = 2;
 pub const MAX_RIVALS: usize = 3;
-
-const NEW_WORLD_ROWS: usize = 7; // terrain, size, water, seed, rivals, generate, back
 
 // Only one Screen exists at a time, so the size of `Play` doesn't matter.
 #[allow(clippy::large_enum_variant)]
@@ -242,17 +218,6 @@ enum Screen {
         back: Box<Screen>,
     },
 }
-
-const MAIN_ITEMS: [&str; 5] = [
-    "New World",
-    "Load World",
-    "Settings",
-    "Toggle Fullscreen",
-    "Quit",
-];
-const PAUSE_ITEMS: [&str; 5] = ["Resume", "Save", "Settings", "Main Menu", "Quit"];
-/// Settings rows: one per field, then reset and back.
-const SETTINGS_ROWS: usize = FIELDS.len() + 2;
 
 /// The round buttons in the bottom corners while a world is open.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -491,10 +456,10 @@ impl Game {
             camera: &s.camera,
             sim: &s.sim,
             hover: self.hover(),
-            outline_width: self.settings.frac(4),
-            shadows: self.settings.frac(5),
+            outline_width: self.settings.outline_width(),
+            shadows: self.settings.shadows(),
             overlay,
-            ghost: None,
+            ghost: s.ghost(),
             alpha: s.clock.alpha(),
             selected_vehicle: match s.selected {
                 Some(Selection::Vehicle(id)) => Some(id),
@@ -590,102 +555,6 @@ impl Game {
                 }
             }
         }
-    }
-
-    /// A hash of everything `draw` depends on, so callers can skip redrawing an
-    /// unchanged UI. Must include every value that influences the picture.
-    pub fn ui_state(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        match &self.screen {
-            Screen::Main { sel } => (0u8, *sel).hash(&mut h),
-            Screen::NewWorld(o) => (
-                3u8,
-                o.sel,
-                o.terrain == Terrain::Flat,
-                o.size_step,
-                o.water_step,
-                o.seed,
-            )
-                .hash(&mut h),
-            Screen::Load { sel, saves } => {
-                (1u8, *sel).hash(&mut h);
-                for e in saves.iter().take(12) {
-                    e.id.hash(&mut h);
-                }
-            }
-            Screen::Settings { sel, back } => {
-                (4u8, *sel, matches!(**back, Screen::Play(_))).hash(&mut h)
-            }
-            Screen::Play(s) => (
-                2u8,
-                s.world.id,
-                s.camera.rot_steps.rem_euclid(4),
-                s.camera.pitch.to_degrees().round() as i32,
-                (s.camera.zoom * 100.0).round() as i32,
-                s.paused,
-                s.hover,
-                s.debug_open,
-                s.help_open,
-            )
-                .hash(&mut h),
-        }
-        self.status.as_ref().map(|(m, _)| m).hash(&mut h);
-        self.fps.hash(&mut h);
-        self.settings.hash(&mut h);
-        if let Some(s) = self.session() {
-            (
-                s.sim.day(),
-                s.clock.speed,
-                s.finance_open,
-                s.sim.company(PLAYER).money,
-                s.sim.company(PLAYER).opinion,
-            )
-                .hash(&mut h);
-        }
-        if let Screen::Play(s) = &self.screen {
-            (s.tools.tool, s.tools.anchor, s.tools.pressed, s.selected).hash(&mut h);
-            s.window.hash(&mut h);
-            // Labels float over the world, so they move with the camera.
-            (
-                (s.camera.x * 8.0) as i32,
-                (s.camera.y * 8.0) as i32,
-                (s.camera.angle * 200.0) as i32,
-                (s.camera.focus_y * 8.0) as i32,
-                s.sim.version,
-                s.sim.day(),
-                s.follow,
-                s.news_open,
-                s.ticker.map(|t| t.0),
-                s.sim.news.last().map(|n| n.id),
-            )
-                .hash(&mut h);
-            if let Some(Selection::Vehicle(id)) = s.selected
-                && let Some(v) = s.sim.vehicle(id)
-            {
-                (
-                    v.passengers(),
-                    v.next,
-                    format!("{:?}", v.state).len(),
-                    v.profit_this_year,
-                )
-                    .hash(&mut h);
-            }
-            if let Some(p) = s.preview() {
-                (p.title, p.detail, p.ok).hash(&mut h);
-                ((self.mouse.0 / 4.0) as i32, (self.mouse.1 / 4.0) as i32).hash(&mut h);
-            }
-            for p in &s.popups {
-                ((p.age * 30.0) as i32, p.tile).hash(&mut h);
-                // Popups float in the world, so they move with the camera.
-                ((s.camera.x * 20.0) as i32, (s.camera.y * 20.0) as i32).hash(&mut h);
-            }
-            self.button_at(self.mouse.0, self.mouse.1).hash(&mut h);
-            if s.debug_open {
-                ((s.camera.x * 10.0) as i32, (s.camera.y * 10.0) as i32).hash(&mut h);
-            }
-        }
-        h.finish()
     }
 }
 

@@ -24,7 +24,7 @@ draws the 3D scene, then alpha-blends the canvas over it.
 | File          | Job                                                                |
 |---------------|--------------------------------------------------------------------|
 | `main.rs`     | Window, event loop, fullscreen, maps winit events to `game::Key`.  |
-| `game/`       | Screens (main menu, load list, play, pause). No windowing or GPU code, so it is unit-testable. `mod.rs` state and update, `input.rs` keys and mouse, `ui.rs` layout and drawing, `tests.rs`. |
+| `game/`       | Screens (main menu, load list, play, pause). No windowing or GPU code, so it is unit-testable. `mod.rs` state, update and `frame()`; `input.rs` keys and mouse; `layout.rs` `Layout`, colours, `panel`/`menu`; `menus.rs` the full-screen menus (drawing and keys); `hud.rs` top bar, toolbar, cursor tip, corner buttons; `labels.rs` labels over the world and money popups; `panels/` the panel registry (`PANELS`) plus finance, debug and help; `tests.rs`. |
 | `render/camera.rs` | Orbit camera: ground target, yaw, pitch, zoom; view-projection; `basis` (the view's forward/right/up, for rays and the sky). |
 | `render/math.rs` | Tiny Mat4/Vec3 helpers (perspective, orthographic, look_at, mul, frustum culling). |
 | `render/look.rs` | The scene's look in one place: sun, ambient, exposure, sky, fog and shadow-map constants; builds the shaders' `Globals` uniform and the sun's shadow-map matrix. |
@@ -40,7 +40,7 @@ draws the 3D scene, then alpha-blends the canvas over it.
 | `sim/`        | The game simulation, with no rendering or windowing: `mod.rs` (`Sim`, ticks, day/month/year ends, bankruptcy), `clock.rs` (speed and tick accumulator), `calendar.rs`, `economy.rs` (every price), `company.rs` (money and books), `command.rs` (every action, with `quote` and `apply`), `roads.rs`, `towns.rs` (generation), `growth.rs`, `stations.rs` (stops and passengers), `vehicles.rs` (buses, pathfinding, fares), `planner.rs` (road planning), `rival.rs` (built-in AI), `news.rs`, `rng.rs`. |
 | `agent.rs`    | The agent protocol: JSON requests (observe, map, quote, do, plan_road, wait...) handled against a `Sim` for one company. |
 | `headless.rs`, `agent_server.rs` | `--headless` (stdin/stdout, time moves on `wait`) and `--agent-port` (TCP, served between frames by `game::AgentLink`). |
-| `game/tools.rs`, `game/inspector.rs`, `game/news.rs` | Building tools and their previews; the inspector panel and its buttons; the news ticker, panel and bankruptcy banner. |
+| `game/tools/`, `game/inspect/`, `game/windows/`, `game/news.rs` | Building tools, one file per tool (`TOOLS`); the inspector, one file per kind of selection; the Timetable and Assets windows, one file each (`WINDOWS`), built as `Sheet`s; the news ticker, panel and bankruptcy banner. |
 | `render/models/` | One file per model: `road`, `stop`, `house`, `industry`, `bus`, `truck`, `preview` (tile tints); `vehicles.rs` builds every vehicle each frame, picking the model by `VehicleKind`. `mod.rs` holds `MeshBuf` and shape helpers (`cuboid`, `wall`, `drape`, `oriented_box`). |
 | `render/layers.rs` | `LAYERS`, the registry of static layers (one GPU buffer each, rebuilt when the layer's version changes). |
 | `render/units.rs` | World-to-render units: `m(scale, metres)` turns metres into tiles with `World::scale()`. |
@@ -155,9 +155,42 @@ changes with it).
 
 - **A new setting**: add a `Field` to `FIELDS` and a matching struct field and
   `field`/`field_mut` arm in `settings.rs`. The Settings page and the file
-  pick it up; read it where needed (`Settings::frac`).
-- **A new screen**: add a `Screen` variant in `game/mod.rs`, handle it in
-  `key_down` and `draw`.
+  pick it up; add a named accessor next to the others (`Settings::text_scale` and friends) and read that.
+- **A new screen**: add a `Screen` variant in `game/mod.rs`, a key handler and
+  a draw arm in `game/menus.rs`, and its hash in `Game::ui_state`
+  (`game/panels/mod.rs`).
+- **A new tool** (rail track, signals): add a `Tool` id in
+  `game/tools/mod.rs`, write `game/tools/<name>.rs` with `pub(super) const
+  TOOL: ToolDef { tool, group, name, icon, hint, preview, press, release,
+  enter, ghost }`, and add `<name>::TOOL` to `TOOLS` (its place there is its
+  place in the group's menu). `preview(s, hover)` returns the tile tints and
+  the cursor text, usually through `quote_line` so prices come from
+  `Sim::quote`; `release(s, pressed, now)` acts through
+  `Session::act_player(cmd, at)`, which applies the command and floats the cost
+  up from `at`. Per-tool drafts (road anchor, route so far) live in
+  `ToolState`. `ghost(s, hover)` returns a `MeshBuf` for `Frame::ghost`. A new
+  toolbar button is a `Group` id and a line in `GROUPS`; number keys follow
+  that order.
+- **A new panel** (anything drawn in-world): write a `PanelDef { draw,
+  redraw_key, covers }` and add it to `PANELS` in `game/panels/mod.rs` at its
+  place in the stack (bottom to top). `redraw_key` must hash everything the
+  picture depends on: `Game::ui_state` walks the same list, so a panel can't
+  be drawn without one. `covers` keeps clicks over it off the world. If it
+  opens and closes, add a flag to `Panels`. Use `Ctx::preview` to skip it (or
+  force it open) behind the settings page.
+- **A new window** (train buy flow, town authority): a `WindowKind` id and a
+  `Window` variant for its state in `game/windows/mod.rs`, a file
+  `game/windows/<name>.rs` with a `WindowDef { kind, name, key, key_label,
+  hint, icon, open, sheet, click }`, and a line in `WINDOWS`. Build the body as
+  a `Sheet` (text, buttons, rows; drawing and hit-testing share it); add any
+  new clickable thing to `Click` and handle it in the window's `click`.
+- **A new kind of selection** for the inspector: a `Selection` variant, a file
+  `game/inspect/<name>.rs` with `rows(s, id) -> Option<Inspector>` and, if it
+  has buttons, `act(s, id, Action)`, and an arm each in `Session::inspector`
+  and `Session::do_action`. Label vehicles and stops through
+  `VehicleKind::spec()` (`name`, `plural`), `Vehicle::carries()`,
+  `StationKind::gathers_*` and `inspect::calls_at(stop_kind)`, not bus/truck
+  matches.
 - **A new save field**: in `Sim` and what it holds, add `#[serde(default)]` so
   older saves still load; for the file format itself bump `VERSION` in
   `save.rs` and handle the old one in `decode`.

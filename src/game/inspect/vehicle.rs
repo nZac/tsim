@@ -1,0 +1,103 @@
+//! A vehicle in the inspector: its load, profit and route, and buttons to
+//! follow, open its route, add another like it, or sell it.
+
+use super::*;
+use crate::sim::command::Command as SimCommand;
+use crate::sim::routes::RouteSpec;
+use crate::sim::vehicles::{Carries, VehicleId};
+
+pub(super) fn rows(s: &Session, id: VehicleId) -> Option<Inspector> {
+    let sim = &s.sim;
+    let v = sim.vehicle(id)?;
+    let stop_name = |sid| {
+        sim.station(sid)
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| "?".into())
+    };
+    let load = match v.carries() {
+        Carries::Cargo(c) => (
+            c.name().to_string(),
+            format!("{} / {} T", v.passengers(), v.capacity),
+        ),
+        Carries::Passengers => (
+            "PASSENGERS".into(),
+            format!("{} / {}", v.passengers(), v.capacity),
+        ),
+    };
+    let mut rows = vec![
+        ("OWNER".into(), sim.company(v.owner).name.clone()),
+        ("STATUS".into(), vehicle_status(sim, v)),
+        load,
+        ("PROFIT THIS YEAR".into(), fmt_money(v.profit_this_year)),
+        ("PROFIT LAST YEAR".into(), fmt_money(v.profit_last_year)),
+        ("BOUGHT".into(), days_ago(sim.day(), v.bought_day)),
+    ];
+    let route_name = sim.route(v.line).map(|r| r.name()).unwrap_or_default();
+    for (i, &sid) in v.route.iter().enumerate() {
+        let mark = if i == v.next % v.route.len() { ">" } else { "" };
+        rows.push((
+            if i == 0 {
+                route_name.clone()
+            } else {
+                String::new()
+            },
+            format!("{mark} {}", stop_name(sid)),
+        ));
+    }
+    Some(Inspector {
+        title: format!("{} ({})", v.name, sim.company(v.owner).name),
+        rows,
+        actions: if v.owner == PLAYER {
+            vec![
+                Action::Follow,
+                Action::Timetable,
+                Action::CloneBus,
+                Action::SellBus,
+            ]
+        } else {
+            vec![Action::Follow]
+        },
+    })
+}
+
+pub(super) fn act(s: &mut Session, id: VehicleId, a: Action) -> Option<String> {
+    match a {
+        Action::Follow => {
+            s.follow = if s.follow == Some(id) { None } else { Some(id) };
+            None
+        }
+        Action::CloneBus => {
+            let v = s.sim.vehicle(id)?;
+            let route = RouteSpec::Id(v.line);
+            let at = s.sim.station(v.route[0]).map(|s| s.tile);
+            let cmd = match v.carries() {
+                Carries::Cargo(cargo) => SimCommand::BuyTruck { route, cargo },
+                Carries::Passengers => SimCommand::BuyBus { route },
+            };
+            match s.act_player(cmd, at) {
+                Ok(_) => {
+                    let new = s.sim.vehicles.last().map(|v| v.id);
+                    s.selected = new.map(Selection::Vehicle);
+                    None
+                }
+                Err(r) => Some(r.to_string()),
+            }
+        }
+        Action::SellBus => {
+            let at = s.sim.vehicle(id).map(|v| s.sim.vehicle_tile(v));
+            match s.act_player(SimCommand::SellBus { vehicle: id }, at) {
+                Ok(_) => {
+                    s.selected = None;
+                    None
+                }
+                Err(r) => Some(r.to_string()),
+            }
+        }
+        Action::Timetable => {
+            let line = s.sim.vehicle(id)?.line;
+            s.window = Some(Window::Timetable(Timetable::open(&s.sim, line)));
+            None
+        }
+        _ => None,
+    }
+}
