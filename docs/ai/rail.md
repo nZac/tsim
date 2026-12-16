@@ -153,6 +153,69 @@ little oversize to read at distance). On a level crossing only the rails
 cross the roadway. `models::rail::ghost(world, sim, path)` draws planned
 track for the tool's ghost.
 
+## Signals (`rail::signals`, Wave 2 `rail-signals`)
+
+Code: `src/sim/rail/signals.rs` (tests in `signals/tests.rs`). Stored in
+`RailState::sig` (`SignalState`: signals plus held tiles, ordered maps, saved
+behind `#[serde(default)]`, no key written when empty).
+
+- **Signal**: key `TrackNode` `(tile, heading)`, the node a train has just
+  after crossing it; it stands on the link behind (`heading.opposite()`) and
+  needs a way on (`signal_site`). `SignalKind::Block` or `Path`. One-way: a
+  signalled link may only be crossed in the signal's direction unless a
+  second signal faces the other way.
+- **Blocks**: tiles joined by links with no signal facing either way
+  (`cut`). A junction tile is one tile, so always one block; with no signals
+  the connected network is one block. `block_tiles(t)`, `blocks()` (ids by
+  least tile).
+- **Block signal** reserves the whole block beyond it; **path signal** only
+  the path asked for (junction tiles whole), so trains can share a block.
+- **Reservation** is a set of tiles held by one train (`TrainId = VehicleId`).
+  Tile granularity makes overlap impossible in every case (bodies, reversal on
+  a dead end, diamonds, opposing trains). All-or-nothing. It does not prevent
+  deadlock: reserve far enough ahead to a place a train can wait.
+- Removing track (`RailState::remove`) drops signals on it and on neighbours
+  whose link behind went. Held tiles of removed track are the train's to
+  release. Placing/removing signals while trains hold tiles can't create an
+  overlap (the holds are tiles) but may leave a block partly held by two.
+
+```rust
+// RailState (src/sim/rail/signals.rs)
+fn signal(&self, node: TrackNode) -> Option<SignalKind>;
+fn signals(&self) -> impl Iterator<Item = (TrackNode, SignalKind)>;
+fn signal_site(&self, node: TrackNode) -> bool;
+fn cut(&self, t: Tile, d: Dir8) -> bool;
+fn block_tiles(&self, t: Tile) -> Vec<Tile>;
+fn blocks(&self) -> Blocks;                       // id_of(tile), tiles(id), count()
+fn aspect(&self, node: TrackNode, train: Option<TrainId>) -> Aspect; // Red | Green
+fn try_reserve(&mut self, train: TrainId, path: &[TrackNode]) -> Result<usize, ReserveError>;
+fn try_reserve_with(&mut self, train: TrainId, path: &[TrackNode],
+                    reverse_at: &dyn Fn(Tile) -> bool) -> Result<usize, ReserveError>;
+fn needed(&self, path: &[TrackNode], reverse_at: &dyn Fn(Tile) -> bool)
+    -> Result<BTreeSet<Tile>, ReserveError>;       // check only
+fn release(&mut self, train: TrainId, tiles: &[Tile]);
+fn release_all(&mut self, train: TrainId) -> usize;
+fn held_by(&self, t: Tile) -> Option<TrainId>;
+fn held_tiles(&self, train: TrainId) -> Vec<Tile>;
+fn held(&self) -> impl Iterator<Item = (Tile, TrainId)>;
+fn dead_end(&self, t: Tile) -> bool;
+fn reversed(node: TrackNode) -> TrackNode;         // (t, h) -> (t, h.opposite())
+// enum ReserveError { Empty, Disconnected{index}, AgainstSignal{index}, Held{tile, by} }
+```
+
+`path[0]` is the train's current node; later nodes are `exits` steps or a
+reversal (`(t, h)` then `(t, h.opposite())`, allowed where `reverse_at(t)`;
+`try_reserve` allows dead ends, stations pass their own rule). Crossing a
+block signal at `path[i]`, `i > 0`, also takes its whole block. A train moves
+only over tiles it holds, stops when the next step isn't held, and releases
+tiles its tail has cleared. `TrackGraph` doesn't add the reversal edge itself:
+trains add `RailState::reversed` at dead ends/terminals when routing.
+
+Commands: `PlaceSignal { tile, heading, kind }` (re-placing the other kind
+replaces it), `RemoveSignal { tile, heading }`; prices `Price::Signal(kind)`
+and `Price::SignalRemove` ($1,500 block, $3,000 path, $300 to remove).
+Not built yet: a signal tool and rendering.
+
 ## How Wave 2 attaches
 
 - **Signals** sit on a link of a tile: `(Tile, Dir8)` facing a heading, i.e.

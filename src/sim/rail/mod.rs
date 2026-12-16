@@ -20,8 +20,12 @@ mod build;
 #[allow(dead_code)]
 pub mod graph;
 mod plan;
+// The reservation API is for Wave 2 trains; only tests use it yet.
+#[allow(dead_code)]
+pub mod signals;
 
 pub use plan::track_lines;
+pub use signals::{SignalKind, SignalState};
 
 use super::company::CompanyId;
 use super::grid::{Dir, Tile};
@@ -198,6 +202,8 @@ pub struct TrackTile {
 #[serde(from = "RailFile", into = "RailFile")]
 pub struct RailState {
     tracks: BTreeMap<Tile, TrackTile>,
+    /// Signals and train reservations (`signals.rs`).
+    pub(super) sig: SignalState,
 }
 
 impl RailState {
@@ -274,14 +280,17 @@ impl RailState {
         let Some(k) = self.tracks.remove(&t) else {
             return;
         };
+        self.sig.drop_tile(t);
         for d in Dir8::in_bits(k.links) {
             let (dx, dz) = d.offset();
             let n = ((t.0 as i64 + dx) as u32, (t.1 as i64 + dz) as u32);
             if let Some(nk) = self.tracks.get_mut(&n) {
                 nk.links &= !d.opposite().bit();
-                if nk.links == 0 {
+                let links = nk.links;
+                if links == 0 {
                     self.tracks.remove(&n);
                 }
+                self.sig.drop_unlinked(n, links);
             }
         }
     }
@@ -322,6 +331,8 @@ pub fn crossing_diagonal(a: Tile, d: Dir8) -> Option<(Tile, Dir8)> {
 struct RailFile {
     /// `[x, z, links, owner, kind]` per track tile.
     tracks: Vec<(u32, u32, u8, CompanyId, TrackKind)>,
+    #[serde(default, skip_serializing_if = "SignalState::is_empty")]
+    signals: SignalState,
 }
 
 impl From<RailState> for RailFile {
@@ -332,6 +343,7 @@ impl From<RailState> for RailFile {
                 .into_iter()
                 .map(|((x, z), k)| (x, z, k.links, k.owner, k.kind))
                 .collect(),
+            signals: r.sig,
         }
     }
 }
@@ -344,7 +356,10 @@ impl From<RailFile> for RailState {
             .filter(|t| t.2 != 0)
             .map(|(x, z, links, owner, kind)| ((x, z), TrackTile { links, owner, kind }))
             .collect();
-        RailState { tracks }
+        RailState {
+            tracks,
+            sig: f.signals,
+        }
     }
 }
 

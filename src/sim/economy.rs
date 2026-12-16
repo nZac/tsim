@@ -44,6 +44,11 @@ pub const RAIL_REMOVE_PER_KM: Money = 12_000;
 /// Yearly upkeep of track, per kilometre, charged monthly.
 pub const RAIL_UPKEEP_PER_KM: Money = 2_500;
 
+/// Placing a block signal, a path signal, and removing either.
+pub const SIGNAL_BLOCK: Money = 1_500;
+pub const SIGNAL_PATH: Money = 3_000;
+pub const SIGNAL_REMOVE: Money = 300;
+
 /// Building a bus stop: sign, shelter and a paved bay.
 pub const STATION: Money = 1_500;
 /// Building a truck stop: a paved loading yard with a small dock.
@@ -221,6 +226,12 @@ pub struct Prices {
     #[serde(skip)]
     pub rail_upkeep_per_km: Money,
     #[serde(skip)]
+    pub signal_block: Money,
+    #[serde(skip)]
+    pub signal_path: Money,
+    #[serde(skip)]
+    pub signal_remove: Money,
+    #[serde(skip)]
     pub bus_stop: Money,
     #[serde(skip)]
     pub truck_stop: Money,
@@ -253,6 +264,9 @@ impl Default for Prices {
             rail_slope_pct: RAIL_SLOPE_PCT,
             rail_remove_per_km: RAIL_REMOVE_PER_KM,
             rail_upkeep_per_km: RAIL_UPKEEP_PER_KM,
+            signal_block: SIGNAL_BLOCK,
+            signal_path: SIGNAL_PATH,
+            signal_remove: SIGNAL_REMOVE,
             bus_stop: STATION,
             truck_stop: TRUCK_STOP,
             stop_remove: STATION_REMOVE,
@@ -303,6 +317,9 @@ pub enum Price {
     RailRemove,
     /// Yearly, per track tile.
     RailUpkeep,
+    /// Placing a signal of this kind, and taking one away.
+    Signal(super::rail::SignalKind),
+    SignalRemove,
     /// Building a stop of this kind.
     Stop(StationKind),
     StopRemove,
@@ -337,6 +354,9 @@ impl super::Sim {
             Price::RailSlope => self.per_tile(t.rail_per_km) * t.rail_slope_pct / 100,
             Price::RailRemove => self.per_tile(t.rail_remove_per_km),
             Price::RailUpkeep => self.per_tile(t.rail_upkeep_per_km),
+            Price::Signal(super::rail::SignalKind::Block) => t.signal_block,
+            Price::Signal(super::rail::SignalKind::Path) => t.signal_path,
+            Price::SignalRemove => t.signal_remove,
             Price::Stop(StationKind::Bus) => t.bus_stop,
             Price::Stop(StationKind::Truck) => t.truck_stop,
             Price::StopRemove => t.stop_remove,
@@ -454,6 +474,15 @@ mod tests {
             (Price::RailSlope, 720),
             (Price::RailRemove, 144),
             (Price::RailUpkeep, 30),
+            (
+                Price::Signal(crate::sim::rail::SignalKind::Block),
+                SIGNAL_BLOCK,
+            ),
+            (
+                Price::Signal(crate::sim::rail::SignalKind::Path),
+                SIGNAL_PATH,
+            ),
+            (Price::SignalRemove, SIGNAL_REMOVE),
         ];
         for (p, want) in cases {
             assert_eq!(sim.price(p), want, "{p:?}");

@@ -14,7 +14,7 @@
 use super::company::{Category, CompanyId};
 use super::economy::{Money, fmt_money};
 use super::industry::Cargo;
-use super::rail::TrackKind;
+use super::rail::{Dir8, SignalKind, TrackKind};
 use super::roads::Tile;
 use super::routes::{RouteId, RouteSpec};
 use super::stations::{StationId, StationKind};
@@ -74,6 +74,15 @@ pub enum Command {
     },
     /// Removes the company's own track from these tiles (others are skipped).
     RemoveTrack { tiles: Vec<Tile> },
+    /// A signal on `tile` for trains entering it heading `heading` (so on the
+    /// link behind them). Replaces a signal of the other kind.
+    PlaceSignal {
+        tile: Tile,
+        heading: Dir8,
+        kind: SignalKind,
+    },
+    /// Takes away the signal at `(tile, heading)`.
+    RemoveSignal { tile: Tile, heading: Dir8 },
     /// Turns "load until full" on or off at a route's `stop`th stop (from 0).
     SetWaitFull {
         route: RouteId,
@@ -99,7 +108,10 @@ impl Command {
             | Command::EditRoute { .. }
             | Command::DeleteRoute { .. }
             | Command::SetWaitFull { .. } => Layer::Routes,
-            Command::BuildTrack { .. } | Command::RemoveTrack { .. } => Layer::Rail,
+            Command::BuildTrack { .. }
+            | Command::RemoveTrack { .. }
+            | Command::PlaceSignal { .. }
+            | Command::RemoveSignal { .. } => Layer::Rail,
         }
     }
 
@@ -113,7 +125,9 @@ impl Command {
             | Command::RemoveStation { .. }
             | Command::DemolishHouse { .. }
             | Command::BuildTrack { .. }
-            | Command::RemoveTrack { .. } => Category::Construction,
+            | Command::RemoveTrack { .. }
+            | Command::PlaceSignal { .. }
+            | Command::RemoveSignal { .. } => Category::Construction,
             Command::BuyBus { .. }
             | Command::BuyTruck { .. }
             | Command::SellBus { .. }
@@ -199,6 +213,14 @@ impl Sim {
                 self.quote_build_track(world, company, *kind, path)
             }
             Command::RemoveTrack { tiles } => self.quote_remove_track(company, tiles),
+            Command::PlaceSignal {
+                tile,
+                heading,
+                kind,
+            } => self.quote_place_signal(company, *tile, *heading, *kind),
+            Command::RemoveSignal { tile, heading } => {
+                self.quote_remove_signal(company, *tile, *heading)
+            }
         }
     }
 
@@ -239,6 +261,12 @@ impl Sim {
             }
             Command::BuildTrack { path, kind } => self.apply_build_track(company, *kind, path),
             Command::RemoveTrack { tiles } => self.apply_remove_track(company, tiles),
+            Command::PlaceSignal {
+                tile,
+                heading,
+                kind,
+            } => self.rail.set_signal((*tile, *heading), *kind),
+            Command::RemoveSignal { tile, heading } => self.rail.clear_signal((*tile, *heading)),
         }
         if cost != 0 {
             self.company_mut(company).book(cmd.category(), -cost);

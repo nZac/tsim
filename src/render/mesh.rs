@@ -668,7 +668,11 @@ mod tests {
                 .iter()
                 .map(|v| v.pos[1])
                 .fold(f32::INFINITY, f32::min);
-            assert!(m.vertices[SKIRT_BASE as usize..].iter().all(|v| v.pos[1] < low));
+            assert!(
+                m.vertices[SKIRT_BASE as usize..]
+                    .iter()
+                    .all(|v| v.pos[1] < low)
+            );
         }
         assert_eq!(lod_for(0.0), 0);
         assert_eq!(lod_for(400.0), 1);
@@ -680,7 +684,11 @@ mod tests {
         let w = world();
         let m = build_chunk(&w, 1, 1); // interior: surface only
         let side = (CHUNK + 1) as usize;
-        assert_eq!(m.vertices.len(), side * side + 4 * side, "corners and skirts");
+        assert_eq!(
+            m.vertices.len(),
+            side * side + 4 * side,
+            "corners and skirts"
+        );
         assert_eq!(m.indices.len(), SURFACE_INDICES as usize);
         assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
         assert!(
