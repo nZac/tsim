@@ -57,7 +57,8 @@ impl MeshBuf {
 
     /// A wall quad (corners: bottom, bottom, top, top) that darkens towards its
     /// foot, where the ground beside it hides half the sky. The darkening is a
-    /// separate strip `FOOT` high, so a tall wall isn't dim all the way up.
+    /// separate strip `FOOT` high (in tiles), so a tall wall isn't dim all the
+    /// way up.
     pub fn wall(&mut self, p: [[f32; 3]; 4], color: [f32; 3]) {
         const FOOT: f32 = 0.25;
         const FOOT_AO: f32 = 0.45;

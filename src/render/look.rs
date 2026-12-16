@@ -2,6 +2,9 @@
 //! the fog. These are linear RGB values. The light values are amounts of light,
 //! not paint, so they can go above 1 and are added and multiplied like light.
 //! Tune them here.
+//!
+//! Lengths are in tiles (render units, see `render::units`), either directly or
+//! as multiples of the camera distance, which is itself in tiles.
 
 use crate::render::camera::Camera;
 use crate::render::math::{self, Mat4, normalize};
@@ -41,7 +44,7 @@ pub const SHADOW_SIZE: u32 = 2048;
 /// visibly at the edges of a wide view.
 pub const SHADOW_REACH: f32 = 1.6;
 pub const SHADOW_EXTRA: f32 = 8.0;
-/// Room above and below the terrain in the sun's view, for tall buildings.
+/// Room above and below the terrain in the sun's view, for tall buildings, in tiles.
 const SHADOW_DEPTH: f32 = 80.0;
 
 /// Unit vector pointing from the ground towards the sun.

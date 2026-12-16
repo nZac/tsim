@@ -3,11 +3,15 @@
 //!
 //! World axes: X and Z are the ground plane (tile coordinates), Y is up.
 //! `x`/`y` below are the ground point as (X, Z).
+//!
+//! Distances here are in tiles (render units, see `render::units`): a finer
+//! grid means retuning `BASE_DISTANCE` and the zoom limits.
 
 use crate::render::math::{self, Mat4};
 use std::f32::consts::FRAC_PI_2;
 
 pub const FOV_Y: f32 = 0.785; // ~45 degrees
+/// Eye-to-target distance at zoom 1, in tiles.
 pub const BASE_DISTANCE: f32 = 24.0;
 pub const MIN_ZOOM: f32 = 0.02;
 pub const MAX_ZOOM: f32 = 4.0;

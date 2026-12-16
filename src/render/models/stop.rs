@@ -4,6 +4,7 @@
 use super::MeshBuf;
 use super::drape;
 use super::road::{ROAD_HALF, along_z};
+use crate::render::units;
 use crate::sim::Sim;
 use crate::sim::stations::{Station, StationKind};
 use crate::world::World;
@@ -39,8 +40,10 @@ pub fn shelters(world: &World, sim: &Sim, buf: &mut MeshBuf) {
     }
 }
 
-/// A bus shelter beside the road with a sign in the owner's colour.
+/// A bus shelter beside the road with a sign in the owner's colour, or a truck
+/// loading dock. Placed on the kerb in tile fractions; sizes in metres.
 pub fn shelter(buf: &mut MeshBuf, world: &World, sim: &Sim, st: &Station) {
+    let m = |metres: f32| units::m(world.scale(), metres);
     let (x, z) = (st.tile.0 as f32, st.tile.1 as f32);
     let color = sim.company(st.owner).color;
     let ns = along_z(sim.roads.links(st.tile));
@@ -60,7 +63,16 @@ pub fn shelter(buf: &mut MeshBuf, world: &World, sim: &Sim, st: &Station) {
         } else {
             (x + 0.05, z + 0.82, x + 0.95, z + 1.0)
         };
-        buf.cuboid(dx0, dz0, dx1, dz1, g - 0.05, g + 0.1, 0x9A9A92, 0xB5B5AC);
+        buf.cuboid(
+            dx0,
+            dz0,
+            dx1,
+            dz1,
+            g - m(0.6),
+            g + m(1.2),
+            0x9A9A92,
+            0xB5B5AC,
+        );
         for k in 0..3 {
             let f = 0.15 + k as f32 * 0.3;
             let (cx, cz) = if ns {
@@ -68,13 +80,14 @@ pub fn shelter(buf: &mut MeshBuf, world: &World, sim: &Sim, st: &Station) {
             } else {
                 (x + f + 0.1, z + 0.91)
             };
-            let top = g + 0.2 + (k % 2) as f32 * 0.08;
+            let top = g + m(2.4) + (k % 2) as f32 * m(0.96);
+            let half = m(0.72);
             buf.cuboid(
-                cx - 0.06,
-                cz - 0.06,
-                cx + 0.06,
-                cz + 0.06,
-                g + 0.1,
+                cx - half,
+                cz - half,
+                cx + half,
+                cz + half,
+                g + m(1.2),
                 top,
                 color,
                 color,
@@ -82,7 +95,7 @@ pub fn shelter(buf: &mut MeshBuf, world: &World, sim: &Sim, st: &Station) {
         }
         return;
     }
-    buf.cuboid(x0, z0, x1, z1, g - 0.05, g + 0.3, 0xB8C4CC, color);
+    buf.cuboid(x0, z0, x1, z1, g - m(0.6), g + m(3.6), 0xB8C4CC, color);
     // Sign: a post and a coloured plate.
     let (px, pz) = if ns {
         (x + 0.92, z + 0.18)
@@ -91,22 +104,22 @@ pub fn shelter(buf: &mut MeshBuf, world: &World, sim: &Sim, st: &Station) {
     };
     let pg = world.mesh_height(px, pz);
     buf.cuboid(
-        px - 0.015,
-        pz - 0.015,
-        px + 0.015,
-        pz + 0.015,
-        pg - 0.05,
-        pg + 0.5,
+        px - m(0.18),
+        pz - m(0.18),
+        px + m(0.18),
+        pz + m(0.18),
+        pg - m(0.6),
+        pg + m(6.0),
         0x444444,
         0x444444,
     );
     buf.cuboid(
-        px - 0.08,
-        pz - 0.08,
-        px + 0.08,
-        pz + 0.08,
-        pg + 0.4,
-        pg + 0.56,
+        px - m(0.96),
+        pz - m(0.96),
+        px + m(0.96),
+        pz + m(0.96),
+        pg + m(4.8),
+        pg + m(6.72),
         color,
         color,
     );
