@@ -2,7 +2,7 @@
 //! Houses fill up, new ones go up beside the streets, and streets reach out
 //! once the town runs out of room.
 
-use super::Sim;
+use super::{Layer, Sim};
 use super::news::NewsKind;
 use super::rng::Rng;
 use super::roads::{Dir, Owner, Tile, step};
@@ -39,7 +39,7 @@ impl Sim {
             }
         }
         // Houses filled up even where none were built: redraw them.
-        self.changed();
+        self.changed_layer(Layer::Buildings);
     }
 
     fn grow_town(&mut self, world: &World, id: TownId, rng: &mut Rng) {
@@ -101,7 +101,7 @@ impl Sim {
             }
         }
         if built > 0 {
-            self.changed();
+            self.changed_layer(Layer::Buildings);
         }
     }
 
@@ -161,7 +161,7 @@ impl Sim {
             at = next;
         }
         if laid {
-            self.changed();
+            self.changed_layer(Layer::Roads);
         }
         laid
     }

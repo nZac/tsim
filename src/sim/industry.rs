@@ -248,7 +248,7 @@ impl Sim {
     pub fn ensure_industries(&mut self, world: &World) {
         if !self.industries_placed {
             self.generate_industries(world);
-            self.changed();
+            self.changed_layer(super::Layer::Buildings);
         }
     }
 

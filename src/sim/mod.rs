@@ -49,6 +49,61 @@ fn next_version() -> u64 {
     VERSIONS.fetch_add(1, Ordering::Relaxed)
 }
 
+/// A part of the world that is drawn or shown, with its own change counter
+/// (`Sim::versions`), so a renderer rebuilds only what changed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Layer {
+    /// Road tiles and their links.
+    Roads,
+    /// Houses and industry.
+    Buildings,
+    /// Stops.
+    Stations,
+    /// Routes and the vehicle list: nothing drawn as a structure, but panels
+    /// that list them redraw.
+    Routes,
+}
+
+/// One change counter per `Layer`. Not saved: every state gets fresh numbers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Versions {
+    pub roads: u64,
+    pub buildings: u64,
+    pub stations: u64,
+    pub routes: u64,
+}
+
+impl Default for Versions {
+    fn default() -> Self {
+        let v = next_version();
+        Self {
+            roads: v,
+            buildings: v,
+            stations: v,
+            routes: v,
+        }
+    }
+}
+
+impl Versions {
+    #[allow(dead_code)] // For render's per-layer rebuilds (C4).
+    pub fn get(&self, layer: Layer) -> u64 {
+        match layer {
+            Layer::Roads => self.roads,
+            Layer::Buildings => self.buildings,
+            Layer::Stations => self.stations,
+            Layer::Routes => self.routes,
+        }
+    }
+
+    fn max(&self) -> u64 {
+        self.roads
+            .max(self.buildings)
+            .max(self.stations)
+            .max(self.routes)
+    }
+}
+
 /// Something that just happened, for the UI.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -112,10 +167,13 @@ pub struct Sim {
     #[serde(default)]
     pub prices: economy::Prices,
     rng: Rng,
-    /// Changes whenever anything that is drawn as a structure (roads, buildings,
-    /// stops) changes. Not saved: every state gets a fresh number.
+    /// Changes whenever any layer changes: the largest of `versions`. Not
+    /// saved: every state gets a fresh number.
     #[serde(skip, default = "next_version")]
     pub version: u64,
+    /// Per-layer change counters, for rebuilding only what changed.
+    #[serde(skip)]
+    pub versions: Versions,
 }
 
 impl Sim {
@@ -147,8 +205,10 @@ impl Sim {
             industry_grid: vec![0; (world.size * world.size) as usize],
             prices: economy::Prices::default(),
             rng: Rng::new(world.seed),
-            version: next_version(),
+            version: 0,
+            versions: Versions::default(),
         };
+        sim.version = sim.versions.max();
         sim.generate_towns(world);
         sim.generate_industries(world);
         sim
@@ -156,6 +216,7 @@ impl Sim {
 
     /// Restores what is not saved; call after deserializing.
     pub fn after_load(&mut self) {
+        self.version = self.versions.max();
         self.rebuild_house_grid();
         self.rebuild_industry_grid();
         self.recount_population();
@@ -178,9 +239,16 @@ impl Sim {
         self.scale.tiles(economy::CATCHMENT_M).round() as i64
     }
 
-    /// Marks the structures as changed.
-    pub fn changed(&mut self) {
-        self.version = next_version();
+    /// Marks one layer as changed.
+    pub fn changed_layer(&mut self, layer: Layer) {
+        let v = next_version();
+        match layer {
+            Layer::Roads => self.versions.roads = v,
+            Layer::Buildings => self.versions.buildings = v,
+            Layer::Stations => self.versions.stations = v,
+            Layer::Routes => self.versions.routes = v,
+        }
+        self.version = v;
     }
 
     /// Whole days since the game began.
@@ -295,7 +363,8 @@ impl Sim {
                 self.vehicles.retain(|v| v.owner != id);
                 self.stations.retain(|s| s.owner != id);
                 self.routes.retain(|r| r.owner != id);
-                self.changed();
+                self.changed_layer(Layer::Stations);
+                self.changed_layer(Layer::Routes);
                 self.post(
                     news::NewsKind::Warning,
                     format!("{name} HAS GONE BANKRUPT"),

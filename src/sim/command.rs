@@ -10,7 +10,7 @@
 //! `vehicles.rs`, routes in `routes.rs`. A new command is a variant here, one
 //! line in each match, and its handlers in its subsystem.
 
-use super::Sim;
+use super::{Layer, Sim};
 use super::company::{Category, CompanyId};
 use super::economy::{Money, fmt_money};
 use super::industry::Cargo;
@@ -64,6 +64,24 @@ pub enum Command {
 }
 
 impl Command {
+    /// The layer the command changes.
+    fn layer(&self) -> Layer {
+        match self {
+            Command::BuildRoad { .. } | Command::RemoveRoad { .. } => Layer::Roads,
+            Command::BuildStation { .. }
+            | Command::BuildTruckStop { .. }
+            | Command::RemoveStation { .. } => Layer::Stations,
+            Command::DemolishHouse { .. } => Layer::Buildings,
+            Command::BuyBus { .. }
+            | Command::BuyTruck { .. }
+            | Command::SellBus { .. }
+            | Command::SetRoute { .. }
+            | Command::CreateRoute { .. }
+            | Command::EditRoute { .. }
+            | Command::DeleteRoute { .. } => Layer::Routes,
+        }
+    }
+
     /// The ledger category the command's cost is booked under.
     fn category(&self) -> Category {
         match self {
@@ -187,7 +205,11 @@ impl Sim {
         if cost != 0 {
             self.company_mut(company).book(cmd.category(), -cost);
         }
-        self.changed();
+        self.changed_layer(cmd.layer());
+        if matches!(cmd, Command::RemoveStation { .. }) {
+            // Routes lose the stop too.
+            self.changed_layer(Layer::Routes);
+        }
         Ok(cost)
     }
 }
@@ -203,6 +225,27 @@ mod tests {
         let w = World::flat(1, 1, 0);
         let s = Sim::new(&w, 1);
         (w, s)
+    }
+
+    #[test]
+    fn commands_bump_only_their_layer() {
+        let (w, mut s) = flat();
+        let before = s.versions.clone();
+        let v = s.version;
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuildRoad {
+                path: l_path((2, 2), (6, 2)),
+            },
+        )
+        .unwrap();
+        assert!(s.versions.roads > before.roads && s.version > v);
+        assert_eq!(s.version, s.versions.roads);
+        assert_eq!(
+            (s.versions.buildings, s.versions.stations),
+            (before.buildings, before.stations)
+        );
     }
 
     #[test]
