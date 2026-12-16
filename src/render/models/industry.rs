@@ -1,8 +1,23 @@
-//! Geometry for industry: ground yards (decals) and buildings (solids).
+//! Industry: ground yards (decals) and buildings (solids).
 
-use super::structures::{MeshBuf, drape};
+use super::{MeshBuf, drape};
+use crate::sim::Sim;
 use crate::sim::industry::{Industry, IndustryKind};
 use crate::world::World;
+
+/// Layer: every industry's yard.
+pub fn yards(world: &World, sim: &Sim, buf: &mut MeshBuf) {
+    for ind in &sim.industries {
+        yard(buf, world, ind);
+    }
+}
+
+/// Layer: every industry's buildings.
+pub fn build(world: &World, sim: &Sim, buf: &mut MeshBuf) {
+    for ind in &sim.industries {
+        buildings(buf, world, ind);
+    }
+}
 
 /// The footprint's lowest corner height, for a level floor.
 fn floor(world: &World, ind: &Industry) -> f32 {

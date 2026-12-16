@@ -1,9 +1,10 @@
 pub mod camera;
 pub mod gpu;
-pub mod industry;
+pub mod layers;
 pub mod look;
 pub mod math;
 pub mod mesh;
+pub mod models;
 pub mod structures;
 
 use crate::sim::Sim;

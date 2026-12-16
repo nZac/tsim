@@ -2,10 +2,11 @@
 //! canvas (menus, HUD) over it.
 
 use crate::render::Frame;
+use crate::render::layers::{self, LAYERS, Pass};
 use crate::render::look::{self, Globals};
 use crate::render::math;
 use crate::render::mesh::{self, Vertex};
-use crate::render::structures::{self, MeshBuf};
+use crate::render::models::{self, MeshBuf};
 use crate::ui::gfx::Canvas;
 use crate::world::World;
 use std::sync::Arc;
@@ -103,6 +104,13 @@ impl DynMesh {
     }
 }
 
+/// A layer's GPU buffer and the `(world id, version)` it was built from.
+struct LayerMesh {
+    mesh: DynMesh,
+    pass: Pass,
+    built: Option<(u32, u64)>,
+}
+
 struct Overlay {
     texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
@@ -152,12 +160,8 @@ pub struct Gpu {
     /// surface at the end of the pass. `None` without MSAA.
     msaa: Option<wgpu::TextureView>,
     scene: Option<SceneBuffers>,
-    /// Roads and other ground decals, rebuilt when the sim's structures change.
-    decals: DynMesh,
-    /// Buildings and other standing structures, rebuilt with the decals.
-    solids: DynMesh,
-    /// The sim version `decals` was built from.
-    structures_version: u64,
+    /// One buffer per entry of `layers::LAYERS`, in the same order.
+    layers: Vec<LayerMesh>,
     /// Previews (tile tints, ghost geometry).
     ghost: DynMesh,
     /// Vehicles and other moving things.
@@ -552,8 +556,14 @@ impl Gpu {
         );
         let depth = make_depth(&device, config.width, config.height, samples);
         let msaa = make_msaa(&device, target_format, config.width, config.height, samples);
-        let decals = DynMesh::new(&device, "decals");
-        let solids = DynMesh::new(&device, "solids");
+        let layers = LAYERS
+            .iter()
+            .map(|l| LayerMesh {
+                mesh: DynMesh::new(&device, l.name),
+                pass: l.pass,
+                built: None,
+            })
+            .collect();
         let ghost = DynMesh::new(&device, "ghost");
         let dynamic = DynMesh::new(&device, "dynamic");
 
@@ -588,9 +598,7 @@ impl Gpu {
             samples,
             msaa,
             scene: None,
-            decals,
-            solids,
-            structures_version: 0,
+            layers,
             ghost,
             dynamic,
             overlay_pipeline,
@@ -601,6 +609,13 @@ impl Gpu {
             started: std::time::Instant::now(),
             can_capture,
             screenshot: None,
+        }
+    }
+
+    /// Draws every layer of one pass, in registry order, with the bound pipeline.
+    fn draw_layers<'a>(&'a self, pass: Pass, rp: &mut wgpu::RenderPass<'a>) {
+        for l in self.layers.iter().filter(|l| l.pass == pass) {
+            l.mesh.draw(rp);
         }
     }
 
@@ -686,14 +701,15 @@ impl Gpu {
         if let Some(f) = &frame {
             let (world, camera) = (f.world, f.camera);
             self.upload_scene(world);
-            if self.structures_version != f.sim.version {
-                self.structures_version = f.sim.version;
-                let decals = structures::build_decals(world, f.sim);
-                self.decals.upload(&self.device, &self.queue, &decals);
-                let solids = structures::build_solids(world, f.sim);
-                self.solids.upload(&self.device, &self.queue, &solids);
+            for (layer, gpu) in LAYERS.iter().zip(&mut self.layers) {
+                let key = (world.id, (layer.version)(f.sim));
+                if gpu.built != Some(key) {
+                    gpu.built = Some(key);
+                    let m = layers::build(layer, world, f.sim);
+                    gpu.mesh.upload(&self.device, &self.queue, &m);
+                }
             }
-            let mut ghost = structures::build_overlay(world, &f.overlay);
+            let mut ghost = models::preview::tiles(world, &f.overlay);
             if let Some(g) = &f.ghost {
                 ghost.append_ref(g);
             }
@@ -811,7 +827,7 @@ impl Gpu {
                     pass.set_index_buffer(c.index.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..c.index_count, 0, 0..1);
                 }
-                self.solids.draw(&mut pass);
+                self.draw_layers(Pass::Solid, &mut pass);
                 self.dynamic.draw(&mut pass);
             }
         }
@@ -869,9 +885,9 @@ impl Gpu {
                 }
                 pass.set_pipeline(&self.scene_pipeline);
                 self.dynamic.draw(&mut pass);
-                self.solids.draw(&mut pass);
+                self.draw_layers(Pass::Solid, &mut pass);
                 pass.set_pipeline(&self.decal_pipeline);
-                self.decals.draw(&mut pass);
+                self.draw_layers(Pass::Decal, &mut pass);
                 // Water last: it blends over the opaque terrain.
                 pass.set_pipeline(&self.water_pipeline);
                 pass.set_bind_group(0, &self.globals_bind_group, &[]);

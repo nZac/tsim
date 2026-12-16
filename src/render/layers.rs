@@ -1,0 +1,116 @@
+//! The layer registry: every static model the renderer draws, in one list.
+//!
+//! A layer is one GPU buffer, rebuilt only when its version changes. To draw a
+//! new kind of thing (rail track, city buildings), write its model in
+//! `models/<name>.rs` with a `fn(&World, &Sim, &mut MeshBuf)` that appends every
+//! instance, and add a `Layer` here. `gpu.rs` needs no change.
+//!
+//! Within a pass, layers draw in list order.
+
+use crate::render::models::{self, MeshBuf};
+use crate::sim::Sim;
+use crate::world::World;
+
+/// How a layer is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pass {
+    /// Flat on the ground (roads, yards, markings): pulled towards the camera
+    /// in depth so it wins against the terrain, and casts no shadow.
+    Decal,
+    /// Standing geometry (buildings): lit, and casts shadows.
+    Solid,
+}
+
+pub struct Layer {
+    /// Names the layer's GPU buffers (shows in GPU debuggers).
+    pub name: &'static str,
+    pub pass: Pass,
+    /// Changes whenever the layer's content may have changed. Values must be
+    /// unique across sims (like `Sim::version`), so loading another game
+    /// always rebuilds.
+    pub version: fn(&Sim) -> u64,
+    /// Appends the layer's geometry.
+    pub build: fn(&World, &Sim, &mut MeshBuf),
+}
+
+/// The whole sim's version: any change rebuilds the layer. Swap in a per-layer
+/// version (`Sim::versions`) once the sim tracks them.
+fn any_change(sim: &Sim) -> u64 {
+    sim.version
+}
+
+pub static LAYERS: &[Layer] = &[
+    Layer {
+        name: "industry yards",
+        pass: Pass::Decal,
+        version: any_change,
+        build: models::industry::yards,
+    },
+    Layer {
+        name: "roads",
+        pass: Pass::Decal,
+        version: any_change,
+        build: models::road::build,
+    },
+    Layer {
+        name: "stop bays",
+        pass: Pass::Decal,
+        version: any_change,
+        build: models::stop::bays,
+    },
+    Layer {
+        name: "houses",
+        pass: Pass::Solid,
+        version: any_change,
+        build: models::house::build,
+    },
+    Layer {
+        name: "industry buildings",
+        pass: Pass::Solid,
+        version: any_change,
+        build: models::industry::build,
+    },
+    Layer {
+        name: "stops",
+        pass: Pass::Solid,
+        version: any_change,
+        build: models::stop::shelters,
+    },
+];
+
+/// Builds one layer's mesh.
+pub fn build(layer: &Layer, world: &World, sim: &Sim) -> MeshBuf {
+    let mut buf = MeshBuf::default();
+    (layer.build)(world, sim, &mut buf);
+    buf
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::command::Command;
+    use crate::sim::roads::l_path;
+
+    #[test]
+    fn every_layer_builds_valid_meshes() {
+        let w = World::generate_with_id(1, 7, 0, 0);
+        let mut sim = Sim::new(&w, 0);
+        let path = l_path((10, 10), (14, 10));
+        sim.apply(&w, 0, &Command::BuildRoad { path }).unwrap();
+        let _ = sim.apply(&w, 0, &Command::BuildStation { tile: (12, 10) });
+        for layer in LAYERS {
+            let m = build(layer, &w, &sim);
+            assert_eq!(m.indices.len() % 3, 0, "{}", layer.name);
+            assert!(
+                m.indices.iter().all(|&i| (i as usize) < m.vertices.len()),
+                "{}",
+                layer.name
+            );
+        }
+        let names: Vec<_> = LAYERS.iter().map(|l| l.name).collect();
+        let mut unique = names.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(names.len(), unique.len(), "layer names are unique");
+    }
+}
