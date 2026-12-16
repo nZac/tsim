@@ -20,8 +20,10 @@ pub struct Vertex {
 pub struct ChunkMesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
-    /// A flat quad at sea level, present only if some terrain here is underwater.
-    pub water: Option<[Vertex; 4]>,
+    /// A flat grid at sea level (indexed by `grid_indices`), present only if some
+    /// terrain here is underwater. Its vertices carry the water's depth there in
+    /// `color[0]` instead of a colour: the water shader colours it by depth.
+    pub water: Option<Vec<Vertex>>,
     /// Bounding box, for culling.
     pub min: [f32; 3],
     pub max: [f32; 3],
@@ -239,6 +241,21 @@ fn normal(world: &World, x: i64, z: i64) -> [f32; 3] {
     [-dx / l, 1.0 / l, -dz / l]
 }
 
+/// Triangles for a chunk's (CHUNK + 1)^2 grid of corners, row by row. Each
+/// tile's two triangles share the diagonal from its (x+1, z) to its (x, z+1) corner.
+pub fn grid_indices() -> Vec<u32> {
+    let side = CHUNK + 1;
+    let mut indices = Vec::with_capacity((CHUNK * CHUNK * 6) as usize);
+    for j in 0..CHUNK {
+        for i in 0..CHUNK {
+            let a = j * side + i;
+            let (b, c, d) = (a + 1, a + side, a + side + 1);
+            indices.extend([a, c, b, b, c, d]);
+        }
+    }
+    indices
+}
+
 pub fn build_chunk(world: &World, cx: u32, cz: u32) -> ChunkMesh {
     let side = CHUNK + 1;
     let (x0, z0) = ((cx * CHUNK) as i64, (cz * CHUNK) as i64);
@@ -260,14 +277,7 @@ pub fn build_chunk(world: &World, cx: u32, cz: u32) -> ChunkMesh {
         }
     }
 
-    let mut indices = Vec::with_capacity((CHUNK * CHUNK * 6) as usize);
-    for j in 0..CHUNK {
-        for i in 0..CHUNK {
-            let a = j * side + i;
-            let (b, c, d) = (a + 1, a + side, a + side + 1);
-            indices.extend([a, c, b, b, c, d]);
-        }
-    }
+    let mut indices = grid_indices();
 
     // Chunks on the world's border also get side walls (appended after the surface).
     let last = chunks_per_side(world) - 1;
@@ -278,13 +288,18 @@ pub fn build_chunk(world: &World, cx: u32, cz: u32) -> ChunkMesh {
 
     let sea = world.sea_level;
     let water = (lo < sea).then(|| {
-        let v = |x: i64, z: i64| Vertex {
-            pos: [x as f32, sea, z as f32],
-            normal: [0.0, 1.0, 0.0],
-            color: rgb(0x2A6FB0),
-        };
-        let c = CHUNK as i64;
-        [v(x0, z0), v(x0, z0 + c), v(x0 + c, z0 + c), v(x0 + c, z0)]
+        let mut w = Vec::with_capacity((side * side) as usize);
+        for j in 0..side as i64 {
+            for i in 0..side as i64 {
+                let (x, z) = (x0 + i, z0 + j);
+                w.push(Vertex {
+                    pos: [x as f32, sea, z as f32],
+                    normal: [0.0, 1.0, 0.0],
+                    color: [(sea - world.corner(x, z)).max(0.0), 0.0, 0.0],
+                });
+            }
+        }
+        w
     });
     let top = if water.is_some() { hi.max(sea) } else { hi };
 
@@ -411,6 +426,23 @@ mod tests {
         }
         // Not one flat colour: the noise varies it.
         assert!(a.vertices.iter().any(|v| v.color != a.vertices[0].color));
+    }
+
+    #[test]
+    fn water_records_its_depth_and_is_shallow_at_the_shore() {
+        let w = world();
+        let n = chunks_per_side(&w);
+        let mut shore = false;
+        for (cx, cz) in (0..n).flat_map(|cx| (0..n).map(move |cz| (cx, cz))) {
+            let Some(water) = build_chunk(&w, cx, cz).water else { continue };
+            for v in &water {
+                assert_eq!(v.pos[1], w.sea_level);
+                let ground = w.corner(v.pos[0] as i64, v.pos[2] as i64);
+                assert_eq!(v.color[0], (w.sea_level - ground).max(0.0));
+                shore |= v.color[0] > 0.0 && v.color[0] < 0.5;
+            }
+        }
+        assert!(shore, "some water should be shallow");
     }
 
     #[test]

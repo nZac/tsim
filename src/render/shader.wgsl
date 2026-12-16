@@ -22,6 +22,8 @@ struct Globals {
     light_view_proj: mat4x4<f32>,
     // x: shadow strength 0..1; y: one shadow-map texel, in tiles.
     shadow: vec4<f32>,
+    // x: seconds since start.
+    time: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 
@@ -152,11 +154,67 @@ fn fs_terrain(in: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(fogged(tonemap(in.color * light(n, vis)), in.world), 1.0);
 }
 
+// Water's surface slope at `p` (x, z): a few sine waves of different sizes and
+// directions, drifting over time. Returns (d height / dx, d height / dz); the
+// surface stays flat, only the lighting ripples.
+fn ripples(p: vec2<f32>, t: f32) -> vec2<f32> {
+    var slope = vec2<f32>(0.0);
+    // direction (xy), wavelength in tiles (z), speed (w)
+    let waves = array<vec4<f32>, 4>(
+        vec4<f32>(0.8, 0.6, 6.0, 0.9),
+        vec4<f32>(-0.5, 0.85, 3.1, 0.7),
+        vec4<f32>(0.2, -0.98, 1.7, 0.5),
+        vec4<f32>(-0.9, -0.3, 0.9, 0.35),
+    );
+    for (var i = 0; i < 4; i++) {
+        let w = waves[i];
+        let k = 6.2832 / w.z;
+        let phase = dot(w.xy, p) * k - t * w.w * k;
+        // A wave of height a * sin(phase) has slope a * k * cos(phase) along its direction.
+        slope += w.xy * (0.006 * w.z) * k * cos(phase);
+    }
+    // Fade the ripples with distance: far away they are smaller than a pixel
+    // and would only flicker.
+    let dist = distance(vec3<f32>(p.x, globals.camera_pos.y, p.y), globals.camera_pos.xyz);
+    return slope / (1.0 + dist * 0.03);
+}
+
+// Water: coloured by depth (`in.color.r` holds it), reflecting the sky at
+// grazing angles, with a sun glint and foam along the shore.
 @fragment
 fn fs_water(in: VertexOut) -> @location(0) vec4<f32> {
-    // Fogged water also turns opaque, so far-off seabed doesn't show through the haze.
+    let depth = in.color.r;
+    let t = globals.time.x;
+    let s = ripples(in.world.xz, t);
+    let n = normalize(vec3<f32>(-s.x, 1.0, -s.y));
+    let v = normalize(globals.camera_pos.xyz - in.world);
+    let vis = sun_visibility(in.world, vec3<f32>(0.0, 1.0, 0.0));
+
+    // The water itself: turquoise in the shallows, deep blue further out.
+    let deep = smoothstep(0.0, 3.0, depth);
+    let body = mix(vec3<f32>(0.06, 0.30, 0.32), vec3<f32>(0.015, 0.075, 0.16), deep);
+    var c = tonemap(body * light(vec3<f32>(0.0, 1.0, 0.0), vis));
+
+    // Fresnel (Schlick's approximation): looking straight down you see into the
+    // water; at a glancing angle it turns into a mirror of the sky.
+    let fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+    c = mix(c, sky(reflect(-v, n)), fresnel);
+
+    // The sun's glint: a tight highlight where the ripples tilt it towards the eye.
+    let h = normalize(globals.sun_dir.xyz + v);
+    c += globals.sun_color.rgb * pow(max(dot(n, h), 0.0), 180.0) * 0.6 * vis;
+
+    // Foam where it meets the shore, breathing in and out.
+    let edge = 0.18 + 0.07 * sin(t * 1.3 + in.world.x * 0.9 + in.world.z * 0.6);
+    let foam = (1.0 - smoothstep(edge * 0.4, edge, depth)) * 0.8;
+    c = mix(c, vec3<f32>(0.85, 0.9, 0.92), foam);
+
+    // See-through in the shallows, near-opaque when deep or under the fog, so
+    // far-off seabed doesn't show through the haze.
+    var alpha = mix(0.45, 0.9, deep);
+    alpha = max(alpha, max(foam, fresnel));
     let f = fog_amount(in.world);
-    return vec4<f32>(fogged(in.color, in.world), mix(0.55, 1.0, f));
+    return vec4<f32>(mix(c, sky(-v), f), mix(alpha, 1.0, f));
 }
 
 // The sky: one triangle covering the screen, drawn first behind everything.

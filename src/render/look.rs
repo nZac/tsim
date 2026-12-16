@@ -75,6 +75,8 @@ pub struct Globals {
     pub light_view_proj: Mat4,
     /// Shadow strength 0..1 (x) and the size of one shadow-map texel in tiles (y).
     pub shadow: [f32; 4],
+    /// Seconds since the renderer started (x), for animating the water.
+    pub time: [f32; 4],
 }
 
 fn v4(v: [f32; 3], w: f32) -> [f32; 4] {
@@ -112,7 +114,7 @@ pub fn sun_view_proj(camera: &Camera, world_size: f32) -> (Mat4, f32) {
 }
 
 impl Globals {
-    pub fn new(camera: &Camera, aspect: f32, world_size: f32, shadows: f32) -> Self {
+    pub fn new(camera: &Camera, aspect: f32, world_size: f32, shadows: f32, time: f32) -> Self {
         let [f, r, u] = camera.basis(aspect);
         let d = camera.distance();
         let (light_view_proj, texel) = sun_view_proj(camera, world_size);
@@ -133,6 +135,7 @@ impl Globals {
             fog: [d * FOG_START, 1.0 / (d * FOG_RANGE + FOG_EXTRA), 0.0, 0.0],
             light_view_proj,
             shadow: [shadows, texel, 0.0, 0.0],
+            time: [time, 0.0, 0.0, 0.0],
         }
     }
 }
@@ -151,8 +154,8 @@ mod tests {
 
     #[test]
     fn globals_match_the_wgsl_layout() {
-        // Two mat4 (64 bytes each) + twelve vec4 (16 bytes each).
-        assert_eq!(std::mem::size_of::<Globals>(), 2 * 64 + 12 * 16);
+        // Two mat4 (64 bytes each) + thirteen vec4 (16 bytes each).
+        assert_eq!(std::mem::size_of::<Globals>(), 2 * 64 + 13 * 16);
     }
 
     #[test]

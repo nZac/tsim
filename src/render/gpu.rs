@@ -136,7 +136,7 @@ pub struct Gpu {
     hl_fill_index: wgpu::Buffer,
     hl_line_vertex: wgpu::Buffer,
     hl_line_index: wgpu::Buffer,
-    /// Indices for a water quad (shared by every chunk).
+    /// Indices for a chunk's water grid (shared by every chunk).
     water_index: wgpu::Buffer,
     globals: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
@@ -169,6 +169,8 @@ pub struct Gpu {
     overlay: Overlay,
     /// The overlay texture was just (re)created and holds no UI yet.
     overlay_stale: bool,
+    /// When the renderer started; animations run on this clock.
+    started: std::time::Instant,
     /// The surface can be copied from (needed for screenshots).
     can_capture: bool,
     /// Save the next frame to this PNG file (dev `--screenshot`).
@@ -450,7 +452,7 @@ impl Gpu {
         });
         let water_index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("water indices"),
-            contents: bytemuck::cast_slice(&[0u32, 1, 2, 0, 2, 3]),
+            contents: bytemuck::cast_slice(&mesh::grid_indices()),
             usage: wgpu::BufferUsages::INDEX,
         });
         let vertex_size = std::mem::size_of::<Vertex>() as wgpu::BufferAddress;
@@ -596,6 +598,7 @@ impl Gpu {
             overlay_sampler,
             overlay,
             overlay_stale: true,
+            started: std::time::Instant::now(),
             can_capture,
             screenshot: None,
         }
@@ -701,7 +704,8 @@ impl Gpu {
             }
             let (hover, outline_width) = (f.hover, f.outline_width);
             let aspect = self.config.width as f32 / self.config.height as f32;
-            let globals = Globals::new(camera, aspect, world.size as f32, f.shadows);
+            let time = self.started.elapsed().as_secs_f32();
+            let globals = Globals::new(camera, aspect, world.size as f32, f.shadows, time);
             if f.shadows > 0.0 {
                 sun_frustum = Some(math::frustum_planes(&globals.light_view_proj));
             }
@@ -875,7 +879,7 @@ impl Gpu {
                 for c in &visible {
                     if let Some(w) = &c.water {
                         pass.set_vertex_buffer(0, w.slice(..));
-                        pass.draw_indexed(0..6, 0, 0..1);
+                        pass.draw_indexed(0..mesh::CHUNK * mesh::CHUNK * 6, 0, 0..1);
                     }
                 }
                 pass.set_pipeline(&self.ghost_pipeline);
