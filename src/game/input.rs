@@ -37,8 +37,7 @@ impl Game {
                     Key::Enter if matches!(s.window, Some(Window::Timetable(_))) => {
                         out.message = s.window_click(Click::Save)
                     }
-                    Key::T => s.toggle_window(WindowKind::Timetable),
-                    Key::V => s.toggle_window(WindowKind::Assets),
+                    k if let Some(w) = WindowKind::for_key(k) => s.toggle_window(w),
                     Key::Escape => {
                         if !s.tools.cancel() {
                             if s.selected.is_some() {
@@ -166,7 +165,7 @@ impl Game {
                 .map(UiButton::Speed)
                 .chain([UiButton::Money])
                 .chain(Group::all().map(UiButton::Group))
-                .chain(WindowKind::ALL.map(UiButton::Window))
+                .chain(WindowKind::all().map(UiButton::Window))
                 .chain(
                     s.tools
                         .open_menu()

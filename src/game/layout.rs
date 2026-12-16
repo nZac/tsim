@@ -77,8 +77,7 @@ impl Layout {
             }
             UiButton::Window(k) => {
                 let (x, y, _, h) = self.toolbar_rect();
-                let i = Group::all().count() as i32
-                    + WindowKind::ALL.iter().position(|&o| o == k).unwrap() as i32;
+                let i = Group::all().count() as i32 + k.index() as i32;
                 let size = self.tool_size();
                 let gap = self.t(4);
                 let sep = self.t(8);
@@ -124,7 +123,7 @@ impl Layout {
 
     /// The toolbar along the bottom middle.
     pub(super) fn toolbar_rect(&self) -> Rect {
-        let n = (Group::all().count() + WindowKind::ALL.len()) as i32;
+        let n = (Group::all().count() + WINDOWS.len()) as i32;
         let (size, gap) = (self.tool_size(), self.t(4));
         let w = n * size + (n + 1) * gap + self.t(8);
         let h = size + gap * 2;

@@ -27,7 +27,7 @@ mod panels;
 #[cfg(test)]
 mod tests;
 mod tools;
-mod window;
+mod windows;
 
 use input::{inside, nav};
 use inspector::*;
@@ -36,7 +36,7 @@ use layout::*;
 use menus::*;
 use panels::*;
 use tools::*;
-use window::*;
+use windows::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {

@@ -64,7 +64,7 @@ pub(super) static PANELS: &[PanelDef] = &[
     hud::CURSOR_TIP,
     finance::FINANCE,
     news::NEWS,
-    window::WINDOW,
+    windows::WINDOW,
     news::BANKRUPT,
     debug::DEBUG,
     help::HELP,

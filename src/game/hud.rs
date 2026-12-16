@@ -169,7 +169,7 @@ impl Game {
             }
         }
         let open = s.window.as_ref().map(Window::kind);
-        for k in WindowKind::ALL {
+        for k in WindowKind::all() {
             button(
                 canvas,
                 UiButton::Window(k),
@@ -178,7 +178,7 @@ impl Game {
                 k.key(),
             );
         }
-        let (gx, ..) = l.rect(UiButton::Window(WindowKind::ALL[0]));
+        let (gx, ..) = l.rect(UiButton::Window(WINDOWS[0].kind));
         canvas.fill_rect(
             gx - l.t(6),
             by + l.t(6),
