@@ -2,7 +2,9 @@
 //! They are laid out when a world is made, from its seed.
 
 use super::Sim;
-use super::economy::ROAD_MAX_SLOPE;
+use super::command::Refusal;
+use super::company::CompanyId;
+use super::economy::{Money, OPINION_LOW, ROAD_MAX_SLOPE, demolish_opinion};
 use super::rng::Rng;
 use super::roads::{Dir, Owner, Tile, step};
 use crate::world::World;
@@ -288,6 +290,31 @@ impl Sim {
             .filter(|(town, d)| *d <= town.radius as f32 + 1.5)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(town, _)| town.id)
+    }
+
+    /// `Command::DemolishHouse`: what knocking down the house on `t` costs.
+    pub(super) fn quote_demolish(&self, t: Tile) -> Result<Money, Refusal> {
+        match self.house_at(t) {
+            Some(h) => Ok(self.demolish_cost(h.population)),
+            None => Err(Refusal::at("NO HOUSE HERE", t)),
+        }
+    }
+
+    /// Knocks the house down; its people leave and the public thinks less of
+    /// the company (news if that turns them against it).
+    pub(super) fn apply_demolish(&mut self, company: CompanyId, t: Tile) {
+        let h = self.remove_house(t).expect("quoted");
+        let c = self.company_mut(company);
+        let before = c.opinion;
+        c.opinion = c.opinion.saturating_sub(demolish_opinion(h.population));
+        if before >= OPINION_LOW && c.opinion < OPINION_LOW {
+            let text = format!(
+                "{} RESIDENTS TURN AGAINST {}: FEWER WILL RIDE ITS BUSES",
+                self.towns[h.town as usize].name,
+                self.company(company).name
+            );
+            self.post(super::news::NewsKind::Warning, text, Some(company), Some(t));
+        }
     }
 
     /// The town nearest a tile, and how far away its centre is.

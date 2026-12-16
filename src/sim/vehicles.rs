@@ -394,6 +394,51 @@ impl Sim {
         }
     }
 
+    /// `Command::SellBus`: part of the price back (a negative cost).
+    pub(super) fn quote_sell(&self, company: CompanyId, id: VehicleId) -> Result<Money, Refusal> {
+        match self.vehicle(id) {
+            Some(v) if v.owner == company => {
+                Ok(-self.price(Price::Vehicle(v.kind())) * BUS_RESALE_PCT / 100)
+            }
+            Some(_) => Err(Refusal::new("NOT YOUR BUS")),
+            None => Err(Refusal::new("NO SUCH BUS")),
+        }
+    }
+
+    pub(super) fn apply_sell(&mut self, id: VehicleId) {
+        self.vehicles.retain(|v| v.id != id);
+    }
+
+    /// `Command::SetRoute`: free, if the vehicle can drive the route.
+    pub(super) fn quote_set_route(
+        &self,
+        company: CompanyId,
+        id: VehicleId,
+        route: &RouteSpec,
+    ) -> Result<Money, Refusal> {
+        match self.vehicle(id) {
+            Some(v) if v.owner == company => {
+                let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
+                self.check_route(company, &stops).map_err(Refusal::new)?;
+                self.fits_vehicles(&stops, [v]).map_err(Refusal::new)?;
+                Ok(0)
+            }
+            Some(_) => Err(Refusal::new("NOT YOUR BUS")),
+            None => Err(Refusal::new("NO SUCH BUS")),
+        }
+    }
+
+    pub(super) fn apply_set_route(&mut self, company: CompanyId, id: VehicleId, route: &RouteSpec) {
+        let line = self.resolve_route(company, route);
+        let stops = self.route(line).expect("resolved").stops.clone();
+        if let Some(v) = self.vehicles.iter_mut().find(|v| v.id == id) {
+            v.line = line;
+            v.route = stops;
+            v.next = 0;
+            v.state = State::Lost(0); // re-plan next tick
+        }
+    }
+
     /// Older saves: vehicles had no kind, only `freight`.
     pub(super) fn adopt_kinds(&mut self) {
         for v in &mut self.vehicles {

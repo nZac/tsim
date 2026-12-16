@@ -3,11 +3,14 @@
 //! different companies cover the same houses, the better-rated one gets more.
 
 use super::Sim;
+use super::command::Refusal;
 use super::company::CompanyId;
+use super::economy::{Money, Price};
 use super::industry::{Cargo, Industry};
 use super::roads::{Dir, Tile};
 use super::towns::TownId;
 use super::vehicles::Carries;
+use crate::world::World;
 use serde::{Deserialize, Serialize};
 
 pub type StationId = u32;
@@ -207,6 +210,77 @@ impl Sim {
             }
         }
         (Some(id), format!("{base} {}", self.next_station_id))
+    }
+
+    /// `Command::BuildStation` / `BuildTruckStop`: a stop of `kind` on a
+    /// straight road tile with no stop yet.
+    pub(super) fn quote_build_stop(
+        &self,
+        world: &World,
+        kind: StationKind,
+        t: Tile,
+    ) -> Result<Money, Refusal> {
+        if !world.contains(t.0 as i64, t.1 as i64) {
+            return Err(Refusal::at("OUTSIDE THE WORLD", t));
+        }
+        if !self.roads.has(t) {
+            return Err(Refusal::at("STOPS GO ON ROADS", t));
+        }
+        if self.station_at(t).is_some() {
+            return Err(Refusal::at("ALREADY A STOP HERE", t));
+        }
+        if !straight(self.roads.links(t)) {
+            return Err(Refusal::at("NEEDS A STRAIGHT ROAD", t));
+        }
+        Ok(self.price(Price::Stop(kind)))
+    }
+
+    pub(super) fn apply_build_stop(&mut self, company: CompanyId, kind: StationKind, tile: Tile) {
+        let (town, mut name) = self.station_name(tile);
+        if kind.gathers_cargo() {
+            name = self.truck_stop_name(tile);
+        }
+        let id = self.next_station_id;
+        self.next_station_id += 1;
+        self.stations.push(Station {
+            id,
+            owner: company,
+            tile,
+            name,
+            town,
+            waiting: 0,
+            rating: START_RATING,
+            last_pickup: None,
+            boarded_month: 0,
+            boarded_last_month: 0,
+            delivered_month: 0,
+            delivered_last_month: 0,
+            kind,
+            cargo: [0; Cargo::COUNT],
+        });
+    }
+
+    /// `Command::RemoveStation`: one of the company's stops no vehicle calls at.
+    pub(super) fn quote_remove_stop(
+        &self,
+        company: CompanyId,
+        station: StationId,
+    ) -> Result<Money, Refusal> {
+        match self.station(station) {
+            Some(s) if s.owner == company => {
+                if self.vehicles_calling_at(station) > 0 {
+                    return Err(Refusal::at("VEHICLES STILL CALL HERE", s.tile));
+                }
+                Ok(self.price(Price::StopRemove))
+            }
+            Some(s) => Err(Refusal::at("NOT YOUR STOP", s.tile)),
+            None => Err(Refusal::new("NO SUCH STOP")),
+        }
+    }
+
+    pub(super) fn apply_remove_stop(&mut self, station: StationId) {
+        self.stations.retain(|s| s.id != station);
+        self.drop_stop_from_routes(station);
     }
 
     /// Daily: passengers arrive at served stops, impatient ones leave, ratings move.
