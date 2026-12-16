@@ -102,15 +102,34 @@ struct Session {
     finance_open: bool,
     tools: ToolState,
     popups: Vec<Popup>,
+    /// What the inspector panel shows.
+    selected: Option<Selection>,
+}
+
+/// Something picked with the Inspect tool.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Selection {
+    Town(crate::sim::towns::TownId),
 }
 
 impl Session {
     /// Opens a world with the camera centred on it.
     fn new(world: World) -> Self {
         let mut camera = Camera::centered(world.size);
-        camera.zoom = 0.4; // start far enough out to see the shape of the land
-        (camera.x, camera.y) = world.land_near_centre();
         let sim = Sim::new(&world, 0);
+        // Start over the town nearest the middle, close enough to see its streets.
+        let mid = (world.size / 2, world.size / 2);
+        match sim.nearest_town(mid) {
+            Some((id, _)) => {
+                let c = sim.towns[id as usize].center;
+                (camera.x, camera.y) = (c.0 as f32 + 0.5, c.1 as f32 + 0.5);
+                camera.zoom = 0.9;
+            }
+            None => {
+                camera.zoom = 0.4; // far enough out to see the shape of the land
+                (camera.x, camera.y) = world.land_near_centre();
+            }
+        }
         Self::with_camera(world, camera, sim)
     }
 
@@ -128,6 +147,7 @@ impl Session {
             finance_open: false,
             tools: ToolState::new(),
             popups: Vec::new(),
+            selected: None,
         }
     }
 }
@@ -205,6 +225,8 @@ pub struct Game {
     /// Where the right button went down, and whether it has since moved (a drag
     /// pans; a click without moving cancels).
     right_down: Option<((f32, f32), bool)>,
+    /// Same for the left button with the Inspect tool (a click selects).
+    left_down: Option<((f32, f32), bool)>,
     mouse: (f32, f32),
     view_w: f32,
     view_h: f32,
@@ -225,6 +247,7 @@ impl Game {
             status: None,
             drag_from: None,
             right_down: None,
+            left_down: None,
             mouse: (0.0, 0.0),
             view_w: 1280.0,
             view_h: 720.0,
@@ -486,7 +509,16 @@ impl Game {
                 .hash(&mut h);
         }
         if let Screen::Play(s) = &self.screen {
-            (s.tools.tool, s.tools.anchor, s.tools.pressed).hash(&mut h);
+            (s.tools.tool, s.tools.anchor, s.tools.pressed, s.selected).hash(&mut h);
+            // Labels float over the world, so they move with the camera.
+            (
+                (s.camera.x * 8.0) as i32,
+                (s.camera.y * 8.0) as i32,
+                (s.camera.angle * 200.0) as i32,
+                (s.camera.focus_y * 8.0) as i32,
+                s.sim.version,
+            )
+                .hash(&mut h);
             if let Some(p) = s.preview() {
                 (p.title, p.detail, p.ok).hash(&mut h);
                 ((self.mouse.0 / 4.0) as i32, (self.mouse.1 / 4.0) as i32).hash(&mut h);

@@ -73,6 +73,9 @@ impl Sim {
         if world.tile_is_wet(t.0, t.1) {
             return Err(Refusal::at("WATER", t));
         }
+        if self.house_at(t).is_some() {
+            return Err(Refusal::at("BUILDING IN THE WAY", t));
+        }
         let slope = world.tile_slope(t.0, t.1);
         if slope > ROAD_MAX_SLOPE {
             return Err(Refusal::at("TOO STEEP", t));

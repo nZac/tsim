@@ -191,6 +191,14 @@ impl Session {
         }
     }
 
+    /// Selects whatever is under the mouse for the inspector (or clears it).
+    pub(super) fn select_at_hover(&mut self) {
+        self.selected = self
+            .hover
+            .and_then(|t| self.sim.town_at(t))
+            .map(Selection::Town);
+    }
+
     /// Carries out a command for the player and reports the result.
     pub(super) fn act(&mut self, cmd: SimCommand) -> Result<Money, Refusal> {
         let r = self.sim.apply(&self.world, PLAYER, &cmd);

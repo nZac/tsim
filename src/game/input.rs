@@ -125,7 +125,9 @@ impl Game {
                 None => match key {
                     Key::Escape => {
                         if !s.tools.cancel() {
-                            if s.finance_open {
+                            if s.selected.is_some() {
+                                s.selected = None;
+                            } else if s.finance_open {
                                 s.finance_open = false;
                             } else {
                                 s.paused = Some(0);
@@ -177,10 +179,13 @@ impl Game {
     pub fn mouse_move(&mut self, x: f32, y: f32) {
         self.mouse = (x, y);
         self.mouse_in = true;
-        if let Some((from, moved)) = &mut self.right_down
-            && ((x - from.0).abs() > 4.0 || (y - from.1).abs() > 4.0)
+        for (from, moved) in [&mut self.right_down, &mut self.left_down]
+            .into_iter()
+            .flatten()
         {
-            *moved = true;
+            if (x - from.0).abs() > 4.0 || (y - from.1).abs() > 4.0 {
+                *moved = true;
+            }
         }
         if let (Some(from), Screen::Play(s)) = (self.drag_from, &mut self.screen) {
             if s.paused.is_none() {
@@ -238,6 +243,9 @@ impl Game {
         if s.finance_open && inside(l.finance_rect(), x, y) {
             return true;
         }
+        if s.selected.is_some() && inside(l.inspector_rect(s.debug_open), x, y) {
+            return true;
+        }
         if inside(l.toolbar_rect(), x, y) {
             return true;
         }
@@ -254,6 +262,12 @@ impl Game {
     pub fn mouse_button(&mut self, pressed: bool) {
         if !pressed {
             self.drag_from = None;
+            if let Some((_, false)) = self.left_down.take()
+                && let Screen::Play(s) = &mut self.screen
+                && s.paused.is_none()
+            {
+                s.select_at_hover();
+            }
             if let Screen::Play(s) = &mut self.screen
                 && let Some(msg) = s.tool_release()
             {
@@ -286,6 +300,7 @@ impl Game {
             return;
         }
         self.drag_from = Some((x, y));
+        self.left_down = Some(((x, y), false));
     }
 
     /// The right button: drag to pan; click (without moving) to cancel what the

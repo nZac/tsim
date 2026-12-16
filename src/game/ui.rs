@@ -132,6 +132,14 @@ impl Layout {
         )
     }
 
+    /// The inspector panel, on the right under the top bar (left of the debug
+    /// drawer when that is open).
+    pub(super) fn inspector_rect(&self, debug_open: bool) -> Rect {
+        let w = self.t(210);
+        let right = self.w as i32 - self.margin - if debug_open { self.drawer_width() } else { 0 };
+        (right - w, self.top_h() + self.margin, w, self.t(150))
+    }
+
     pub(super) fn drawer_width(&self) -> i32 {
         self.t(190)
     }
@@ -315,7 +323,11 @@ impl Game {
         let u = l.ui as i32;
         let panel_alpha = (self.settings.frac(3) * 255.0) as u8;
         let (debug_open, help_open) = (s.debug_open || preview, s.help_open || preview);
+        self.draw_labels(canvas, s, l);
         self.draw_popups(canvas, s, l);
+        if !preview && let Some(sel) = s.selected {
+            self.draw_inspector(canvas, s, l, sel, panel_alpha);
+        }
         self.draw_top_bar(canvas, s, l, panel_alpha);
         self.draw_toolbar(canvas, s, l, panel_alpha);
         if !preview
@@ -521,6 +533,96 @@ impl Game {
             ((ndc[0] + 1.0) / 2.0 * self.view_w) as i32,
             ((1.0 - ndc[1]) / 2.0 * self.view_h) as i32,
         ))
+    }
+
+    /// Town names over the towns.
+    pub(super) fn draw_labels(&self, canvas: &mut Canvas, s: &Session, l: &Layout) {
+        let far = s.camera.distance() > 160.0;
+        for town in &s.sim.towns {
+            let (x, z) = (town.center.0 as f32 + 0.5, town.center.1 as f32 + 0.5);
+            let y = s.world.surface_at(x, z) + 2.5;
+            let Some((sx, sy)) = self.to_screen(s, [x, y, z]) else {
+                continue;
+            };
+            let selected = s.selected == Some(Selection::Town(town.id));
+            let name = &town.name;
+            let pop = format!("{}", town.population);
+            let scale = l.text;
+            let nw = font::text_width(name, scale) as i32;
+            let pw = if far {
+                0
+            } else {
+                font::text_width(&pop, scale * 0.85) as i32 + l.t(6)
+            };
+            let w = nw + pw + l.t(10);
+            let h = l.t(13);
+            let (bx, by) = (sx - w / 2, sy - h);
+            canvas.fill_rect_alpha(bx, by, w, h, BACKGROUND, if selected { 240 } else { 190 });
+            if selected {
+                canvas.fill_rect(bx, by + h - l.ui as i32, w, l.ui as i32, ACCENT);
+            }
+            let ty = by + (h - font::cap_height(scale)) / 2;
+            canvas.text_f(
+                bx + l.t(5),
+                ty,
+                name,
+                scale,
+                if selected { ACCENT } else { TEXT },
+            );
+            if !far {
+                canvas.text_f(
+                    bx + l.t(5) + nw + l.t(6),
+                    ty + l.ui as i32 / 2,
+                    &pop,
+                    scale * 0.85,
+                    DIM,
+                );
+            }
+        }
+    }
+
+    /// Details of the selected thing, top right.
+    pub(super) fn draw_inspector(
+        &self,
+        canvas: &mut Canvas,
+        s: &Session,
+        l: &Layout,
+        sel: Selection,
+        alpha: u8,
+    ) {
+        let (x, y, w, h) = l.inspector_rect(s.debug_open);
+        panel(canvas, l, (x, y, w, h), alpha);
+        let pad = l.t(8);
+        let (title, rows): (String, Vec<(String, String)>) = match sel {
+            Selection::Town(id) => {
+                let t = &s.sim.towns[id as usize];
+                let houses = s.sim.houses.iter().filter(|h| h.town == id).count();
+                (
+                    t.name.clone(),
+                    vec![
+                        ("TOWN".into(), String::new()),
+                        ("POPULATION".into(), t.population.to_string()),
+                        ("HOUSES".into(), houses.to_string()),
+                        ("BOARDED THIS MONTH".into(), t.boarded_month.to_string()),
+                        (
+                            "BOARDED LAST MONTH".into(),
+                            t.boarded_last_month.to_string(),
+                        ),
+                    ],
+                )
+            }
+        };
+        canvas.text_f(x + pad, y + l.t(9), &title, l.text * 1.2, ACCENT);
+        let mut ry = y + l.t(28);
+        for (label, value) in rows {
+            canvas.text_f(x + pad, ry, &label, l.text, DIM);
+            let vw = font::text_width(&value, l.text) as i32;
+            canvas.text_f(x + w - pad - vw, ry, &value, l.text, TEXT);
+            ry += l.t(13);
+        }
+        let hint = "ESC TO CLOSE";
+        let hw = font::text_width(hint, l.text * 0.8) as i32;
+        canvas.text_f(x + w - pad - hw, y + h - l.t(12), hint, l.text * 0.8, DIM);
     }
 
     /// Money labels floating up from where it was spent or earned.

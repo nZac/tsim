@@ -143,6 +143,8 @@ pub struct Gpu {
     scene: Option<SceneBuffers>,
     /// Roads and other ground decals, rebuilt when the sim's structures change.
     decals: DynMesh,
+    /// Buildings and other standing structures, rebuilt with the decals.
+    solids: DynMesh,
     /// The sim version `decals` was built from.
     structures_version: u64,
     /// Previews (tile tints, ghost geometry).
@@ -435,6 +437,7 @@ impl Gpu {
         );
         let depth = make_depth(&device, config.width, config.height);
         let decals = DynMesh::new(&device, "decals");
+        let solids = DynMesh::new(&device, "solids");
         let ghost = DynMesh::new(&device, "ghost");
         let dynamic = DynMesh::new(&device, "dynamic");
 
@@ -462,6 +465,7 @@ impl Gpu {
             depth,
             scene: None,
             decals,
+            solids,
             structures_version: 0,
             ghost,
             dynamic,
@@ -556,6 +560,8 @@ impl Gpu {
                 self.structures_version = f.sim.version;
                 let decals = structures::build_decals(world, f.sim);
                 self.decals.upload(&self.device, &self.queue, &decals);
+                let solids = structures::build_solids(world, f.sim);
+                self.solids.upload(&self.device, &self.queue, &solids);
             }
             let mut ghost = structures::build_overlay(world, &f.overlay);
             if let Some(g) = &f.ghost {
@@ -672,6 +678,7 @@ impl Gpu {
                     pass.draw_indexed(0..c.index_count, 0, 0..1);
                 }
                 self.dynamic.draw(&mut pass);
+                self.solids.draw(&mut pass);
                 pass.set_pipeline(&self.decal_pipeline);
                 self.decals.draw(&mut pass);
                 // Water last: it blends over the opaque terrain.

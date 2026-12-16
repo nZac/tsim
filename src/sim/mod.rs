@@ -9,13 +9,17 @@ pub mod clock;
 pub mod command;
 pub mod company;
 pub mod economy;
+pub mod rng;
 pub mod roads;
+pub mod towns;
 
 pub use calendar::Date;
 use company::{Category, Company, CompanyId};
-use roads::Roads;
+use rng::Rng;
+use roads::{Roads, Tile};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
+use towns::{House, Town};
 
 use crate::world::World;
 
@@ -38,6 +42,12 @@ pub struct Sim {
     /// The player first, then rivals.
     pub companies: Vec<Company>,
     pub roads: Roads,
+    pub towns: Vec<Town>,
+    pub houses: Vec<House>,
+    /// Per tile: index + 1 into `houses`, or 0. Rebuilt on load.
+    #[serde(skip)]
+    house_grid: Vec<u32>,
+    rng: Rng,
     /// Changes whenever anything that is drawn as a structure (roads, buildings,
     /// stops) changes. Not saved: every state gets a fresh number.
     #[serde(skip, default = "next_version")]
@@ -50,13 +60,29 @@ impl Sim {
         let companies = (0..=rivals)
             .map(|i| Company::new(i as CompanyId, i > 0))
             .collect();
-        Self {
+        let mut sim = Self {
             tick: 0,
             size: world.size,
             companies,
             roads: Roads::new(world.size),
+            towns: Vec::new(),
+            houses: Vec::new(),
+            house_grid: vec![0; (world.size * world.size) as usize],
+            rng: Rng::new(world.seed),
             version: next_version(),
-        }
+        };
+        sim.generate_towns(world);
+        sim
+    }
+
+    /// Restores what is not saved; call after deserializing.
+    pub fn after_load(&mut self) {
+        self.rebuild_house_grid();
+        self.recount_population();
+    }
+
+    fn idx(&self, t: Tile) -> usize {
+        (t.1 * self.size + t.0) as usize
     }
 
     /// Marks the structures as changed.

@@ -111,7 +111,15 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
     camera.clamp_to(world.size);
     // Saves before version 5 hold no simulation: start a fresh one.
     let sim = match get("sim") {
-        Ok(json) => serde_json::from_str(json).map_err(|e| format!("bad sim state: {e}"))?,
+        Ok(json) => {
+            let mut sim: Sim =
+                serde_json::from_str(json).map_err(|e| format!("bad sim state: {e}"))?;
+            if sim.size != world.size {
+                return Err("sim state does not match the world".into());
+            }
+            sim.after_load();
+            sim
+        }
         Err(_) => Sim::new(&world, 0),
     };
     Ok(SaveData { world, camera, sim })

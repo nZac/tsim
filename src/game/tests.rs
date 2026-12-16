@@ -352,3 +352,23 @@ fn bulldozer_removes_own_road_and_right_click_cancels() {
     assert!(s.sim.roads.has((2, 2)) && !s.sim.roads.has((4, 2)) && s.sim.roads.has((6, 2)));
     assert!(!s.popups.is_empty(), "the cost floats up");
 }
+
+#[test]
+fn inspect_click_selects_a_town_and_esc_closes_it() {
+    let mut g = flat_game();
+    g.set_view(1280.0, 720.0);
+    let centre = play(&mut g).sim.towns[0].center;
+    g.mouse_move(640.0, 400.0);
+    play(&mut g).hover = Some(centre);
+    g.mouse_button(true);
+    g.mouse_button(false);
+    assert_eq!(play(&mut g).selected, Some(Selection::Town(0)));
+    let mut canvas = Canvas::new(1280, 720);
+    g.draw(&mut canvas);
+    tap(&mut g, Key::Escape);
+    assert_eq!(play(&mut g).selected, None);
+    assert!(
+        play(&mut g).paused.is_none(),
+        "Esc closed the panel, not the game"
+    );
+}
