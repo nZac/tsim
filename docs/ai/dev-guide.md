@@ -25,7 +25,7 @@ draws the 3D scene, then alpha-blends the canvas over it.
 |---------------|--------------------------------------------------------------------|
 | `main.rs`     | Window, event loop, fullscreen, maps winit events to `game::Key`.  |
 | `game/`       | Screens (main menu, load list, play, pause). No windowing or GPU code, so it is unit-testable. `mod.rs` state, update and `frame()`; `input.rs` keys and mouse; `layout.rs` `Layout`, colours, `panel`/`menu`; `menus.rs` the full-screen menus (drawing and keys); `hud.rs` top bar, toolbar, cursor tip, corner buttons; `labels.rs` labels over the world and money popups; `panels/` the panel registry (`PANELS`) plus finance (books, cash, price level), debug and help; `tests.rs`. |
-| `render/camera.rs` | Orbit camera: ground target, yaw, pitch, zoom; view-projection; `basis` (the view's forward/right/up, for rays and the sky). |
+| `render/camera.rs` | Orbit camera: ground target, yaw, pitch, zoom (a distance in metres, the same at any grid); view-projection; `basis` (the view's forward/right/up, for rays and the sky). |
 | `render/math.rs` | Tiny Mat4/Vec3 helpers (perspective, orthographic, look_at, mul, frustum culling). |
 | `render/look.rs` | The scene's look in one place: sun, ambient, exposure, sky, fog and shadow-map constants; builds the shaders' `Globals` uniform and the sun's shadow-map matrix. |
 | `world.rs`    | World model and terrain generation: a `Terrain` of `Generated` (seeded fractal noise, exact water share via a sea-level quantile) or `Flat` (level ground, no water). |
@@ -52,17 +52,27 @@ draws the 3D scene, then alpha-blends the canvas over it.
 `distance = BASE / zoom` at a given yaw and pitch. `Q`/`E` change a target yaw
 in quarter turns and `Camera::update` eases toward it; `R`/`F` change pitch.
 
-**Seeded worlds.** A generated world is a pure function of `(seed, size_step, water_step)`; a flat world needs only `size_step`. Saves record which with `terrain=` (version 4; older saves load as generated).
-Heights live on tile corners, come from six octaves of value noise, and are
-stretched to a fixed 0..20 range. The sea level is the height quantile that
+**Seeded worlds.** A generated world is a pure function of `(seed, size_step, water_step, scale)`; a flat world needs only `size_step` and `scale`. Saves record which with `terrain=` (version 4; older saves load as generated) and `grid=`.
+`world::SIZES` are metres a side (S 768 m to 2XL 12 288 m); `tiles_per_side`
+turns a step into tiles at a scale. New worlds use `Scale::NEW` (6 m tiles,
+`World::generate_with_id`/`flat`); `generate_at`/`flat_at` take any scale,
+and `Scale::LEGACY` (12 m) regenerates old saves bit for bit (a test pins it).
+Heights live on tile corners, come from six octaves of value noise sampled in
+metres (wavelength 1536 m), and are stretched to 0..240 m (`World::relief()`
+in tiles), so the same seed is the same landscape at either scale. The sea level is the height quantile that
 gives the requested water share, so 30% water means 30%. The noise is
 hand-written (a hash plus smooth interpolation) rather than a crate so that a
 seed keeps producing the same world across dependency updates. Saves store only
 the three parameters and regenerate the terrain on load.
 
 **Chunks and culling.** The world is cut into 32x32-tile chunks, each with its
-own buffers and bounding box. Each frame the six frustum planes are extracted
-from the view-projection matrix and chunks outside them are skipped. Water is a
+own buffers and bounding box, built on all cores (`mesh::build_chunks`). Each
+frame the six frustum planes are extracted from the view-projection matrix and
+chunks outside them, or past the fog (`look::fog_end`), are skipped. Far
+chunks draw at a coarser level of detail (`mesh::LOD_STRIDES`, chosen by
+`lod_for` from the distance; shared index buffers from `lod_indices`), with
+skirts hanging from each chunk's edges to hide cracks between levels; walls
+follow the full-detail surface in each chunk's own index buffer. Water is a
 flat quad per chunk that has any terrain below sea level, drawn after the
 terrain with blending on and depth writes off so the seabed shows through.
 
@@ -129,8 +139,10 @@ subsystem (`roads.rs`, `stations.rs`, `towns.rs`, `vehicles.rs`,
 agent protocol: keep it stable.
 
 **Units: metres and real speeds (decision D5).** `World::scale()` and
-`Sim::scale` say how many metres a tile is (`Scale::LEGACY` is 12 m, every
-world so far; saved as `grid=`). Distances that matter are in metres and
+`Sim::scale` say how many metres a tile is (`Scale::NEW`, 6 m, for new
+worlds; `Scale::LEGACY`, 12 m, for saves made before it; saved as `grid=`).
+Sizes the sim places by area or distance (industry counts, footprints via
+`IndustryKind::size_at` and `Industry::side`, spacing) are in metres too. Distances that matter are in metres and
 converted once: catchment (`economy::CATCHMENT_M`, `Sim::catchment_reach`),
 fares and freight (`Sim::distance_m`, integer metres, Manhattan between
 stops), lane offset, rivals' link range. Vehicle speeds are real km/h in
@@ -354,13 +366,19 @@ changes with it).
   heading, ground height, company colour and `p.m(metres)` / `p.ahead(metres)`.
 - **Units in models**: render units are tiles. Author real objects
   (buildings, vehicles, heights) in metres through `units::m(world.scale(),
-  ..)` (or `Pose::m`); keep per-tile pieces (road widths, plot insets,
-  placement on a tile, decal lifts) as tile fractions so they shrink with the
-  tile. Camera and look distances (`camera.rs`, `look.rs`) are in tiles.
+  ..)` (or `Pose::m`). Things that must fit a tile are metres clamped to it:
+  a road (`road::half_widths`) is 7 m with pavements on the 12 m grid and,
+  on the 6 m grid, a 5.5 m carriageway (two 2.75 m lanes) between 0.25 m
+  kerbs at the tile's edges; stops stand just off the asphalt, reaching up
+  to 0.6 m into the plot beside. Industry models are laid out in legacy
+  tiles and stretched over their footprint. The camera's zoom is metres
+  (`BASE_DISTANCE_M / zoom`, `Camera::distance_m`; `distance()` is tiles);
+  look distances (`look.rs`) and the water shader (`Globals::time.y` is
+  metres per tile) are metres.
 - **Previews**: tile tints go in `Frame::overlay`; other translucent
   geometry in `Frame::ghost`. Terrain geometry is in `render/mesh.rs`; UI goes
   through the `Canvas` primitives.
-- **A new world setting**: add it to `World::generate_with_id`, the new-world
+- **A new world setting**: add it to `World::generate_at`, the new-world
   screen in `game/`, and `save.rs` (bump `VERSION`, keep old saves loading).
 
 ## CI and releases
