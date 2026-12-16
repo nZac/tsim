@@ -301,7 +301,8 @@ mod tests {
     use crate::sim::economy::{RAIL_PER_KM, START_MONEY};
 
     /// Track along one legacy 12 m tile, at base prices.
-    const PER_TILE: Money = RAIL_PER_KM * 12 / 1000;
+    /// One straight link on the 6 m grid of new worlds.
+    const PER_TILE: Money = RAIL_PER_KM * 6 / 1000;
     use crate::sim::grid::l_path;
 
     fn flat() -> (World, Sim) {
@@ -337,7 +338,7 @@ mod tests {
         let path = east(a, 5);
         let cmd = build(&path);
         let cost = s.quote(&w, PLAYER, &cmd).unwrap();
-        // Four links of 12 m on flat ground.
+        // Four links of 6 m on flat ground.
         assert_eq!(cost, 4 * PER_TILE);
         assert_eq!(s.apply(&w, PLAYER, &cmd), Ok(cost));
         assert_eq!(s.company(PLAYER).money, START_MONEY - cost);
