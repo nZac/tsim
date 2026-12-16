@@ -4,7 +4,7 @@
 
 use super::Sim;
 use super::company::Category;
-use super::economy::{CATCHMENT, Money, freight_pay};
+use super::economy::{Money, freight_pay};
 use super::industry::{Cargo, IndustryKind};
 use super::roads::Tile;
 use super::stations::{StationId, StationKind};
@@ -20,14 +20,14 @@ impl Sim {
     pub fn accepts_cargo(&self, t: Tile, c: Cargo) -> bool {
         self.industries
             .iter()
-            .any(|i| i.kind.accepts().contains(&c) && i.near(t, CATCHMENT))
+            .any(|i| i.kind.accepts().contains(&c) && i.near(t, self.catchment_reach()))
     }
 
     /// Whether an industry near tile `t` makes this cargo.
     pub fn supplies_cargo(&self, t: Tile, c: Cargo) -> bool {
         self.industries
             .iter()
-            .any(|i| i.kind.produces() == Some(c) && i.near(t, CATCHMENT))
+            .any(|i| i.kind.produces() == Some(c) && i.near(t, self.catchment_reach()))
     }
 
     /// Cargo a truck on these stops could carry: made near one stop and taken
@@ -53,7 +53,7 @@ impl Sim {
 
     /// A name for a truck stop: the industry it serves, if any, else its town.
     pub(super) fn truck_stop_name(&self, t: Tile) -> String {
-        let base = match self.industries.iter().find(|i| i.near(t, CATCHMENT)) {
+        let base = match self.industries.iter().find(|i| i.near(t, self.catchment_reach())) {
             Some(i) => format!("{} YARD", i.name),
             None => match self.nearest_town(t) {
                 Some((id, _)) => format!("{} FREIGHT", self.towns[id as usize].name),
@@ -84,7 +84,7 @@ impl Sim {
             .filter(|(_, s)| {
                 s.kind == StationKind::Truck
                     && served.contains(&s.id)
-                    && self.industries[i].near(s.tile, CATCHMENT)
+                    && self.industries[i].near(s.tile, self.catchment_reach())
             })
             .map(|(k, s)| (k, s.rating as u32))
             .collect();
@@ -129,7 +129,7 @@ impl Sim {
             .industries
             .iter()
             .enumerate()
-            .filter(|(_, i)| i.kind.accepts().contains(&c) && i.near(t, CATCHMENT))
+            .filter(|(_, i)| i.kind.accepts().contains(&c) && i.near(t, self.catchment_reach()))
             .min_by(|a, b| d2(a.1.center()).total_cmp(&d2(b.1.center())))
             .map(|(k, _)| k)
         else {
@@ -166,15 +166,17 @@ impl Sim {
         let mut income: Money = 0;
         let mut delivered = 0;
         if self.accepts_cargo(here, c) {
-            let tiles: HashMap<StationId, Tile> =
-                self.stations.iter().map(|s| (s.id, s.tile)).collect();
+            let metres: HashMap<StationId, u32> = self
+                .stations
+                .iter()
+                .map(|s| (s.id, self.distance_m(s.tile, here)))
+                .collect();
             let v = &mut self.vehicles[i];
             v.cargo.retain(|l| {
                 if l.from == sid {
                     return true;
                 }
-                let from = tiles.get(&l.from).copied().unwrap_or(here);
-                let dist = from.0.abs_diff(here.0) + from.1.abs_diff(here.1);
+                let dist = metres.get(&l.from).copied().unwrap_or(0);
                 income += freight_pay(c, dist, today - l.day) * l.count as Money;
                 delivered += l.count;
                 false

@@ -4,7 +4,6 @@
 
 use super::Sim;
 use super::company::CompanyId;
-use super::economy::CATCHMENT;
 use super::industry::Cargo;
 use super::roads::{Dir, Tile};
 use super::towns::TownId;
@@ -108,8 +107,9 @@ impl Sim {
     pub fn catchment(&self, t: Tile) -> impl Iterator<Item = Tile> + use<> {
         let size = self.size as i64;
         let (cx, cz) = (t.0 as i64, t.1 as i64);
-        (-CATCHMENT..=CATCHMENT).flat_map(move |dz| {
-            (-CATCHMENT..=CATCHMENT).filter_map(move |dx| {
+        let r = self.catchment_reach();
+        (-r..=r).flat_map(move |dz| {
+            (-r..=r).filter_map(move |dx| {
                 let (x, z) = (cx + dx, cz + dz);
                 (x >= 0 && z >= 0 && x < size && z < size).then_some((x as u32, z as u32))
             })
@@ -172,11 +172,12 @@ impl Sim {
             .iter()
             .map(|c| super::economy::ridership(c.opinion))
             .collect();
+        let reach = self.catchment_reach();
         for h in &self.houses {
             covering.clear();
             for (i, s) in self.stations.iter().enumerate() {
-                let near = (s.tile.0 as i64 - h.tile.0 as i64).abs() <= CATCHMENT
-                    && (s.tile.1 as i64 - h.tile.1 as i64).abs() <= CATCHMENT;
+                let near = (s.tile.0 as i64 - h.tile.0 as i64).abs() <= reach
+                    && (s.tile.1 as i64 - h.tile.1 as i64).abs() <= reach;
                 if near && served.contains(&s.id) && s.kind == StationKind::Bus {
                     covering.push((i, s.rating as f32 / 100.0));
                 }

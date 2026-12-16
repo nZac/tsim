@@ -2,7 +2,7 @@
 
 use crate::render::camera::Camera;
 use crate::sim::Sim;
-use crate::world::{Terrain, World};
+use crate::world::{Scale, Terrain, World};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -41,7 +41,7 @@ pub fn dir() -> PathBuf {
 pub fn encode(data: &SaveData) -> String {
     let sim = serde_json::to_string(&data.sim).expect("sim state serializes");
     format!(
-        "version={VERSION}\nid={}\nseed={}\nsize_step={}\nwater_step={}\nterrain={}\ncam_x={}\ncam_y={}\nzoom={}\nrot={}\npitch={}\nsim={sim}\n",
+        "version={VERSION}\nid={}\nseed={}\nsize_step={}\nwater_step={}\nterrain={}\ngrid={}\ncam_x={}\ncam_y={}\nzoom={}\nrot={}\npitch={}\nsim={sim}\n",
         data.world.id,
         data.world.seed,
         data.world.size_step,
@@ -50,6 +50,7 @@ pub fn encode(data: &SaveData) -> String {
             Terrain::Generated => "generated",
             Terrain::Flat => "flat",
         },
+        data.world.scale().metres_per_tile,
         data.camera.x,
         data.camera.y,
         data.camera.zoom,
@@ -86,12 +87,24 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
     }
     let id = parse("id", get("id")?)?;
     let seed = parse("seed", get("seed")?)?;
+    // Metres per tile. Saves without it were made on the legacy grid.
+    let scale = match get("grid") {
+        Ok(v) => {
+            let metres_per_tile: f32 = parse("grid", v)?;
+            if !(metres_per_tile.is_finite() && metres_per_tile > 0.0) {
+                return Err("bad value for 'grid'".into());
+            }
+            Scale { metres_per_tile }
+        }
+        Err(_) => Scale::LEGACY,
+    };
     // Saves before version 4 have no terrain line and are always generated.
     let world = match get("terrain") {
         Ok("flat") => World::flat(id, seed, size_step),
         Ok("generated") | Err(_) => World::generate_with_id(id, seed, size_step, water_step),
         Ok(_) => return Err("bad value for 'terrain'".into()),
-    };
+    }
+    .with_scale(scale);
     let mut camera = Camera::centered(world.size);
     camera.x = parse("cam_x", get("cam_x")?)?;
     camera.y = parse("cam_y", get("cam_y")?)?;
@@ -114,7 +127,7 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
         Ok(json) => {
             let mut sim: Sim =
                 serde_json::from_str(json).map_err(|e| format!("bad sim state: {e}"))?;
-            if sim.size != world.size {
+            if sim.size != world.size || sim.scale != world.scale() {
                 return Err("sim state does not match the world".into());
             }
             sim.after_load();
@@ -239,6 +252,28 @@ mod tests {
         let old = decode(old).unwrap();
         assert_eq!(old.world.terrain, Terrain::Generated);
         assert_eq!(old.sim.companies.len(), 1, "old saves get a fresh company");
+    }
+
+    #[test]
+    fn the_grid_key_round_trips_and_defaults_to_legacy() {
+        let fine = Scale { metres_per_tile: 6.0 };
+        let world = World::flat(5, 9, 0).with_scale(fine);
+        let sim = Sim::new(&world, 0);
+        let text = encode(&SaveData {
+            camera: Camera::centered(world.size),
+            world,
+            sim,
+        });
+        assert!(text.contains("\ngrid=6\n"));
+        let back = decode(&text).unwrap();
+        assert_eq!(back.world.scale(), fine);
+        assert_eq!(back.sim.scale, fine);
+        let old = text.replace("grid=6\n", "");
+        assert!(decode(&old).is_err(), "a fine sim on a legacy world");
+        let v3 =
+            "version=3\nid=7\nseed=9\nsize_step=0\nwater_step=1\ncam_x=1\ncam_y=2\nzoom=1\nrot=0\n";
+        assert_eq!(decode(v3).unwrap().world.scale(), Scale::LEGACY);
+        assert!(decode(&text.replace("grid=6", "grid=0")).is_err());
     }
 
     #[test]

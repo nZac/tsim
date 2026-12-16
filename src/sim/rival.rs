@@ -21,8 +21,10 @@ const RESERVE: Money = 120_000;
 /// Waiting passengers at a stop that call for another bus.
 const CROWDED: u32 = 70;
 const MAX_BUSES_PER_ROUTE: usize = 5;
-/// Towns further apart than this (tiles) are not linked.
-const MAX_LINK: u32 = 70;
+/// Towns closer than this, or further apart, are not linked (12 and 70
+/// legacy tiles, Manhattan).
+const MIN_LINK_M: u32 = 144;
+const MAX_LINK_M: u32 = 840;
 
 impl Sim {
     /// Gives each built-in rival its turn when due.
@@ -104,17 +106,18 @@ impl Sim {
                 if a.id >= b.id {
                     continue;
                 }
-                let d = a.center.0.abs_diff(b.center.0) + a.center.1.abs_diff(b.center.1);
-                if !(12..=MAX_LINK).contains(&d) {
+                let metres = self.distance_m(a.center, b.center);
+                if !(MIN_LINK_M..=MAX_LINK_M).contains(&metres) {
                     continue;
                 }
+                let d = self.scale.tiles(metres as f32);
                 let weight =
                     |t: TownId, pop: u32| pop as f32 * if served.contains(&t) { 0.3 } else { 1.0 };
                 let people = weight(a.id, a.population).min(weight(b.id, b.population));
                 if self.company(me).tried.contains(&(a.id, b.id)) {
                     continue;
                 }
-                pairs.push((people / (d as f32 + 20.0), a.id, b.id));
+                pairs.push((people / (d + 20.0), a.id, b.id));
             }
         }
         pairs.sort_by(|x, y| y.0.total_cmp(&x.0));
@@ -200,8 +203,9 @@ impl Sim {
                     continue;
                 }
                 // Keep away from rivals' stops (and its own) so they don't share people.
+                let apart = self.catchment_reach() as u32 * 2;
                 let crowded = self.stations.iter().any(|s| {
-                    s.tile.0.abs_diff(tile.0) + s.tile.1.abs_diff(tile.1) < CATCHMENT as u32 * 2
+                    s.tile.0.abs_diff(tile.0) + s.tile.1.abs_diff(tile.1) < apart
                 });
                 let mut people = self.catchment_population(tile);
                 if crowded {

@@ -7,13 +7,15 @@ use super::economy::*;
 use super::industry::Cargo;
 use super::roads::Tile;
 use super::stations::{StationId, StationKind};
+use crate::world::{Scale, TIME_SCALE};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub type VehicleId = u32;
 
-/// How far right of the road's centre line buses drive, in tiles.
-pub const LANE_OFFSET: f32 = 0.14;
+/// How far right of the road's centre line vehicles drive: the middle of a
+/// 3.5 m lane (0.14 legacy tiles).
+pub const LANE_OFFSET_M: f32 = 1.68;
 
 /// What sort of vehicle something is. Buses carry passengers; trucks carry
 /// one cargo.
@@ -41,12 +43,20 @@ pub struct VehicleSpec {
     pub running: Money,
     /// Passengers or tonnes it holds.
     pub capacity: u32,
-    /// Tiles it drives per tick (one hour).
-    pub speed: f32,
+    /// Real top speed in km/h; see `tiles_per_tick`.
+    pub speed_kmh: f32,
     /// Ticks it stands at a stop to unload and load.
     pub dwell: u32,
     /// The kind of stop it calls at.
     pub stop: StationKind,
+}
+
+impl VehicleSpec {
+    /// Tiles it drives per tick (one game hour) on a grid of `scale`: its real
+    /// speed slowed by `TIME_SCALE`.
+    pub fn tiles_per_tick(&self, scale: Scale) -> f32 {
+        scale.tiles(self.speed_kmh * 1000.0 / TIME_SCALE)
+    }
 }
 
 #[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
@@ -56,7 +66,7 @@ const BUS: VehicleSpec = VehicleSpec {
     price: BUS_PRICE,
     running: BUS_RUNNING,
     capacity: BUS_CAPACITY,
-    speed: BUS_SPEED,
+    speed_kmh: BUS_SPEED_KMH,
     dwell: BUS_DWELL,
     stop: StationKind::Bus,
 };
@@ -68,7 +78,7 @@ const TRUCK: VehicleSpec = VehicleSpec {
     price: TRUCK_PRICE,
     running: TRUCK_RUNNING,
     capacity: TRUCK_CAPACITY,
-    speed: BUS_SPEED,
+    speed_kmh: BUS_SPEED_KMH,
     dwell: BUS_DWELL,
     stop: StationKind::Truck,
 };
@@ -198,9 +208,10 @@ pub fn find_path(sim: &Sim, from: Tile, to: Tile) -> Option<Vec<Tile>> {
     super::path::astar(&RoadGraph(&sim.roads), from, to, cap)
 }
 
-/// The points a bus drives through along `path`: each tile's centre, moved into
-/// the right-hand lane (mitred at corners so turns are smooth).
-pub fn lane_points(path: &[Tile]) -> Vec<[f32; 2]> {
+/// The points a bus drives through along `path`: each tile's centre, moved
+/// `offset` tiles into the right-hand lane (mitred at corners so turns are
+/// smooth).
+pub fn lane_points(path: &[Tile], offset: f32) -> Vec<[f32; 2]> {
     let dir = |a: Tile, b: Tile| [b.0 as f32 - a.0 as f32, b.1 as f32 - a.1 as f32];
     let right = |d: [f32; 2]| [-d[1], d[0]];
     let n = path.len();
@@ -228,7 +239,7 @@ pub fn lane_points(path: &[Tile]) -> Vec<[f32; 2]> {
                 let k = 1.0 / (1.0 + dot);
                 [(a[0] + b[0]) * k, (a[1] + b[1]) * k]
             };
-            [c[0] + off[0] * LANE_OFFSET, c[1] + off[1] * LANE_OFFSET]
+            [c[0] + off[0] * offset, c[1] + off[1] * offset]
         })
         .collect()
 }
@@ -365,7 +376,7 @@ impl Sim {
         let v = &mut self.vehicles[i];
         match path {
             Some(path) => {
-                v.waypoints = lane_points(&path);
+                v.waypoints = lane_points(&path, self.scale.tiles(LANE_OFFSET_M));
                 v.path = path;
                 v.state = State::Driving;
             }
@@ -378,7 +389,7 @@ impl Sim {
     }
 
     fn drive(&mut self, i: usize) {
-        let mut budget = BUS_SPEED;
+        let mut budget = self.vehicles[i].kind().spec().tiles_per_tick(self.scale);
         loop {
             let v = &self.vehicles[i];
             let Some(&wp) = v.waypoints.first() else {
@@ -434,15 +445,17 @@ impl Sim {
         let mut income = 0;
         let mut delivered = 0;
         if accepts {
-            let tiles: HashMap<StationId, Tile> =
-                self.stations.iter().map(|s| (s.id, s.tile)).collect();
+            let metres: HashMap<StationId, u32> = self
+                .stations
+                .iter()
+                .map(|s| (s.id, self.distance_m(s.tile, here)))
+                .collect();
             let v = &mut self.vehicles[i];
             v.cargo.retain(|l| {
                 if l.from == sid {
                     return true;
                 }
-                let from = tiles.get(&l.from).copied().unwrap_or(here);
-                let dist = from.0.abs_diff(here.0) + from.1.abs_diff(here.1);
+                let dist = metres.get(&l.from).copied().unwrap_or(0);
                 income += fare(dist, today - l.day) * l.count as Money;
                 delivered += l.count;
                 false
@@ -591,7 +604,7 @@ mod tests {
 
     #[test]
     fn lanes_keep_right_and_turn_smoothly() {
-        let pts = lane_points(&l_path((0, 0), (2, 2)));
+        let pts = lane_points(&l_path((0, 0), (2, 2)), 0.14);
         // Heading east along z = 0.5: the right-hand lane is south (+z).
         assert!(pts[0][1] > 0.5);
         // The corner point sits inside the turn.
@@ -734,8 +747,8 @@ mod tests {
             (BUS_PRICE, BUS_RUNNING, BUS_CAPACITY)
         );
         assert_eq!(
-            (bus.speed, bus.dwell, bus.stop),
-            (BUS_SPEED, BUS_DWELL, StationKind::Bus)
+            (bus.tiles_per_tick(Scale::LEGACY), bus.dwell, bus.stop),
+            (0.25, BUS_DWELL, StationKind::Bus)
         );
         let truck = VehicleKind::Truck.spec();
         assert_eq!((truck.name, truck.plural), ("TRUCK", "TRUCKS"));
@@ -744,8 +757,8 @@ mod tests {
             (TRUCK_PRICE, TRUCK_RUNNING, TRUCK_CAPACITY)
         );
         assert_eq!(
-            (truck.speed, truck.dwell, truck.stop),
-            (BUS_SPEED, BUS_DWELL, StationKind::Truck)
+            (truck.tiles_per_tick(Scale::LEGACY), truck.dwell, truck.stop),
+            (0.25, BUS_DWELL, StationKind::Truck)
         );
     }
 

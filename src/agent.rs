@@ -355,11 +355,12 @@ pub fn observe(sim: &Sim, me: CompanyId) -> Value {
         "my_routes": routes,
         "my_vehicles": vehicles,
         "latest_news_id": sim.news.last().map_or(0, |n| n.id),
-        "prices": prices(),
+        "prices": prices(sim),
     })
 }
 
-fn prices() -> Value {
+fn prices(sim: &Sim) -> Value {
+    let tile_m = |tiles: u32| sim.scale.metres(tiles as f32).round() as u32;
     json!({
         "road_tile": ROAD_TILE,
         "road_slope_extra_per_unit": ROAD_SLOPE,
@@ -367,26 +368,33 @@ fn prices() -> Value {
         "road_upkeep_per_tile_year": ROAD_UPKEEP,
         "stop": STATION,
         "stop_upkeep_year": STATION_UPKEEP,
-        "stop_catchment_radius": CATCHMENT,
+        "stop_catchment_radius": sim.catchment_reach(),
         "bus": BUS_PRICE,
         "bus_resale_pct": BUS_RESALE_PCT,
         "bus_running_year": BUS_RUNNING,
         "bus_capacity": BUS_CAPACITY,
-        "bus_tiles_per_day": BUS_SPEED * TICKS_PER_DAY as f32,
+        "bus_tiles_per_day": crate::sim::vehicles::VehicleKind::Bus
+            .spec()
+            .tiles_per_tick(sim.scale)
+            * TICKS_PER_DAY as f32,
         "truck_stop": TRUCK_STOP,
         "truck": TRUCK_PRICE,
         "truck_running_year": TRUCK_RUNNING,
         "truck_capacity_tonnes": TRUCK_CAPACITY,
         "freight_cents_per_tonne_base_and_per_tile": crate::sim::industry::Cargo::ALL
             .iter()
-            .map(|&c| (c.name().to_lowercase(), freight_rates(c)))
+            .map(|&c| {
+                let (base, per_km) = freight_rates(c);
+                let per_tile = (per_km as f32 * sim.scale.metres_per_tile / 1000.0).round() as i64;
+                (c.name().to_lowercase(), (base, per_tile))
+            })
             .collect::<std::collections::BTreeMap<_, _>>(),
         "demolish_house_base": HOUSE_DEMOLISH,
         "demolish_house_per_resident": HOUSE_DEMOLISH_PER_RESIDENT,
         "opinion_lost_per_house": format!("{OPINION_PER_HOUSE} + 1 per {OPINION_RESIDENTS_PER_POINT} residents"),
         "opinion_low": OPINION_LOW,
-        "fare_example_10_tiles": fare(10, 1),
-        "fare_example_30_tiles": fare(30, 3),
+        "fare_example_10_tiles": fare(tile_m(10), 1),
+        "fare_example_30_tiles": fare(tile_m(30), 3),
     })
 }
 

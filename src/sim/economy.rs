@@ -26,8 +26,9 @@ pub const STATION: Money = 5_000;
 pub const STATION_REMOVE: Money = 1_000;
 /// Yearly upkeep per bus stop, charged monthly.
 pub const STATION_UPKEEP: Money = 600;
-/// Tiles a stop reaches in each direction for passengers (a 7x7 square).
-pub const CATCHMENT: i64 = 3;
+/// How far a stop reaches in each direction for passengers and cargo (a
+/// square): 3 legacy tiles, a 7x7 square. See `Sim::catchment_reach`.
+pub const CATCHMENT_M: f32 = 36.0;
 
 /// Knocking down a house: a base plus this much per resident.
 pub const HOUSE_DEMOLISH: Money = 2_000;
@@ -71,8 +72,8 @@ pub const BUS_RESALE_PCT: Money = 60;
 /// Yearly running cost of a bus, charged daily.
 pub const BUS_RUNNING: Money = 8_000;
 pub const BUS_CAPACITY: u32 = 30;
-/// Tiles a bus drives per tick (one hour).
-pub const BUS_SPEED: f32 = 0.25;
+/// A bus's real top speed; it drives `km/h / TIME_SCALE` per game hour.
+pub const BUS_SPEED_KMH: f32 = 48.0;
 /// Ticks a bus stands at a stop to unload and load.
 pub const BUS_DWELL: u32 = 6;
 
@@ -86,43 +87,48 @@ pub const TRUCK_RUNNING: Money = 10_000;
 /// Tonnes a truck carries.
 pub const TRUCK_CAPACITY: u32 = 20;
 
-/// What a tonne of cargo pays on delivery: a base plus a rate per tile, in cents.
+/// What a tonne of cargo pays on delivery: a base plus a rate per kilometre,
+/// in cents. (The old per-tile rates times 1000 / 12 m.)
 pub fn freight_rates(c: crate::sim::industry::Cargo) -> (i64, i64) {
     use crate::sim::industry::Cargo;
     match c {
-        Cargo::Food => (400, 120),
-        Cargo::Ore => (300, 100),
-        Cargo::Steel => (500, 150),
-        Cargo::Goods => (600, 180),
+        Cargo::Food => (400, 10_000),
+        Cargo::Ore => (300, 8_333),
+        Cargo::Steel => (500, 12_500),
+        Cargo::Goods => (600, 15_000),
     }
 }
 
-/// What a tonne of `c` pays for a trip of `tiles` that took `days` days (the
+/// What a tonne of `c` pays for a trip of `metres` that took `days` days (the
 /// same allowance for lateness as passengers).
-pub fn freight_pay(c: crate::sim::industry::Cargo, tiles: u32, days: u64) -> Money {
-    let (base, per_tile) = freight_rates(c);
-    let full = base + per_tile * tiles as i64;
-    let allowed = FARE_GRACE_DAYS + tiles as u64 / FARE_TILES_PER_DAY;
-    let late = days.saturating_sub(allowed) as i64;
-    let pct = (100 - late * FARE_LATE_PCT_PER_DAY).max(FARE_MIN_PCT);
-    full * pct / 100 / 100
+pub fn freight_pay(c: crate::sim::industry::Cargo, metres: u32, days: u64) -> Money {
+    let (base, per_km) = freight_rates(c);
+    pay(base, per_km, metres, days)
 }
 
-/// Fare paid per passenger on delivery: a base plus a rate per tile, in cents.
+/// Fare paid per passenger on delivery: a base plus a rate per kilometre, in
+/// cents (50 cents a legacy 12 m tile).
 pub const FARE_BASE_CENTS: i64 = 200;
-pub const FARE_PER_TILE_CENTS: i64 = 50;
-/// A trip may take this many days plus one day per this many tiles before the fare falls.
+pub const FARE_PER_KM_CENTS: i64 = 4_167;
+/// A trip may take this many days plus one day per this many metres before
+/// the fare falls (6 legacy tiles).
 pub const FARE_GRACE_DAYS: u64 = 2;
-pub const FARE_TILES_PER_DAY: u64 = 6;
+pub const FARE_METRES_PER_DAY: u32 = 72;
 /// Percent of the fare lost per day late, down to `FARE_MIN_PCT`.
 pub const FARE_LATE_PCT_PER_DAY: i64 = 4;
 pub const FARE_MIN_PCT: i64 = 30;
 
-/// What a passenger pays for a trip of `tiles` (Manhattan distance between the
-/// stops) that took `days` days.
-pub fn fare(tiles: u32, days: u64) -> Money {
-    let full = FARE_BASE_CENTS + FARE_PER_TILE_CENTS * tiles as i64;
-    let allowed = FARE_GRACE_DAYS + tiles as u64 / FARE_TILES_PER_DAY;
+/// What a passenger pays for a trip of `metres` (Manhattan distance between
+/// the stops) that took `days` days.
+pub fn fare(metres: u32, days: u64) -> Money {
+    pay(FARE_BASE_CENTS, FARE_PER_KM_CENTS, metres, days)
+}
+
+/// Whole dollars for one passenger or tonne: `base` cents plus `per_km` cents
+/// a kilometre, less for each day over the allowance. Integer maths only.
+fn pay(base: i64, per_km: i64, metres: u32, days: u64) -> Money {
+    let full = base + (per_km * metres as i64 + 500) / 1000;
+    let allowed = FARE_GRACE_DAYS + (metres / FARE_METRES_PER_DAY) as u64;
     let late = days.saturating_sub(allowed) as i64;
     let pct = (100 - late * FARE_LATE_PCT_PER_DAY).max(FARE_MIN_PCT);
     full * pct / 100 / 100
@@ -241,9 +247,15 @@ mod tests {
 
     #[test]
     fn fares_grow_with_distance_and_fall_when_late() {
+        // 40 legacy tiles is 480 m.
         assert_eq!(fare(0, 0), 2);
-        assert_eq!(fare(40, 0), 22);
-        assert!(fare(40, 30) < fare(40, 5));
-        assert!(fare(40, 1000) >= 22 * FARE_MIN_PCT / 100);
+        assert_eq!(fare(480, 0), 22);
+        assert!(fare(480, 30) < fare(480, 5));
+        assert!(fare(480, 1000) >= 22 * FARE_MIN_PCT / 100);
+        // Per-km rates give the old per-tile cents at 12 m a tile.
+        for tiles in [1u32, 10, 40, 100] {
+            let m = tiles * 12;
+            assert_eq!((FARE_PER_KM_CENTS * m as i64 + 500) / 1000, 50 * tiles as i64);
+        }
     }
 }

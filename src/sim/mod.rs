@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use towns::{House, Town};
 use vehicles::{Vehicle, VehicleId};
 
-use crate::world::World;
+use crate::world::{Scale, World};
 
 static VERSIONS: AtomicU64 = AtomicU64::new(1);
 
@@ -71,6 +71,9 @@ pub struct Sim {
     pub tick: u64,
     /// Tiles per side (the world's size).
     pub size: u32,
+    /// How big a tile is on the ground (the world's scale).
+    #[serde(default = "Scale::legacy")]
+    pub scale: Scale,
     /// The player first, then rivals.
     pub companies: Vec<Company>,
     pub roads: Roads,
@@ -120,6 +123,7 @@ impl Sim {
         let mut sim = Self {
             tick: 0,
             size: world.size,
+            scale: world.scale(),
             companies,
             roads: Roads::new(world.size),
             towns: Vec::new(),
@@ -155,6 +159,17 @@ impl Sim {
 
     fn idx(&self, t: Tile) -> usize {
         (t.1 * self.size + t.0) as usize
+    }
+
+    /// Manhattan distance between two tiles in whole metres, for money maths.
+    pub fn distance_m(&self, a: Tile, b: Tile) -> u32 {
+        let tiles = a.0.abs_diff(b.0) + a.1.abs_diff(b.1);
+        self.scale.metres(tiles as f32).round() as u32
+    }
+
+    /// How many tiles a stop's catchment reaches in each direction.
+    pub fn catchment_reach(&self) -> i64 {
+        self.scale.tiles(economy::CATCHMENT_M).round() as i64
     }
 
     /// Marks the structures as changed.
