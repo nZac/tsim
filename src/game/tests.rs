@@ -334,7 +334,8 @@ fn road_tool_drags_and_chains_segments() {
     click_tile(&mut g, (9, 8));
     assert_eq!(play(&mut g).tools.anchor, None);
     let spent = crate::sim::economy::START_MONEY - play(&mut g).sim.company(PLAYER).money;
-    assert_eq!(spent, 8 * crate::sim::economy::ROAD_PER_KM * 12 / 1000);
+    // Eight 6 m tiles of level road.
+    assert_eq!(spent, 8 * crate::sim::economy::ROAD_PER_KM * 6 / 1000);
     // Esc puts the tool away, then opens the menu.
     tap(&mut g, Key::Escape);
     assert_eq!(play(&mut g).tools.tool, Tool::Inspect);
