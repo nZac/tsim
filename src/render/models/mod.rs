@@ -15,6 +15,7 @@ pub mod preview;
 pub mod road;
 pub mod stop;
 pub mod truck;
+pub mod vehicles;
 
 use crate::render::mesh::{Vertex, rgb};
 use crate::world::World;

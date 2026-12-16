@@ -714,10 +714,8 @@ impl Gpu {
                 ghost.append_ref(g);
             }
             self.ghost.upload(&self.device, &self.queue, &ghost);
-            match &f.dynamic {
-                Some(d) => self.dynamic.upload(&self.device, &self.queue, d),
-                None => self.dynamic.count = 0,
-            }
+            let vehicles = models::vehicles::build(world, f.sim, f.alpha, f.selected_vehicle);
+            self.dynamic.upload(&self.device, &self.queue, &vehicles);
             let (hover, outline_width) = (f.hover, f.outline_width);
             let aspect = self.config.width as f32 / self.config.height as f32;
             let time = self.started.elapsed().as_secs_f32();

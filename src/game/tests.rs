@@ -424,7 +424,10 @@ fn bus_tool_builds_a_route_and_the_inspector_acts_on_the_bus() {
     let mut canvas = Canvas::new(1280, 720);
     g.update(0.5);
     g.draw(&mut canvas);
-    assert!(g.frame().unwrap().dynamic.unwrap().vertices.len() > 8);
+    let f = g.frame().unwrap();
+    let vehicles =
+        crate::render::models::vehicles::build(f.world, f.sim, f.alpha, f.selected_vehicle);
+    assert!(vehicles.vertices.len() > 8);
 }
 
 #[test]

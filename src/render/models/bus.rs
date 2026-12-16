@@ -1,63 +1,46 @@
-//! A bus: a box in its company's colour with a band of windows and a light roof.
+//! A bus: a body in its company's colour with a band of windows and a light
+//! roof. 7.2 m long, 2.9 m wide, 2.9 m tall.
 
+use super::vehicles::Pose;
 use super::{MeshBuf, oriented_box};
-use crate::world::World;
+use crate::sim::vehicles::Vehicle;
 
-/// A bus at `pos` facing `heading`, in its company's colour.
-pub fn bus(
-    buf: &mut MeshBuf,
-    world: &World,
-    pos: [f32; 2],
-    heading: f32,
-    color: u32,
-    selected: bool,
-) {
-    let g = world.mesh_height(pos[0], pos[1]) + 0.03;
-    let (hl, hw) = (0.3, 0.12);
+pub fn model(buf: &mut MeshBuf, _v: &Vehicle, p: &Pose) {
+    let (g, color) = (p.ground, p.color);
+    let (hl, hw) = (p.m(3.6), p.m(1.44));
     // The roof is the company colour, lightened, so buses read from above.
     let ch = |shift: u32| {
         let c = (color >> shift) & 0xFF;
         c + (255 - c) * 2 / 5
     };
     let roof = (ch(16) << 16) | (ch(8) << 8) | ch(0);
-    oriented_box(buf, pos, heading, hl, hw, g + 0.03, g + 0.27, color, roof);
+    let body = (g + p.m(0.36), g + p.m(3.24));
+    oriented_box(buf, p.pos, p.heading, hl, hw, body.0, body.1, color, roof);
     // A band of windows, just proud of the body.
+    let proud = p.m(0.048);
     oriented_box(
         buf,
-        pos,
-        heading,
-        hl + 0.004,
-        hw + 0.004,
-        g + 0.16,
-        g + 0.24,
+        p.pos,
+        p.heading,
+        hl + proud,
+        hw + proud,
+        g + p.m(1.92),
+        g + p.m(2.88),
         0x26303A,
         0xE6E6E6,
     );
     // Wheels: dark blocks at the corners.
-    for l in [-0.19, 0.19] {
+    for l in [-2.28, 2.28] {
         oriented_box(
             buf,
-            [pos[0] + heading.cos() * l, pos[1] + heading.sin() * l],
-            heading,
-            0.05,
-            hw + 0.01,
+            p.ahead(l),
+            p.heading,
+            p.m(0.6),
+            hw + p.m(0.12),
             g,
-            g + 0.07,
+            g + p.m(0.84),
             0x1A1A1A,
             0x1A1A1A,
-        );
-    }
-    if selected {
-        oriented_box(
-            buf,
-            pos,
-            heading,
-            0.05,
-            0.05,
-            g + 0.4,
-            g + 0.5,
-            0xFFD24A,
-            0xFFD24A,
         );
     }
 }
