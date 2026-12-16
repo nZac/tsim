@@ -635,8 +635,8 @@ hooks in `rail/{mod,build,train,trains,signals}.rs`, `render/models/tram.rs`,
   the first at the terminus: a tram turns round on a stop tile and needs the
   tiles the other holds behind it. Run one tram per out-and-back line, or loop
   the line. There is no double track.
-- **UI.** Tool `BUILD TRAM TRACK` (`tools/tram.rs`, last in the rail menu after the monorail tool, `3 3
-  3 3 3 3 3 3`): click a road tile, then another; track goes along the shortest road
+- **UI.** Tool `BUILD TRAM TRACK` (`tools/tram.rs`, last in the rail menu after the monorail tool,
+  `3 3 3 3 3 3`): click a road tile, then another; track goes along the shortest road
   path between them (`find_path`), chaining until right-click. The preview tints
   road tiles and quotes the price from `Sim::quote`. The Timetable window shows
   `BUY TRAM` beside `BUY BUS` when the route's stops are on connected tram
