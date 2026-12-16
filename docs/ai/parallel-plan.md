@@ -23,28 +23,15 @@ into the `3d` branch, where the user does integration testing.
   `docs/human/`).
 - Commit messages end with the co-author line from the session.
 
-## Status (2026-12-15)
+## Status (2026-12-16)
 
-Wave 0 and Wave 1 (orders, economy, rail-core, cities, scale) are merged into
-`3d`. Wave 2 has not started. Open items: rebalance prices on the 6 m grid
-(rivals lose money early; the balance report shows $0.13-0.63M by 1958);
-Wave 2 questions are in `docs/ai/rail.md`.
-
-## Resuming (for a new coordinator session)
-
-1. Read this file, `docs/ai/structure-review.md` (background), `docs/ai/rail.md`
-   (track design and the Wave 2 open questions), `docs/ai/economy.md` and
-   `docs/ai/dev-guide.md`.
-2. First, one small agent: rebalance prices/fares on the 6 m grid (`economy`
-   owns `sim/economy.rs`; target the old balance report range, rivals
-   $0.5-2.2M by 1958, no bankruptcies; `cargo test --release balance_report
-   -- --ignored --nocapture`).
-3. Settle the Wave 2 open questions in `docs/ai/rail.md` with the user
-   (reversing, signal placement, platform locking, bridges/tunnels).
-4. Launch Wave 2: `rail-signals` and `rail-stations` can start together;
-   `rail-trains` needs the signal reservation API (agree it first, as Wave 0
-   did with A0); `rail-ui` last. Each agent gets the brief template below plus
-   its row; the coordinator merges one branch at a time into `3d`.
+Waves 0, 1 and 2 are merged into `3d`: orders, economy (rebalanced on the 6 m
+grid), rail-core, cities, scale, rail-signals, rail-stations, rail-trains and
+rail-ui. `cargo test` passes (234) and clippy is clean. Wave 3 (trams,
+monorail, rail rivals, balance pass) has not started. Open items: deadlock
+between trains is best effort (give stations two platforms); no depot
+building (trains appear at the route's first station); cars draw as straight
+boxes on curves; no bridges or tunnels; no signal block overlay.
 
 ## Wave 0: structure (gate; starts when current agents have merged)
 
