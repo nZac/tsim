@@ -203,6 +203,10 @@ impl Sim {
                 last_refusal = Some(Refusal::at("REMOVE THE STOP FIRST", t));
                 continue;
             }
+            if self.rail.has(t) {
+                last_refusal = Some(Refusal::at("REMOVE THE TRAM TRACK FIRST", t));
+                continue;
+            }
             match self.roads.owner(t) {
                 Some(Owner::Company(id)) if id == company => count += 1,
                 Some(Owner::Town) => last_refusal = Some(Refusal::at("TOWN ROAD", t)),
@@ -223,7 +227,9 @@ impl Sim {
 
     pub(super) fn apply_remove_road(&mut self, company: CompanyId, tiles: &[Tile]) {
         for &t in tiles {
-            if self.roads.owner(t) == Some(Owner::Company(company)) && self.station_at(t).is_none()
+            if self.roads.owner(t) == Some(Owner::Company(company))
+                && self.station_at(t).is_none()
+                && !self.rail.has(t)
             {
                 self.roads.remove(t);
             }

@@ -68,6 +68,13 @@ pub const MONO_POWER_RUNNING: Money = 24_000;
 pub const MONO_CAR_PRICE: Money = 60_000;
 pub const MONO_CAR_RUNNING: Money = 2_500;
 pub const MONO_CAR_CAPACITY: u32 = 80;
+/// Laying tram track in an existing road, per kilometre: rails, ties and
+/// paving cut into the street (a 1950 street railway ran about $60k a km).
+pub const TRAM_PER_KM: Money = 40_000;
+/// Lifting tram track from a road, per kilometre.
+pub const TRAM_REMOVE_PER_KM: Money = 4_000;
+/// Yearly upkeep of tram track, per kilometre, charged monthly.
+pub const TRAM_UPKEEP_PER_KM: Money = 800;
 
 /// Placing a block signal, a path signal, and removing either.
 pub const SIGNAL_BLOCK: Money = 1_500;
@@ -172,6 +179,18 @@ pub const WAGON_CAPACITY: u32 = 40;
 pub const LOCO_SPEED_KMH: f32 = 100.0;
 /// Ticks a train stands at a station to unload and load.
 pub const TRAIN_DWELL: u32 = 12;
+
+/// Buying a streetcar (a 1950 PCC car cost about $35,000). A tram is one
+/// car; its price is all in the vehicle, none in `CarClass::Tram`.
+pub const TRAM_PRICE: Money = 38_000;
+/// Yearly running cost of a tram, charged daily: motorman, power, upkeep.
+pub const TRAM_RUNNING: Money = 12_000;
+/// Passengers a tram holds, seated and standing.
+pub const TRAM_CAPACITY: u32 = 70;
+/// A tram's real top speed in km/h (street running).
+pub const TRAM_SPEED_KMH: f32 = 50.0;
+/// Ticks a tram stands at a stop to unload and load.
+pub const TRAM_DWELL: u32 = 8;
 
 /// How many real passenger- or tonne-kilometres one carried in the game
 /// stands for. Time is compressed by `TIME_SCALE`, so a vehicle covers a tiny
@@ -294,6 +313,13 @@ pub struct Prices {
     pub mono_power: Money,
     #[serde(skip)]
     pub mono_power_running: Money,
+    /// Tram track per kilometre: laying, removing, yearly upkeep.
+    #[serde(skip)]
+    pub tram_per_km: Money,
+    #[serde(skip)]
+    pub tram_remove_per_km: Money,
+    #[serde(skip)]
+    pub tram_upkeep_per_km: Money,
     #[serde(skip)]
     pub signal_block: Money,
     #[serde(skip)]
@@ -348,6 +374,9 @@ impl Default for Prices {
             mono_platform_remove_per_km: MONO_PLATFORM_REMOVE_PER_KM,
             mono_power: MONO_POWER_PRICE,
             mono_power_running: MONO_POWER_RUNNING,
+            tram_per_km: TRAM_PER_KM,
+            tram_remove_per_km: TRAM_REMOVE_PER_KM,
+            tram_upkeep_per_km: TRAM_UPKEEP_PER_KM,
             signal_block: SIGNAL_BLOCK,
             signal_path: SIGNAL_PATH,
             signal_remove: SIGNAL_REMOVE,
@@ -417,6 +446,11 @@ pub enum Price {
     /// A monorail's driving car, and its yearly running cost.
     MonoPower,
     MonoPowerRunning,
+    /// Laying tram track (per kilometre), removing it from one tile, and its
+    /// yearly upkeep per tile. Tram track goes in a road: no slope charge.
+    TramTrack,
+    TramRemove,
+    TramUpkeep,
     /// Placing a signal of this kind, and taking one away.
     Signal(super::rail::SignalKind),
     SignalRemove,
@@ -470,6 +504,9 @@ impl super::Sim {
             Price::MonoPlatformRemove => self.per_tile(t.mono_platform_remove_per_km),
             Price::MonoPower => t.mono_power,
             Price::MonoPowerRunning => t.mono_power_running,
+            Price::TramTrack => t.tram_per_km,
+            Price::TramRemove => self.per_tile(t.tram_remove_per_km),
+            Price::TramUpkeep => self.per_tile(t.tram_upkeep_per_km),
             Price::Signal(super::rail::SignalKind::Block) => t.signal_block,
             Price::Signal(super::rail::SignalKind::Path) => t.signal_path,
             Price::SignalRemove => t.signal_remove,
@@ -614,6 +651,12 @@ mod tests {
             (Price::MonoPower, MONO_POWER_PRICE),
             (Price::HouseDemolish, HOUSE_DEMOLISH),
             (Price::HouseDemolishPerResident, HOUSE_DEMOLISH_PER_RESIDENT),
+            (Price::TramTrack, TRAM_PER_KM),
+            (Price::TramRemove, 48),
+            (Price::TramUpkeep, 10),
+            (Price::Vehicle(VehicleKind::Tram), TRAM_PRICE),
+            (Price::Running(VehicleKind::Tram), TRAM_RUNNING),
+            (Price::Car(crate::sim::rail::train::CarClass::Tram), 0),
             (Price::RailTrack, RAIL_PER_KM),
             (Price::RailSlope, 720),
             (Price::RailRemove, 144),

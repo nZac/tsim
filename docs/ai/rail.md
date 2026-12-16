@@ -60,7 +60,7 @@ side. Stops may not stand on a crossing, and track avoids stops.
   (hook in `roads.rs`). `road_tile_cost` refuses track tiles outright, so the
   road planner (`plan_road`), rivals and towns never create crossings; only an
   explicit `BuildRoad` path across the track does.
-- Tram track (Wave 3) will share any road tile: the crossing rule is for
+- Tram track shares any road tile (see "Trams"): the crossing rule is for
   `TrackKind::Heavy` only.
 
 There are no bridges or tunnels yet; level crossings are the only way across a
@@ -92,7 +92,8 @@ valleys and contours. Wave 2's slope speed limits can read `rail::grade`.
   are free. Cost: each new link is half its centre-to-centre length on each of
   its two tiles, at `Price::RailTrack` per kilometre, plus `Price::RailSlope` times
   the tile slope for each tile getting its first track. `kind` defaults to
-  heavy; `monorail` is built (see "Monorail"); tram is still refused ("NOT AVAILABLE YET").
+  heavy; `monorail` is built (see "Monorail"); `tram` follows roads (see
+  "Trams").
 - `RemoveTrack { tiles }`: the company's own track on those tiles, at
   `Price::RailRemove` per tile. Neighbours lose the links to it; a neighbour
   left with no links loses its track.
@@ -549,10 +550,108 @@ lifted with `RemoveTrack` (the kind is read from the tile). Code:
 - **Trains** (done, see "Trains"): `VehicleKind::Train` in `Sim::vehicles`,
   a trail of `TrackNode`s plus distance along it; speed limits from
   `Dir8::turn` and `rail::grade`.
-- **Trams** (Wave 3): `TrackKind::Tram` on road tiles. Lift the "not
-  available" refusal, and in `check_links` and `road_over_track` let trams
-  follow any road links instead of the crossing rule. Monorail: elevated, so
-  it can ignore roads and buildings below.
+- **Trams** (done, see "Trams"): `TrackKind::Tram` on road tiles; the
+  rail-trains motion code runs them. Monorail (Wave 3): elevated, so it can
+  ignore roads and buildings below.
+
+## Trams (Wave 3 `trams`)
+
+Streetcars: tram track laid in roads, and trams that run on it with the
+train code. Code: `sim/rail/trains/tram.rs` (stops, connectivity, buying),
+hooks in `rail/{mod,build,train,trains,signals}.rs`, `render/models/tram.rs`,
+`game/tools/tram.rs`.
+
+### Track
+
+```json
+{"type": "build_track", "path": [[10, 4], [11, 4], [11, 5]], "kind": "tram"}
+{"type": "remove_track", "tiles": [[11, 4]]}
+```
+
+- **Rules.** Every tile of the path must already have road (`TRAM TRACK GOES
+  ON ROADS`), every link is orthogonal and runs along a road link in both
+  tiles (`TRAM TRACK FOLLOWS THE ROAD`), any road, any owner (town streets
+  too). The track on a tile is one company's and of one kind: heavy rail can't
+  take a tile with tram track (`TRAM TRACK IN THE WAY`), and a rival's track
+  on a tile (`OWNED BY`) keeps you off it. Slopes: only the link grade limit
+  (`MAX_GRADE`); the road already passed the tile slope check, so tram track
+  has no earthworks charge. Roads may be joined to a road that carries tram
+  track (`road_over_track` returns 0 for tram tiles), but the road can't be
+  lifted from under it (`REMOVE THE TRAM TRACK FIRST`); bulldozing a road
+  with track lifts the track first. No signals on tram track (`TRAMS RUN
+  WITHOUT SIGNALS`). The heavy-rail level-crossing rule is untouched.
+- **Pieces.** `TrackKind::joins`: tram track also makes a piece of two links
+  90 degrees apart (a street corner in one tile), where heavy rail needs 135.
+  `exits`, `pieces_of`, `loose_links_of` and `links_valid_for` take the tile's
+  kind. A corner is drawn as the usual quadratic piece (a tight quarter curve).
+- **Prices** (`Prices`, 1950 dollars): `Price::TramTrack` $40,000 a km (heavy
+  $120,000), `TramRemove` $4,000 a km, `TramUpkeep` $800 a km a year per track
+  tile, charged with road upkeep in `end_month`. The tram itself:
+  `Price::Vehicle(Tram)` $38,000, `Running(Tram)` $12,000 a year (a PCC car).
+- **Authority.** `BuildTrack` and `RemoveTrack` already ask the council for
+  `Permit::Build` / `Demolish` per tile, and record `Act::BuildRail`; trams
+  ride on that unchanged (a tile that already has track needs no new permit).
+- **Stops.** A tram calls at an ordinary road stop (`StationKind::Bus`) whose
+  tile has tram track. `quote_build_stop` now accepts a tram tile (heavy track
+  is still `TRACK IN THE WAY`). Passenger loading, catchment, ratings, wait-full
+  orders and fares are the bus stop's, via the shared train stop code.
+
+### Trams
+
+- `VehicleKind::Tram` (spec: 70 passengers, 50 km/h, dwell 8, calls at
+  `StationKind::Bus`), a `Vehicle` with `train: Some(..)` holding one
+  `CarKind::Tram` car (`CarClass::Tram`, priced at 0: the price is the
+  vehicle's). `Train::is_tram()`; no locomotive, length 16 m
+  (`TRAM_LEN_M`), top speed from the car. `Train::car_poses` draws one box.
+- **Commands.** `Command::BuyTram { route }` (`{"type":"buy_tram","route":[1,2]}`):
+  a route of road stops, every one with tram track, each joined to the next
+  by tram track (`Sim::tram_route`), room for the body behind each stop, a free
+  stop at the first. Refusals: `NO TRAM TRACK AT <s>`, `NO TRAM TRACK FROM <a>
+  TO <b>`, `NO ROOM FOR A TRAM AT <s>`, `NO FREE TRACK AT <s>`. `SellBus`,
+  `SetRoute` (via `train_fits_stops`: a tram only fits a tram route) and
+  `EditRoute` work as for trains. A route of bus stops on tram track fits both
+  buses and trams.
+- **Stops without platforms.** `Sim::tram_stops(id, length)` makes the
+  `PlatformStop`s the train code expects: the stop tile as the nose, facing
+  each of the four ways the track allows, and the tiles behind (walking back
+  along the track, straight on if it has it, round corners, `need` tiles).
+  `stop_trail` gives each trail node the heading it was entered with, so a stop
+  after a corner works. A tram may turn round on the spot at a stop tile
+  (`turned_train`), so a line out and back works with one tram.
+- **Motion.** Everything else is the train code: reservation by tile, `Train::
+  speed_cap`, planning over `TrainGraph`. Differences: 90 degree corners are
+  taken at `CORNER_KMH` (12) and a tram waits anywhere in the street, not only
+  before signals (`reserve_ahead`: `anywhere`), so it can clear a stop for
+  another tram.
+- **Road sharing (simplification).** Trams and road vehicles don't see each
+  other. Road vehicles drive free of reservations anyway (the road sim has no
+  collisions or queues), so a tram never blocks a bus and a bus never blocks a
+  tram; the tram only waits for other trams holding the tiles ahead. A tram
+  stands on the road centre line, buses in their lane. No traffic lights,
+  no mixed-traffic slowdown.
+- **Deadlock.** Tiles are held whole by one tram. Two trams on a loop
+  (a ring of road with tram track round it) trade stops without trouble
+  (tested), but on a line with a dead end at each end a second tram deadlocks
+  the first at the terminus: a tram turns round on a stop tile and needs the
+  tiles the other holds behind it. Run one tram per out-and-back line, or loop
+  the line. There is no double track.
+- **UI.** Tool `BUILD TRAM TRACK` (`tools/tram.rs`, last in the rail menu after the monorail tool, `3 3
+  3 3 3 3 3 3`): click a road tile, then another; track goes along the shortest road
+  path between them (`find_path`), chaining until right-click. The preview tints
+  road tiles and quotes the price from `Sim::quote`. The Timetable window shows
+  `BUY TRAM` beside `BUY BUS` when the route's stops are on connected tram
+  track (`Click::BuyTram`); the vehicle inspector shows a tram like a one-car
+  train, and `ADD ONE` buys another tram; the Assets route picker offers a tram
+  only tram routes. Drawing: `render/models/tram.rs` (a paler paving strip down
+  the roadway, two flush rails, over the road's paint) and `models::train` (a
+  cream and company-colour car with a pantograph).
+
+### Not done
+
+- No depot (trams appear at the route's first stop), no double track, no
+  traffic interaction, trams don't give way at road junctions.
+- A tram can't share a tile with heavy track at all (a level crossing of
+  tram over heavy rail is refused).
 
 ## Open questions
 

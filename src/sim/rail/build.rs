@@ -1,7 +1,7 @@
 //! Building and removing track: `Command::BuildTrack` / `RemoveTrack`, their
 //! costs and refusals, and the rule for roads crossing track.
 
-use super::{Dir8, TrackKind, crossing_diagonal, grade, joins, links_valid, step8};
+use super::{Dir8, TrackKind, crossing_diagonal, grade, links_valid_for, step8};
 use crate::sim::Sim;
 use crate::sim::command::Refusal;
 use crate::sim::company::CompanyId;
@@ -46,6 +46,15 @@ impl Sim {
                 return Err(Refusal::at(format!("{} IN THE WAY", k.kind.name()), t));
             }
             return Ok(());
+        }
+        if kind == TrackKind::Tram {
+            // Tram track goes in an existing road, stops and all: the road
+            // already passed these checks.
+            return if here.road {
+                Ok(())
+            } else {
+                Err(Refusal::at("TRAM TRACK GOES ON ROADS", t))
+            };
         }
         if world.tile_is_wet(t.0, t.1) {
             return Err(Refusal::at("WATER", t));
@@ -120,11 +129,21 @@ impl Sim {
     /// that make sense together, and on a road only a level crossing (one
     /// straight track at right angles to a straight road).
     fn check_links(&self, t: Tile, links: u8, kind: TrackKind) -> Result<(), Refusal> {
-        if !links_valid(links) {
+        if !links_valid_for(kind, links) {
             return Err(Refusal::at("TOO SHARP A TURN", t));
         }
         if self.rail_station_at(t).is_some() {
             return Err(Refusal::at("STATION IN THE WAY", t));
+        }
+        if kind == TrackKind::Tram {
+            // Trams follow the street: every link runs along a road link.
+            let along_road =
+                Dir8::in_bits(links).all(|d| dir4(d).is_some_and(|d| self.roads.connects(t, d)));
+            return if along_road {
+                Ok(())
+            } else {
+                Err(Refusal::at("TRAM TRACK FOLLOWS THE ROAD", t))
+            };
         }
         // Elevated track stands over any road; pillars are all it takes.
         if self.roads.has(t) && !kind.elevated() {
@@ -170,7 +189,7 @@ impl Sim {
         }
         for (i, w) in dirs.windows(2).enumerate() {
             // Coming in heading w[0], leaving heading w[1].
-            if !joins(w[0].opposite(), w[1]) {
+            if !kind.joins(w[0].opposite(), w[1]) {
                 return Err(Refusal::at("TOO SHARP A TURN", path[i + 1]));
             }
         }
@@ -203,6 +222,7 @@ impl Sim {
         }
         let per_km = self.price(match kind {
             TrackKind::Monorail => Price::MonoTrack,
+            TrackKind::Tram => Price::TramTrack,
             _ => Price::RailTrack,
         });
         let mut cost = 0;
@@ -212,7 +232,7 @@ impl Sim {
             // Each link is half its centre-to-centre length on this tile.
             let tiles: f32 = Dir8::in_bits(bits).map(|d| d.length() / 2.0).sum();
             cost += (self.scale.metres(tiles) * per_km as f32 / 1000.0).round() as Money;
-            if !self.rail.has(t) {
+            if !self.rail.has(t) && kind != TrackKind::Tram {
                 cost += self.slope_cost(world, kind, t);
             }
         }
@@ -255,6 +275,7 @@ impl Sim {
                         count += 1;
                         cost += self.price(match self.rail.get(t).map(|k| k.kind) {
                             Some(TrackKind::Monorail) => Price::MonoRemove,
+                            Some(TrackKind::Tram) => Price::TramRemove,
                             _ => Price::RailRemove,
                         });
                     }
@@ -274,15 +295,17 @@ impl Sim {
 
     /// A company's yearly track upkeep (all kinds).
     pub(in crate::sim) fn track_upkeep(&self, id: CompanyId) -> Money {
-        let (heavy, mono) =
-            self.rail
-                .tiles()
-                .filter(|(_, k)| k.owner == id)
-                .fold((0, 0), |(h, m), (_, k)| match k.kind {
-                    TrackKind::Monorail => (h, m + 1),
-                    _ => (h + 1, m),
-                });
-        heavy * self.price(Price::RailUpkeep) + mono * self.price(Price::MonoUpkeep)
+        let (heavy, mono, tram) = self.rail.tiles().filter(|(_, k)| k.owner == id).fold(
+            (0, 0, 0),
+            |(h, m, t), (_, k)| match k.kind {
+                TrackKind::Monorail => (h, m + 1, t),
+                TrackKind::Tram => (h, m, t + 1),
+                _ => (h + 1, m, t),
+            },
+        );
+        heavy * self.price(Price::RailUpkeep)
+            + mono * self.price(Price::MonoUpkeep)
+            + tram * self.price(Price::TramUpkeep)
     }
 
     pub(in crate::sim) fn apply_remove_track(&mut self, company: CompanyId, tiles: &[Tile]) {
@@ -303,6 +326,14 @@ impl Sim {
         i: usize,
     ) -> Result<Money, Refusal> {
         let t = path[i];
+        if self.rail.kind(t) == Some(TrackKind::Tram) {
+            // Tram track lies in the road: more road around it is no crossing.
+            return if self.roads.has(t) {
+                Ok(0)
+            } else {
+                Err(Refusal::at("TRAM TRACK IN THE WAY", t))
+            };
+        }
         if self.rail_station_at(t).is_some() {
             return Err(Refusal::at("STATION IN THE WAY", t));
         }
@@ -339,6 +370,17 @@ impl Sim {
     fn road_tile_cost_flat(&self, world: &World, t: Tile) -> Money {
         self.price(Price::RoadTile)
             + (world.tile_slope(t.0, t.1) * self.price(Price::RoadSlope) as f32).round() as Money
+    }
+}
+
+/// The road direction of an orthogonal link; `None` for a diagonal.
+fn dir4(d: Dir8) -> Option<Dir> {
+    match d {
+        Dir8::N => Some(Dir::N),
+        Dir8::E => Some(Dir::E),
+        Dir8::S => Some(Dir::S),
+        Dir8::W => Some(Dir::W),
+        _ => None,
     }
 }
 
@@ -482,7 +524,7 @@ mod tests {
             .quote(&w, PLAYER, &build(&east((a.0 + 2, a.1), 3)))
             .unwrap_err();
         assert!(r.reason.starts_with("OWNED BY"), "{r:?}");
-        // Trams and monorail come later.
+        // Tram track needs a road under it.
         let tram = Command::BuildTrack {
             path: east((a.0, a.1 + 1), 3),
             kind: TrackKind::Tram,
@@ -491,7 +533,7 @@ mod tests {
             s.quote(&w, PLAYER, &tram)
                 .unwrap_err()
                 .reason
-                .contains("NOT AVAILABLE")
+                .contains("GOES ON ROADS")
         );
     }
 

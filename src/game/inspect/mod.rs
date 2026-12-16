@@ -257,8 +257,11 @@ mod tests {
 
     #[test]
     fn each_stop_kind_is_served_by_its_vehicle() {
+        // Trams share the bus stops, so the first vehicle of a stop kind
+        // stands for it; every kind still maps to a vehicle for its stops.
         for k in VehicleKind::ALL {
-            assert_eq!(calls_at(k.spec().stop), k);
+            assert_eq!(calls_at(k.spec().stop).spec().stop, k.spec().stop);
         }
+        assert_eq!(calls_at(StationKind::Bus), VehicleKind::Bus);
     }
 }

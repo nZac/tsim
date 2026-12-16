@@ -59,9 +59,29 @@ impl TrackKind {
         }
     }
 
-    /// Whether companies can build it yet (trams: Wave 3 `trams`).
+    /// Whether companies can build it yet.
     pub fn buildable(self) -> bool {
-        matches!(self, TrackKind::Heavy | TrackKind::Monorail)
+        matches!(
+            self,
+            TrackKind::Heavy | TrackKind::Monorail | TrackKind::Tram
+        )
+    }
+
+    /// The sharpest turn two links on one tile may make and still be a piece,
+    /// in eighths of a turn between the links: 3 (a 45 degree curve) for
+    /// heavy rail; 2 (a 90 degree street corner) for trams.
+    fn min_turn(self) -> u8 {
+        match self {
+            TrackKind::Tram => 2,
+            _ => 3,
+        }
+    }
+
+    /// Whether two links on one tile make a piece a train can run along:
+    /// straight (180 degrees apart) or a gentle curve (135 degrees); for tram
+    /// track also a street corner (90 degrees).
+    pub fn joins(self, a: Dir8, b: Dir8) -> bool {
+        Dir8::turn(a, b) >= self.min_turn()
     }
 }
 
@@ -164,17 +184,16 @@ pub fn step8(t: Tile, d: Dir8, size: u32) -> Option<Tile> {
     (x >= 0 && z >= 0 && x < size as i64 && z < size as i64).then_some((x as u32, z as u32))
 }
 
-/// Whether two links on one tile make a piece a train can run along: straight
-/// (180 degrees apart) or a gentle curve (135 degrees).
-pub fn joins(a: Dir8, b: Dir8) -> bool {
-    Dir8::turn(a, b) >= 3
-}
-
 /// The pieces a set of links makes, each pair once (`a < b`).
 pub fn pieces(links: u8) -> impl Iterator<Item = (Dir8, Dir8)> {
+    pieces_of(TrackKind::Heavy, links)
+}
+
+/// `pieces` for a kind of track.
+pub fn pieces_of(kind: TrackKind, links: u8) -> impl Iterator<Item = (Dir8, Dir8)> {
     Dir8::in_bits(links).flat_map(move |a| {
         Dir8::in_bits(links)
-            .filter(move |&b| b > a && joins(a, b))
+            .filter(move |&b| b > a && kind.joins(a, b))
             .map(move |b| (a, b))
     })
 }
@@ -182,13 +201,23 @@ pub fn pieces(links: u8) -> impl Iterator<Item = (Dir8, Dir8)> {
 /// Links in a set that join no other link: track that ends at the centre.
 /// A single link is a dead end; in a bigger set it is a stub.
 pub fn loose_links(links: u8) -> impl Iterator<Item = Dir8> {
-    Dir8::in_bits(links).filter(move |&a| Dir8::in_bits(links).all(|b| !joins(a, b)))
+    loose_links_of(TrackKind::Heavy, links)
+}
+
+/// `loose_links` for a kind of track.
+pub fn loose_links_of(kind: TrackKind, links: u8) -> impl Iterator<Item = Dir8> {
+    Dir8::in_bits(links).filter(move |&a| Dir8::in_bits(links).all(|b| !kind.joins(a, b)))
 }
 
 /// A tile's links make sense: one link (a dead end), or every link joins at
 /// least one other.
 pub fn links_valid(links: u8) -> bool {
-    links.count_ones() <= 1 || loose_links(links).next().is_none()
+    links_valid_for(TrackKind::Heavy, links)
+}
+
+/// `links_valid` for a kind of track.
+pub fn links_valid_for(kind: TrackKind, links: u8) -> bool {
+    links.count_ones() <= 1 || loose_links_of(kind, links).next().is_none()
 }
 
 /// The track on one tile.
@@ -232,6 +261,11 @@ impl RailState {
         self.get(t).map(|k| k.owner)
     }
 
+    /// The kind of track on a tile, if any.
+    pub fn kind(&self, t: Tile) -> Option<TrackKind> {
+        self.get(t).map(|k| k.kind)
+    }
+
     /// Every track tile, row by row (z, then x... by tile order).
     pub fn tiles(&self) -> impl Iterator<Item = (Tile, &TrackTile)> + '_ {
         self.tracks.iter().map(|(&t, k)| (t, k))
@@ -247,7 +281,8 @@ impl RailState {
     /// link exists, so a train can start from a dead end).
     pub fn exits(&self, t: Tile, heading: Dir8) -> impl Iterator<Item = Dir8> {
         let back = heading.opposite();
-        Dir8::in_bits(self.links(t)).filter(move |&l| joins(l, back))
+        let kind = self.get(t).map_or(TrackKind::Heavy, |k| k.kind);
+        Dir8::in_bits(self.links(t)).filter(move |&l| kind.joins(l, back))
     }
 
     /// The direction of a plain straight tile (exactly two opposite links),

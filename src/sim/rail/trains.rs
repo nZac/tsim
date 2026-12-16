@@ -22,6 +22,8 @@ use crate::sim::vehicles::{Load, State, Vehicle, VehicleId, VehicleKind};
 use crate::sim::{Sim, TICKS_PER_DAY};
 use crate::world::World;
 
+mod tram;
+
 /// Extra cost, in metres, of a path that ends at a platform another train is
 /// standing at (so a free platform is preferred).
 const OCCUPIED_M: u32 = 3_000;
@@ -74,14 +76,15 @@ impl Sim {
     /// The locomotive (a monorail's driving car) of a train with these cars,
     /// new, or its yearly running cost.
     fn power_price(&self, cars: &[CarKind], running: bool) -> Money {
-        let mono = cars
-            .first()
-            .is_some_and(|c| c.track() == TrackKind::Monorail);
-        self.price(match (mono, running) {
-            (true, false) => Price::MonoPower,
-            (true, true) => Price::MonoPowerRunning,
-            (false, false) => Price::Vehicle(VehicleKind::Train),
-            (false, true) => Price::Running(VehicleKind::Train),
+        let track = cars.first().map(|c| c.track());
+        self.price(match (track, running) {
+            (Some(TrackKind::Monorail), false) => Price::MonoPower,
+            (Some(TrackKind::Monorail), true) => Price::MonoPowerRunning,
+            // A tram is its one car; its price is the vehicle's.
+            (Some(TrackKind::Tram), false) => Price::Vehicle(VehicleKind::Tram),
+            (Some(TrackKind::Tram), true) => Price::Running(VehicleKind::Tram),
+            (_, false) => Price::Vehicle(VehicleKind::Train),
+            (_, true) => Price::Running(VehicleKind::Train),
         })
     }
 
@@ -122,12 +125,19 @@ impl Sim {
     /// Platform stops of `id` for a train `length_m` long, with a tile of
     /// slack so the tail is always on the platform's track.
     fn train_stops(&self, id: StationId, length_m: f32) -> Vec<PlatformStop> {
+        if self.is_tram_stop(id) {
+            return self.tram_stops(id, length_m + self.scale.metres(1.0));
+        }
         self.platform_stops(id, length_m + self.scale.metres(1.0))
     }
 
     /// Whether a train of `length_m` running on `track` fits a platform of
-    /// `id` (a monorail only stops at monorail stations).
+    /// `id` (a monorail only stops at monorail stations; a tram at a road
+    /// stop on tram track).
     fn train_fits_at(&self, id: StationId, length_m: f32, track: TrackKind) -> bool {
+        if track == TrackKind::Tram {
+            return self.is_tram_stop(id) && !self.train_stops(id, length_m).is_empty();
+        }
         self.station_track(id) == Some(track)
             && self.train_fits(id, length_m + self.scale.metres(1.0))
     }
@@ -171,6 +181,9 @@ impl Sim {
 
     /// Whether `train` could run these stops: each has a platform for it.
     pub(in crate::sim) fn train_fits_stops(&self, stops: &[StationId], train: &Train) -> bool {
+        if train.is_tram() && self.tram_route(stops).is_err() {
+            return false;
+        }
         stops
             .iter()
             .all(|&s| self.train_fits_at(s, train.length_m(), train.track()))
@@ -271,16 +284,21 @@ impl Sim {
         line: crate::sim::routes::RouteId,
         cars: &[CarKind],
     ) -> VehicleId {
-        let spec = VehicleKind::Train.spec();
-        let route = self.route(line).expect("checked").stops.clone();
         let mut train = Train::new(cars);
+        let kind = if train.is_tram() {
+            VehicleKind::Tram
+        } else {
+            VehicleKind::Train
+        };
+        let spec = kind.spec();
+        let route = self.route(line).expect("checked").stops.clone();
         let stop = self.free_stop(route[0], train.length_m()).expect("checked");
         let id = self.next_vehicle_id;
         self.next_vehicle_id += 1;
         let number = self
             .vehicles
             .iter()
-            .filter(|v| v.owner == owner && v.kind == VehicleKind::Train)
+            .filter(|v| v.owner == owner && v.kind == kind)
             .count()
             + 1;
         train.trail = stop_trail(&stop);
@@ -305,7 +323,7 @@ impl Sim {
                     spec.name
                 }
             ),
-            kind: VehicleKind::Train,
+            kind,
             line,
             route,
             next: 0,
@@ -465,7 +483,7 @@ impl Sim {
     /// The train turned round, if it stands somewhere it may.
     fn turned_train(&self, t: &Train) -> Option<Train> {
         let at = t.trail.last()?.0;
-        let may = self.platform_at(at).is_some() || self.rail.dead_end(at);
+        let may = self.platform_at(at).is_some() || self.rail.dead_end(at) || self.tram_stop_at(at);
         if may {
             t.turned_round(self.scale)
         } else {
@@ -553,7 +571,7 @@ impl Sim {
         self.load_cars(&mut t, sid, owner);
         let v = &mut self.vehicles[i];
         v.train = Some(t);
-        v.state = State::Loading(VehicleKind::Train.spec().dwell);
+        v.state = State::Loading(v.kind.spec().dwell);
         v.profit_this_year += income;
         if income > 0 {
             self.company_mut(owner).book(Category::Income, income);
@@ -677,7 +695,20 @@ impl Sim {
 /// The trail of a train standing at a platform stop: its tiles, tail first,
 /// all heading the stop's way.
 fn stop_trail(s: &PlatformStop) -> Vec<TrackNode> {
-    s.tiles.iter().rev().map(|&t| (t, s.node.1)).collect()
+    // Each node's heading is the way it is entered from the tile behind
+    // (all the stop's own for a straight platform; a tram stop may stand
+    // after a corner). The tail has nothing behind: it takes the next one's.
+    let rev: Vec<Tile> = s.tiles.iter().rev().copied().collect();
+    (0..rev.len())
+        .map(|i| {
+            let heading = match (i.checked_sub(1), rev.get(i + 1)) {
+                (Some(p), _) => Dir8::between(rev[p], rev[i]),
+                (None, Some(&n)) => Dir8::between(rev[i], n),
+                (None, None) => None,
+            };
+            (rev[i], heading.unwrap_or(s.node.1))
+        })
+        .collect()
 }
 
 /// Reserves as much of the planned route as it can: the whole way to the
@@ -696,9 +727,12 @@ fn reserve_ahead(
     let d = t.dists(scale);
     let cur = t.front_index(scale, &d);
     let last = t.trail.len() - 1;
+    // Trains can only wait for sure at a signal; a tram has no signals and
+    // waits anywhere in the street, which lets it clear a stop for another.
+    let anywhere = t.is_tram();
     let places: Vec<usize> = (t.reserved + 1..=last)
         .rev()
-        .filter(|&m| m == last || rail.cut(t.trail[m].0, t.trail[m + 1].1))
+        .filter(|&m| m == last || anywhere || rail.cut(t.trail[m].0, t.trail[m + 1].1))
         .collect();
     for m in places {
         let path = &t.trail[cur.min(m)..=m];

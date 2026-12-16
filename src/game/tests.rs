@@ -986,3 +986,82 @@ fn monorail_tool_crosses_a_road_and_a_monorail_is_bought_in_the_timetable() {
     assert_eq!(t.cars.len(), crate::sim::rail::train::MONO_CARS);
     g.draw(&mut canvas);
 }
+
+#[test]
+fn tram_track_is_laid_along_roads_and_a_tram_bought_from_the_timetable() {
+    use crate::sim::command::Command;
+    use crate::sim::rail::TrackKind;
+    let mut g = flat_game();
+    g.set_view(1280.0, 720.0);
+    let s = play(&mut g);
+    s.sim.towns.clear();
+    s.sim.industries.clear();
+    s.sim.houses.clear();
+    s.sim.after_load();
+    s.sim.company_mut(PLAYER).money = 50_000_000;
+    let road: Vec<_> = (20..=70).map(|x| (x, 60)).collect();
+    let cmds = [
+        Command::BuildRoad { path: road },
+        Command::BuildStation { tile: (30, 60) },
+        Command::BuildStation { tile: (60, 60) },
+    ];
+    for c in cmds {
+        s.sim.apply(&s.world, PLAYER, &c).unwrap();
+    }
+    let (a, b) = (s.sim.stations[0].id, s.sim.stations[1].id);
+    // The tram tool is last in the rail menu, after the monorail's.
+    for _ in 0..6 {
+        tap(&mut g, Key::Tool(3));
+    }
+    let s = play(&mut g);
+    assert_eq!(s.tools.tool, Tool::Tram);
+    // Off the road it says why.
+    s.hover = Some((40, 50));
+    assert!(s.preview().unwrap().detail.contains("ROADS"));
+    s.hover = Some((22, 60));
+    s.tool_press();
+    s.hover = Some((68, 60));
+    let p = s.preview().unwrap();
+    assert!(p.ok && p.detail.starts_with('$'), "{p:?}");
+    assert!(s.ghost().is_some_and(|m| !m.vertices.is_empty()));
+    s.tool_release();
+    assert_eq!(s.sim.rail.kind((40, 60)), Some(TrackKind::Tram));
+    assert!(s.sim.roads.has((40, 60)), "the road stays");
+    // The timetable offers a tram for a route of stops on the track.
+    s.sim
+        .apply(
+            &s.world,
+            PLAYER,
+            &Command::CreateRoute { stops: vec![a, b] },
+        )
+        .unwrap();
+    tap(&mut g, Key::T);
+    let l = Layout::new(g.view_w, g.view_h, &g.settings);
+    let sheet = play(&mut g).sheet(&l).unwrap();
+    let (x, y) = (sheet.rect.0..sheet.rect.0 + sheet.rect.2)
+        .step_by(2)
+        .flat_map(|x| {
+            (sheet.rect.1..sheet.rect.1 + sheet.rect.3)
+                .step_by(2)
+                .map(move |y| (x, y))
+        })
+        .find(|&(x, y)| sheet.click_at(x as f32, y as f32) == Some(Click::BuyTram))
+        .expect("BUY TRAM is on the sheet");
+    g.mouse_move(x as f32, y as f32);
+    g.mouse_button(true);
+    g.mouse_button(false);
+    let s = play(&mut g);
+    let v = s.sim.vehicles.last().unwrap();
+    assert_eq!(v.kind(), crate::sim::vehicles::VehicleKind::Tram);
+    // Its inspector and "add one like it" work.
+    let id = v.id;
+    s.selected = Some(Selection::Vehicle(id));
+    let i = s.inspector().unwrap();
+    assert!(
+        i.rows.iter().any(|(l, _)| l.contains("TRAM")),
+        "{:?}",
+        i.rows
+    );
+    let mut canvas = Canvas::new(1280, 720);
+    g.draw(&mut canvas);
+}

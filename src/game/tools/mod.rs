@@ -21,6 +21,7 @@ mod rail_station;
 mod road;
 mod signal;
 mod stop;
+mod tram;
 mod truck_stop;
 
 /// Names a tool. What it does is in its `ToolDef`.
@@ -36,6 +37,7 @@ pub(super) enum Tool {
     BlockSignal,
     PathSignal,
     Monorail,
+    Tram,
     Bulldoze,
 }
 
@@ -51,6 +53,7 @@ pub(super) static TOOLS: &[ToolDef] = &[
     signal::BLOCK,
     signal::PATH,
     rail::MONORAIL,
+    tram::TOOL,
     bulldoze::TOOL,
 ];
 

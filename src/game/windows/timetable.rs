@@ -103,6 +103,7 @@ fn car_name(c: CarKind) -> String {
         CarKind::Coach => "COACH".to_string(),
         CarKind::Wagon(cargo) => format!("{} WAGON", cargo.name()),
         CarKind::Monorail => "MONORAIL CAR".to_string(),
+        CarKind::Tram => "TRAM".to_string(),
     }
 }
 
@@ -185,6 +186,7 @@ impl Session {
                 CarKind::Coach => format!("{} PASSENGERS", c.capacity()),
                 CarKind::Wagon(_) => format!("{} T", c.capacity()),
                 CarKind::Monorail => format!("{} PASSENGERS", c.capacity()),
+                CarKind::Tram => format!("{} PASSENGERS", c.capacity()),
             };
             row(
                 sheet,
@@ -227,6 +229,7 @@ impl Session {
                 CarKind::Coach => "+ COACH".to_string(),
                 CarKind::Wagon(cargo) => format!("+ {}", cargo.name()),
                 CarKind::Monorail => "+ CAR".to_string(),
+                CarKind::Tram => "+ TRAM".to_string(),
             };
             sheet.button(
                 (rx + k as i32 * (w1 + gap), adds_y, w1, l.t(16)),
@@ -512,12 +515,32 @@ impl Session {
                 if can_buy { Tone::Normal } else { Tone::Off },
             );
         } else if kind.spec().stop.gathers_passengers() {
-            sheet.button(
-                mid,
-                format!("BUY {what} {}", fmt_money(price)),
-                Click::BuyBus,
-                if can_buy { Tone::Normal } else { Tone::Off },
-            );
+            // Stops on connected tram track also take a tram.
+            let tram = sim.tram_route(&t.draft).is_ok();
+            let tone = if can_buy { Tone::Normal } else { Tone::Off };
+            if tram {
+                let half = (mid.2 - gap) / 2;
+                let tram_price = sim.price(Price::Vehicle(VehicleKind::Tram));
+                sheet.button(
+                    (mid.0, mid.1, half, mid.3),
+                    format!("BUY {what} {}", fmt_money(price)),
+                    Click::BuyBus,
+                    tone,
+                );
+                sheet.button(
+                    (mid.0 + half + gap, mid.1, half, mid.3),
+                    format!("BUY TRAM {}", fmt_money(tram_price)),
+                    Click::BuyTram,
+                    tone,
+                );
+            } else {
+                sheet.button(
+                    mid,
+                    format!("BUY {what} {}", fmt_money(price)),
+                    Click::BuyBus,
+                    tone,
+                );
+            }
         } else {
             // One button per cargo the route can carry.
             let cargoes = sim.route_cargoes(&t.draft);
@@ -663,7 +686,7 @@ fn click(s: &mut Session, c: Click) -> Option<String> {
             }
             return Some("ROUTE SAVED".into());
         }
-        Click::BuyBus | Click::BuyTruck(_) => {
+        Click::BuyBus | Click::BuyTruck(_) | Click::BuyTram => {
             let id = tt?.route?;
             // New vehicles start at the route's first stop.
             let first = s.sim.route(id).and_then(|r| r.stops.first().copied());
@@ -671,6 +694,7 @@ fn click(s: &mut Session, c: Click) -> Option<String> {
             let route = RouteSpec::Id(id);
             let cmd = match c {
                 Click::BuyTruck(cargo) => SimCommand::BuyTruck { route, cargo },
+                Click::BuyTram => SimCommand::BuyTram { route },
                 _ => SimCommand::BuyBus { route },
             };
             match s.act_player(cmd, at) {

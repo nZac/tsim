@@ -48,7 +48,7 @@ pub fn build(world: &World, sim: &Sim, alpha: f32, selected: Option<VehicleId>) 
     let scale = world.scale();
     super::signal::draw(&mut buf, world, sim);
     for v in &sim.vehicles {
-        if v.kind() == VehicleKind::Train {
+        if v.train.is_some() {
             if let Some(front) = train::draw(&mut buf, world, sim, v, alpha)
                 && selected == Some(v.id)
             {
@@ -77,7 +77,7 @@ fn model(kind: VehicleKind) -> fn(&mut MeshBuf, &Vehicle, &Pose) {
     match kind {
         VehicleKind::Bus => bus::model,
         VehicleKind::Truck => truck::model,
-        VehicleKind::Train => train::model,
+        VehicleKind::Train | VehicleKind::Tram => train::model,
     }
 }
 

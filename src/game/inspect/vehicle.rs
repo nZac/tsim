@@ -37,6 +37,7 @@ pub(super) fn rows(s: &Session, id: VehicleId) -> Option<Inspector> {
                     CarKind::Coach => ("COACH".to_string(), ""),
                     CarKind::Wagon(cargo) => (format!("{} WAGON", cargo.name()), " T"),
                     CarKind::Monorail => ("MONORAIL CAR".to_string(), ""),
+                    CarKind::Tram => ("TRAM".to_string(), ""),
                 };
                 rows.push((
                     format!("  {} {what}", i + 1),
@@ -109,6 +110,7 @@ pub(super) fn act(s: &mut Session, id: VehicleId, a: Action) -> Option<String> {
             let route = RouteSpec::Id(v.line);
             let at = s.sim.station(v.route[0]).map(|s| s.tile);
             let cmd = match &v.train {
+                Some(t) if t.is_tram() => SimCommand::BuyTram { route },
                 Some(t) => SimCommand::BuyTrain {
                     route,
                     cars: t.cars.iter().map(|c| c.kind).collect(),
