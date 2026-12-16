@@ -552,7 +552,7 @@ mod tests {
         for _ in 0..31 * crate::sim::TICKS_PER_DAY {
             sim.step(&back.world);
         }
-        let upkeep = 4 * crate::sim::economy::RAIL_UPKEEP / 12;
+        let upkeep = 4 * sim.price(Price::RailUpkeep) / 12;
         assert_eq!(sim.company(PLAYER).money, before - upkeep);
     }
 }
