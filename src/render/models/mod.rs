@@ -19,6 +19,7 @@ pub mod rail;
 pub mod road;
 pub mod shop;
 pub mod stop;
+pub mod train;
 pub mod truck;
 pub mod vehicles;
 pub mod works;

@@ -234,6 +234,11 @@ impl Sim {
             if stop != kind {
                 return Err(format!("{} NEEDS {}", v.name, stop.plural()));
             }
+            if let Some(t) = &v.train
+                && !self.train_fits_stops(stops, t)
+            {
+                return Err(format!("{} DOES NOT FIT EVERY PLATFORM", v.name));
+            }
         }
         Ok(())
     }

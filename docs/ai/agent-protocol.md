@@ -65,6 +65,7 @@ The same commands the player's tools send (`src/sim/command.rs`):
 {"type": "demolish_house", "tile": [14, 6]}
 {"type": "build_truck_stop", "tile": [20, 9]}
 {"type": "buy_truck", "route": 2, "cargo": "ore"}
+{"type": "buy_train", "route": [4, 7], "cars": ["coach", "coach", {"wagon": "ore"}]}
 {"type": "create_route", "stops": [1, 2]}
 {"type": "edit_route", "route": 1, "stops": [1, 2, 3]}
 {"type": "delete_route", "route": 1}

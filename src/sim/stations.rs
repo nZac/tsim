@@ -104,7 +104,6 @@ impl Platform {
         (0..p.len).map(move |i| p.tile(i))
     }
 
-    #[allow(dead_code)] // trains, Wave 2
     /// The far end from `start`.
     pub fn end(&self) -> Tile {
         self.tile(self.len - 1)
@@ -117,13 +116,11 @@ impl Platform {
         }
     }
 
-    #[allow(dead_code)] // trains, Wave 2
     /// The run's two headings: along `dir`, and back.
     pub fn headings(&self) -> [Dir8; 2] {
         [self.dir, self.dir.opposite()]
     }
 
-    #[allow(dead_code)] // trains, Wave 2
     /// Where the front of a train heading `heading` along the platform
     /// stops: the far end in that direction. `None` if the platform doesn't
     /// run that way.
@@ -168,7 +165,6 @@ impl Platform {
 
 /// Where a train of some length can stop at a platform: the node a train
 /// searches for (`TrackGraph` node: tile and heading) and the tiles it covers.
-#[allow(dead_code)] // trains, Wave 2
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlatformStop {
     /// Index into `Station::platforms`.
@@ -222,8 +218,8 @@ impl Station {
         self.kind == StationKind::Rail
     }
 
-    #[allow(dead_code)] // trains, Wave 2
     /// Every tile it stands on: its platform tiles, or just `tile`.
+    #[allow(dead_code)] // rail-ui
     pub fn tiles(&self) -> Vec<Tile> {
         if self.platforms.is_empty() {
             vec![self.tile]
@@ -578,7 +574,6 @@ impl Sim {
             .find(|s| s.platforms.iter().any(|p| p.contains(t)))
     }
 
-    #[allow(dead_code)] // trains, Wave 2
     /// Which station and platform (index into `Station::platforms`) tile `t`
     /// belongs to.
     pub fn platform_at(&self, t: Tile) -> Option<(StationId, usize)> {
@@ -756,7 +751,6 @@ impl Sim {
         });
     }
 
-    #[allow(dead_code)] // trains, Wave 2
     /// Where a train `length_m` metres long can stop at rail station `id`:
     /// each platform at least that long, in each direction. The front stops
     /// at the platform's far end for its heading; trains search for `node`
@@ -789,14 +783,12 @@ impl Sim {
         out
     }
 
-    #[allow(dead_code)] // trains, Wave 2
     /// Whether a train `length_m` metres long fits at least one platform of
     /// station `id`.
     pub fn train_fits(&self, id: StationId, length_m: f32) -> bool {
         !self.platform_stops(id, length_m).is_empty()
     }
 
-    #[allow(dead_code)] // trains, Wave 2
     /// A vehicle of `owner` takes up to `room` of `what` from station `id`
     /// (the loading half of a stop call, for trains with mixed wagons): the
     /// station and town count who boarded and the station is marked served.
@@ -827,7 +819,6 @@ impl Sim {
         loaded
     }
 
-    #[allow(dead_code)] // trains, Wave 2
     /// `count` of `what`, loaded at station `from` `days` ago, arrive at
     /// station `id` (the unloading half of a stop call): if the station takes
     /// it, returns the fare or freight pay and feeds the industry or depot
@@ -1353,6 +1344,7 @@ mod tests {
             profit_this_year: 0,
             profit_last_year: 0,
             bought_day: 0,
+            train: None,
         }
     }
 

@@ -1,15 +1,18 @@
-//! Buses: they drive their route of stops in a loop, along the road network,
-//! picking passengers up and dropping them off for fares.
+//! Vehicles: buses and trucks drive their route of stops in a loop along the
+//! road network, picking passengers or cargo up and dropping them off for
+//! fares. Trains (`VehicleKind::Train`) share the stop-call logic here but run
+//! on track (`rail/trains.rs`).
 
 use super::Sim;
 use super::command::Refusal;
 use super::company::{Category, CompanyId};
 use super::economy::*;
 use super::industry::Cargo;
+use super::rail::train::Train;
 use super::roads::Tile;
 use super::routes::RouteSpec;
 use super::stations::{StationId, StationKind};
-use crate::world::{Scale, TIME_SCALE};
+use crate::world::{Scale, TIME_SCALE, World};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -27,6 +30,8 @@ pub enum VehicleKind {
     #[default]
     Bus,
     Truck,
+    /// A locomotive and its cars, on rail (`Vehicle::train`).
+    Train,
 }
 
 /// The fixed facts about a kind of vehicle. Prices here are base values; read
@@ -81,13 +86,28 @@ const TRUCK: VehicleSpec = VehicleSpec {
     stop: StationKind::Truck,
 };
 
+/// A train's spec: the locomotive. Its `capacity` is that of one coach;
+/// cars are bought one by one (`Command::BuyTrain`) and a train's own
+/// capacity is `Train::capacity`.
+const TRAIN: VehicleSpec = VehicleSpec {
+    name: "TRAIN",
+    plural: "TRAINS",
+    price: LOCO_PRICE,
+    running: LOCO_RUNNING,
+    capacity: COACH_CAPACITY,
+    speed_kmh: LOCO_SPEED_KMH,
+    dwell: TRAIN_DWELL,
+    stop: StationKind::Rail,
+};
+
 impl VehicleKind {
-    pub const ALL: [VehicleKind; 2] = [VehicleKind::Bus, VehicleKind::Truck];
+    pub const ALL: [VehicleKind; 3] = [VehicleKind::Bus, VehicleKind::Truck, VehicleKind::Train];
 
     pub fn spec(self) -> &'static VehicleSpec {
         match self {
             VehicleKind::Bus => &BUS,
             VehicleKind::Truck => &TRUCK,
+            VehicleKind::Train => &TRAIN,
         }
     }
 }
@@ -114,7 +134,7 @@ pub enum State {
 }
 
 /// Passengers on board who got on at the same stop on the same day.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Load {
     pub from: StationId,
     pub count: u32,
@@ -158,6 +178,10 @@ pub struct Vehicle {
     pub profit_this_year: Money,
     pub profit_last_year: Money,
     pub bought_day: u64,
+    /// A train's consist and where it is on the track; `None` for road
+    /// vehicles. Older saves have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub train: Option<Box<Train>>,
 }
 
 impl Vehicle {
@@ -174,8 +198,12 @@ impl Vehicle {
         }
     }
 
+    /// Passengers, or tonnes, on board (a train: all its cars).
     pub fn passengers(&self) -> u32 {
-        self.cargo.iter().map(|l| l.count).sum()
+        match &self.train {
+            Some(t) => t.carried(),
+            None => self.cargo.iter().map(|l| l.count).sum(),
+        }
     }
 
     pub fn target(&self) -> StationId {
@@ -272,6 +300,7 @@ impl Sim {
             }
             tiles.push((s.tile, s.name.clone()));
         }
+        let rail = self.stops_kind(route) == Some(StationKind::Rail);
         let kinds: Vec<_> = route
             .iter()
             .filter_map(|&id| self.station(id).map(|s| s.kind))
@@ -284,7 +313,12 @@ impl Sim {
             if a.0 == b.0 {
                 return Err("THE SAME STOP TWICE IN A ROW".into());
             }
-            if find_path(self, a.0, b.0).is_none() {
+            if rail {
+                let (ia, ib) = (route[i], route[(i + 1) % route.len()]);
+                if !self.rail_connected(ia, ib) {
+                    return Err(format!("NO TRACK FROM {} TO {}", a.1, b.1));
+                }
+            } else if find_path(self, a.0, b.0).is_none() {
                 return Err(format!("NO ROAD FROM {} TO {}", a.1, b.1));
             }
         }
@@ -333,6 +367,7 @@ impl Sim {
             profit_this_year: 0,
             profit_last_year: 0,
             bought_day: self.day(),
+            train: None,
         });
         // Loading starts with the arrival bookkeeping (it is "at" its first stop).
         let i = self.vehicles.len() - 1;
@@ -407,6 +442,7 @@ impl Sim {
     }
 
     pub(super) fn apply_sell(&mut self, id: VehicleId) {
+        self.release_train(id);
         self.vehicles.retain(|v| v.id != id);
     }
 
@@ -457,12 +493,19 @@ impl Sim {
     }
 
     /// One tick for every vehicle.
-    pub(super) fn vehicles_tick(&mut self) {
+    pub(super) fn vehicles_tick(&mut self, world: &World) {
+        let mut wrecked = Vec::new();
         for i in 0..self.vehicles.len() {
             let v = &mut self.vehicles[i];
             v.prev = v.pos;
             v.prev_heading = v.heading;
-            match v.state {
+            if v.train.is_some() {
+                if !self.train_tick(i, world) {
+                    wrecked.push(self.vehicles[i].id);
+                }
+                continue;
+            }
+            match self.vehicles[i].state {
                 State::Loading(0) => {
                     if self.wants_more(i) {
                         self.vehicles[i].state = State::Waiting;
@@ -477,10 +520,13 @@ impl Sim {
                 State::Driving => self.drive(i),
             }
         }
+        if !wrecked.is_empty() {
+            self.wreck_trains(&wrecked);
+        }
     }
 
     /// Done at this stop: on to the next.
-    fn leave(&mut self, i: usize) {
+    pub(super) fn leave(&mut self, i: usize) {
         let v = &mut self.vehicles[i];
         v.next = (v.next + 1) % v.route.len();
         self.depart(i);
@@ -488,22 +534,34 @@ impl Sim {
 
     /// Whether a vehicle at the end of its dwell should stay and wait: its
     /// stop's orders say to load until full, it has room, and more can come.
-    fn wants_more(&self, i: usize) -> bool {
+    pub(super) fn wants_more(&self, i: usize) -> bool {
         let v = &self.vehicles[i];
+        if v.train.is_some() {
+            return self.stop_order(v).wait_full && self.train_can_fill(v);
+        }
         self.stop_order(v).wait_full && v.passengers() < v.capacity && self.can_fill(v)
     }
 
     /// A tick waiting to fill: board what has arrived, then leave if full, if
     /// the order was taken off, or (checked once a day) if nothing more can come.
-    fn wait(&mut self, i: usize) {
+    pub(super) fn wait(&mut self, i: usize) {
         let (sid, what) = {
             let v = &self.vehicles[i];
             (v.target(), v.carries())
         };
+        let daily = self.tick.is_multiple_of(super::TICKS_PER_DAY);
+        if self.vehicles[i].train.is_some() {
+            self.train_board(i);
+            let v = &self.vehicles[i];
+            let full = !v.train.as_ref().is_some_and(|t| t.has_room());
+            if full || !self.stop_order(v).wait_full || (daily && !self.train_can_fill(v)) {
+                self.leave(i);
+            }
+            return;
+        }
         self.board(i, sid, what);
         let v = &self.vehicles[i];
         let full = v.passengers() >= v.capacity;
-        let daily = self.tick.is_multiple_of(super::TICKS_PER_DAY);
         if full || !self.stop_order(v).wait_full || (daily && !self.can_fill(v)) {
             self.leave(i);
         }
@@ -516,13 +574,18 @@ impl Sim {
     /// for a smelter or factory means it has stock to work or made something
     /// this month or last. Depends only on saved state, so it is deterministic.
     pub fn can_fill(&self, v: &Vehicle) -> bool {
-        let Some(st) = self.station(v.target()) else {
+        self.can_fill_what(v.owner, v.target(), v.carries())
+    }
+
+    /// `can_fill` for a company's vehicle carrying `what` at stop `sid`.
+    pub(super) fn can_fill_what(&self, owner: CompanyId, sid: StationId, what: Carries) -> bool {
+        let Some(st) = self.station(sid) else {
             return false;
         };
-        if st.owner != v.owner {
+        if st.owner != owner {
             return false;
         }
-        match v.carries() {
+        match what {
             Carries::Passengers => {
                 st.kind.gathers_passengers()
                     && self
@@ -545,7 +608,10 @@ impl Sim {
     }
 
     /// Plans the way to the next stop and sets off (or gets lost).
-    fn depart(&mut self, i: usize) {
+    pub(super) fn depart(&mut self, i: usize) {
+        if self.vehicles[i].train.is_some() {
+            return self.train_depart(i);
+        }
         let v = &self.vehicles[i];
         let from = self.vehicle_tile(v);
         let target = self.station(v.target()).map(|s| s.tile);
@@ -604,6 +670,9 @@ impl Sim {
     /// elsewhere is delivered and paid for if the stop takes it, then it loads
     /// what is waiting for it and stands for its dwell time.
     pub(super) fn call_at(&mut self, i: usize) {
+        if self.vehicles[i].train.is_some() {
+            return self.train_call_at(i);
+        }
         let today = self.day();
         let (owner, sid, what, spec) = {
             let v = &self.vehicles[i];
@@ -720,7 +789,7 @@ impl Sim {
     pub(super) fn vehicles_day(&mut self) {
         for i in 0..self.vehicles.len() {
             let owner = self.vehicles[i].owner;
-            let daily = self.price(Price::Running(self.vehicles[i].kind())) / 365;
+            let daily = self.running_cost(&self.vehicles[i]) / 365;
             self.vehicles[i].profit_this_year -= daily;
             self.company_mut(owner).book(Category::Running, -daily);
         }

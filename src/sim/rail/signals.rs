@@ -102,11 +102,13 @@ pub enum ReserveError {
 /// The tiles of each block, by id. Block ids are numbered by the least tile
 /// in each block, so they are the same on every machine.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[allow(dead_code)] // for signal drawing and tools (rail-ui)
 pub struct Blocks {
     of: BTreeMap<Tile, usize>,
     tiles: Vec<Vec<Tile>>,
 }
 
+#[allow(dead_code)] // for signal drawing and tools (rail-ui)
 impl Blocks {
     pub fn count(&self) -> usize {
         self.tiles.len()
@@ -205,6 +207,7 @@ impl RailState {
     }
 
     /// Every signal, in node order.
+    #[allow(dead_code)] // for signal drawing and tools (rail-ui)
     pub fn signals(&self) -> impl Iterator<Item = (TrackNode, SignalKind)> + '_ {
         self.sig.signals.iter().map(|(&n, &k)| (n, k))
     }
@@ -260,6 +263,7 @@ impl RailState {
     }
 
     /// Every block of the network.
+    #[allow(dead_code)] // for signal drawing and tools (rail-ui)
     pub fn blocks(&self) -> Blocks {
         let mut b = Blocks::default();
         for (t, _) in self.tiles() {
@@ -294,6 +298,7 @@ impl RailState {
     }
 
     /// Every held tile with its train, in tile order.
+    #[allow(dead_code)] // for signal drawing and tools (rail-ui)
     pub fn held(&self) -> impl Iterator<Item = (Tile, TrainId)> + '_ {
         self.sig.held.iter().map(|(&t, &v)| (t, v))
     }

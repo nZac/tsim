@@ -129,6 +129,25 @@ pub const TRUCK_RUNNING: Money = 10_000;
 /// Tonnes a truck carries.
 pub const TRUCK_CAPACITY: u32 = 20;
 
+/// Buying a diesel-electric locomotive (a 1950 road switcher or freight unit
+/// cost $110-200k).
+pub const LOCO_PRICE: Money = 120_000;
+/// Yearly running cost of a locomotive, charged daily: crew, fuel, servicing.
+pub const LOCO_RUNNING: Money = 40_000;
+/// A passenger coach, and what it holds.
+pub const COACH_PRICE: Money = 45_000;
+pub const COACH_RUNNING: Money = 4_000;
+pub const COACH_CAPACITY: u32 = 60;
+/// A freight wagon (box, hopper or flat car), and the tonnes it holds.
+pub const WAGON_PRICE: Money = 6_000;
+pub const WAGON_RUNNING: Money = 800;
+pub const WAGON_CAPACITY: u32 = 40;
+/// A locomotive's real top speed in km/h; coaches are good for 110, freight
+/// wagons for 80, and a train runs at its slowest part.
+pub const LOCO_SPEED_KMH: f32 = 100.0;
+/// Ticks a train stands at a station to unload and load.
+pub const TRAIN_DWELL: u32 = 12;
+
 /// How many real passenger- or tonne-kilometres one carried in the game
 /// stands for. Time is compressed by `TIME_SCALE`, so a vehicle covers a tiny
 /// share of a real year's distance; paying 1950 per-km rates on that alone
@@ -344,8 +363,11 @@ pub enum Price {
     StopRemove,
     /// Yearly, per stop.
     StopUpkeep,
-    /// Buying a vehicle of this kind.
+    /// Buying a vehicle of this kind (a train: its locomotive).
     Vehicle(VehicleKind),
+    /// Buying a car for a train, and its yearly running cost.
+    Car(crate::sim::rail::train::CarClass),
+    CarRunning(crate::sim::rail::train::CarClass),
     /// Yearly running cost of a vehicle of this kind.
     Running(VehicleKind),
     /// Knocking down a house: a base plus a rate per resident.
@@ -385,6 +407,8 @@ impl super::Sim {
             Price::StopUpkeep => t.stop_upkeep,
             Price::Vehicle(k) => k.spec().price,
             Price::Running(k) => k.spec().running,
+            Price::Car(c) => c.price(),
+            Price::CarRunning(c) => c.running(),
             Price::HouseDemolish => t.house_demolish,
             Price::HouseDemolishPerResident => t.house_demolish_per_resident,
             Price::DemolitionFine => t.demolition_fine,
@@ -404,7 +428,7 @@ impl super::Sim {
     pub fn resale(&self, v: &Vehicle) -> Money {
         let years = (self.day().saturating_sub(v.bought_day) / 365) as Money;
         let pct = (BUS_RESALE_PCT - RESALE_PCT_PER_YEAR * years).max(RESALE_MIN_PCT);
-        self.price(Price::Vehicle(v.kind())) * pct / 100
+        self.vehicle_value(v) * pct / 100
     }
 
     /// Inflation over the year just ended, applied on 1 January.
@@ -493,6 +517,10 @@ mod tests {
             (Price::Vehicle(VehicleKind::Truck), TRUCK_PRICE),
             (Price::Running(VehicleKind::Bus), BUS_RUNNING),
             (Price::Running(VehicleKind::Truck), TRUCK_RUNNING),
+            (Price::Vehicle(VehicleKind::Train), LOCO_PRICE),
+            (Price::Running(VehicleKind::Train), LOCO_RUNNING),
+            (Price::Car(crate::sim::rail::train::CarClass::Coach), COACH_PRICE),
+            (Price::Car(crate::sim::rail::train::CarClass::Wagon), WAGON_PRICE),
             (Price::HouseDemolish, HOUSE_DEMOLISH),
             (Price::HouseDemolishPerResident, HOUSE_DEMOLISH_PER_RESIDENT),
             (Price::RailTrack, RAIL_PER_KM),

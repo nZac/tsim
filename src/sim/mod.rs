@@ -277,7 +277,7 @@ impl Sim {
     /// Advances the world by one tick.
     pub fn step(&mut self, world: &World) {
         self.tick += 1;
-        self.vehicles_tick();
+        self.vehicles_tick(world);
         if self.tick.is_multiple_of(TICKS_PER_DAY) {
             self.new_day(world);
         }
@@ -360,6 +360,15 @@ impl Sim {
             let (id, name, months) = (c.id, c.name.clone(), c.red_months);
             if months >= BANKRUPT_AFTER_MONTHS {
                 self.companies[i].bankrupt = true;
+                let ids: Vec<_> = self
+                    .vehicles
+                    .iter()
+                    .filter(|v| v.owner == id)
+                    .map(|v| v.id)
+                    .collect();
+                for v in ids {
+                    self.release_train(v);
+                }
                 self.vehicles.retain(|v| v.owner != id);
                 self.stations.retain(|s| s.owner != id);
                 self.routes.retain(|r| r.owner != id);
