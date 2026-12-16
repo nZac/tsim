@@ -16,11 +16,11 @@
 //! (tile, heading) for trains; `plan` the planner for new track.
 
 mod build;
+// The train search is for Wave 2 (trains, signals); only tests use it yet.
+#[allow(dead_code)]
 pub mod graph;
 mod plan;
 
-pub use build::{MAX_GRADE, MAX_TILE_SLOPE};
-pub use graph::TrackGraph;
 pub use plan::track_lines;
 
 use super::company::CompanyId;
@@ -227,14 +227,6 @@ impl RailState {
         self.tracks.iter().map(|(&t, k)| (t, k))
     }
 
-    pub fn len(&self) -> usize {
-        self.tracks.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.tracks.is_empty()
-    }
-
     /// Number of track tiles a company owns.
     pub fn count_owned(&self, id: CompanyId) -> usize {
         self.tracks.values().filter(|k| k.owner == id).count()
@@ -243,6 +235,7 @@ impl RailState {
     /// The ways out of `t` for a train at its centre travelling `heading`:
     /// links that make a piece with the one behind it (whether or not that
     /// link exists, so a train can start from a dead end).
+    #[allow(dead_code)] // trains, Wave 2
     pub fn exits(&self, t: Tile, heading: Dir8) -> impl Iterator<Item = Dir8> {
         let back = heading.opposite();
         Dir8::in_bits(self.links(t)).filter(move |&l| joins(l, back))
@@ -250,6 +243,7 @@ impl RailState {
 
     /// The direction of a plain straight tile (exactly two opposite links),
     /// the shorter of the two: platforms and signals sit on these.
+    #[allow(dead_code)] // platforms and signals, Wave 2
     pub fn straight(&self, t: Tile) -> Option<Dir8> {
         let links = self.links(t);
         Dir8::ALL[..4]

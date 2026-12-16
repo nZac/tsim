@@ -341,7 +341,7 @@ mod tests {
         assert_eq!(cost, 4 * PER_TILE);
         assert_eq!(s.apply(&w, PLAYER, &cmd), Ok(cost));
         assert_eq!(s.company(PLAYER).money, START_MONEY - cost);
-        assert_eq!(s.rail.len(), 5);
+        assert_eq!(s.rail.tiles().count(), 5);
         assert_eq!(s.rail.straight((a.0 + 2, a.1)), Some(Dir8::E));
         assert_eq!(s.tile_use(a).rail, Some(TrackKind::Heavy));
         assert_eq!(s.quote(&w, PLAYER, &cmd), Ok(0), "already built");

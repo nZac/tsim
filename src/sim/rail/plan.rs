@@ -258,7 +258,7 @@ mod tests {
             kind: TrackKind::Heavy,
         };
         sim.apply(&w, PLAYER, &cmd).expect("the plan can be built");
-        let g = super::super::TrackGraph {
+        let g = super::super::graph::TrackGraph {
             rail: &sim.rail,
             scale: sim.scale,
             size: sim.size,

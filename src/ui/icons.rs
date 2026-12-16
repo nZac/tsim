@@ -20,6 +20,7 @@ pub enum Icon {
     Clock,
     List,
     Package,
+    Track,
 }
 
 impl Icon {
@@ -36,6 +37,7 @@ impl Icon {
             Icon::Clock => include_str!("../../assets/icons/clock.svg"),
             Icon::List => include_str!("../../assets/icons/list.svg"),
             Icon::Package => include_str!("../../assets/icons/package.svg"),
+            Icon::Track => include_str!("../../assets/icons/train-track.svg"),
         }
     }
 }

@@ -148,7 +148,14 @@ mod tests {
         sim.apply(&w, 0, &Command::BuildRoad { path }).unwrap();
         let _ = sim.apply(&w, 0, &Command::BuildStation { tile: (12, 10) });
         let track = (20..26).map(|x| (x, 12)).collect();
-        let _ = sim.apply(&w, 0, &Command::BuildTrack { path: track, kind: Default::default() });
+        let _ = sim.apply(
+            &w,
+            0,
+            &Command::BuildTrack {
+                path: track,
+                kind: Default::default(),
+            },
+        );
         for layer in LAYERS {
             let m = build(layer, &w, &sim);
             assert_eq!(m.indices.len() % 3, 0, "{}", layer.name);
