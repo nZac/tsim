@@ -30,6 +30,22 @@ Wave 0 and Wave 1 (orders, economy, rail-core, cities, scale) are merged into
 (rivals lose money early; the balance report shows $0.13-0.63M by 1958);
 Wave 2 questions are in `docs/ai/rail.md`.
 
+## Resuming (for a new coordinator session)
+
+1. Read this file, `docs/ai/structure-review.md` (background), `docs/ai/rail.md`
+   (track design and the Wave 2 open questions), `docs/ai/economy.md` and
+   `docs/ai/dev-guide.md`.
+2. First, one small agent: rebalance prices/fares on the 6 m grid (`economy`
+   owns `sim/economy.rs`; target the old balance report range, rivals
+   $0.5-2.2M by 1958, no bankruptcies; `cargo test --release balance_report
+   -- --ignored --nocapture`).
+3. Settle the Wave 2 open questions in `docs/ai/rail.md` with the user
+   (reversing, signal placement, platform locking, bridges/tunnels).
+4. Launch Wave 2: `rail-signals` and `rail-stations` can start together;
+   `rail-trains` needs the signal reservation API (agree it first, as Wave 0
+   did with A0); `rail-ui` last. Each agent gets the brief template below plus
+   its row; the coordinator merges one branch at a time into `3d`.
+
 ## Wave 0: structure (gate; starts when current agents have merged)
 
 ### 0.1 Review (1 agent, read-only)
