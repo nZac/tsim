@@ -42,7 +42,7 @@ every new world gets its own ID, so saves never overwrite each other.
 
 ## Playing
 
-You run **PLAYER TRANSIT**, a bus company with $1,000,000. Towns are full of
+You run **PLAYER TRANSIT**, a bus company with $300,000. It is 1950, and prices are 1950 prices. Towns are full of
 people who want to travel. Build stops in them, link them with roads, run
 buses between the stops, and earn a fare for every passenger you carry. Rival
 companies are doing the same.
@@ -79,11 +79,19 @@ speed buttons are top right.
   wait too long. Waiting passengers give up after a while.
 - Passengers pay when they get off at a different stop: more for longer trips,
   less if the trip took too long.
-- **Costs**: building roads and stops, buying buses, a daily running cost per
-  bus, and yearly upkeep for your roads and stops. Selling a bus refunds 60%.
+- **Costs** (in 1950): road about $45,000 a km ($540 a tile, more on
+  slopes), a bus stop $1,500, a truck stop $5,000, a bus $16,000 and a truck
+  $14,000, each costing about $10,000 a year to run, plus yearly upkeep for
+  your roads ($1,000 a km) and stops ($120 each). Selling a vehicle refunds
+  75% of today's price when new, 8 points less for each year of age (at least 10%).
+- **Inflation**: every 1 January prices, running costs, fares and freight
+  rates rise by that year's US inflation (1.3% in 1950, 7.9% in 1951, and so
+  on; 3% a year after 2024). Your cash is not adjusted. The finance panel
+  shows the price level against 1950.
 - **Towns grow** every month, much faster where many people ride your buses.
 - **Demolishing houses**: the bulldozer (**3**) knocks down a house you click,
-  to make room for a road. It costs money ($2,000 plus $150 per resident), the
+  to make room for a road. It costs money (in 1950, $800 to wreck it plus
+  $1,500 per resident to buy them out), the
   people leave town, and **public opinion** of your company falls (3 points plus
   one per 15 residents). Opinion shows in the top bar. Below 50% it turns red
   and fewer people ride your buses (down to a quarter at 0%). It recovers by a
@@ -169,7 +177,8 @@ off for the new route's first stop, keeping what it carries.
   **Add one [N]**, **Change route** and **Sell [Del]**. Stop panels have **New route** and **Remove [Del]**.
 - Stop labels show how many passengers are waiting.
 - **Finances (C, or click your cash)**: income and costs this year and last,
-  profit by month, and the company standings.
+  cash, prices against 1950 and last year's inflation, profit by month, and
+  the company standings.
 - **News (L)**: first buses into towns, new routes, towns growing past
   milestones, money warnings and yearly results. The newest item shows bottom
   left for a few seconds; click a news item to go there.

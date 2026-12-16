@@ -24,7 +24,7 @@ draws the 3D scene, then alpha-blends the canvas over it.
 | File          | Job                                                                |
 |---------------|--------------------------------------------------------------------|
 | `main.rs`     | Window, event loop, fullscreen, maps winit events to `game::Key`.  |
-| `game/`       | Screens (main menu, load list, play, pause). No windowing or GPU code, so it is unit-testable. `mod.rs` state, update and `frame()`; `input.rs` keys and mouse; `layout.rs` `Layout`, colours, `panel`/`menu`; `menus.rs` the full-screen menus (drawing and keys); `hud.rs` top bar, toolbar, cursor tip, corner buttons; `labels.rs` labels over the world and money popups; `panels/` the panel registry (`PANELS`) plus finance, debug and help; `tests.rs`. |
+| `game/`       | Screens (main menu, load list, play, pause). No windowing or GPU code, so it is unit-testable. `mod.rs` state, update and `frame()`; `input.rs` keys and mouse; `layout.rs` `Layout`, colours, `panel`/`menu`; `menus.rs` the full-screen menus (drawing and keys); `hud.rs` top bar, toolbar, cursor tip, corner buttons; `labels.rs` labels over the world and money popups; `panels/` the panel registry (`PANELS`) plus finance (books, cash, price level), debug and help; `tests.rs`. |
 | `render/camera.rs` | Orbit camera: ground target, yaw, pitch, zoom; view-projection; `basis` (the view's forward/right/up, for rays and the sky). |
 | `render/math.rs` | Tiny Mat4/Vec3 helpers (perspective, orthographic, look_at, mul, frustum culling). |
 | `render/look.rs` | The scene's look in one place: sun, ambient, exposure, sky, fog and shadow-map constants; builds the shaders' `Globals` uniform and the sun's shadow-map matrix. |
@@ -37,7 +37,7 @@ draws the 3D scene, then alpha-blends the canvas over it.
 | `ui/gfx.rs`   | `Canvas`: ARGB pixel buffer, rect and text drawing for the UI.     |
 | `ui/font.rs`  | Text via `fontdue`: embedded Noto Sans (`assets/fonts`, SIL OFL), glyphs cached per size. |
 | `save.rs`     | `key=value` save files (version 5; the sim is one `sim=<json>` line; `grid=` metres per tile), atomic write. The camera is a plain `CameraState`; `game/saved_camera.rs` clamps it into a render `Camera`. |
-| `sim/`        | The game simulation, with no rendering or windowing: `mod.rs` (`Sim`, ticks, day/month/year ends, bankruptcy), `clock.rs` (speed and tick accumulator), `calendar.rs`, `economy.rs` (base prices, the `Prices` table, `Sim::price`, `Sim::delivery_pay`), `company.rs` (money and books), `command.rs` (the `Command` list and the shared quote/apply checks), `grid.rs` (`Tile`, `Dir`, `step`, `l_path`), `path.rs` (`Graph` trait and the one `astar`), `tile_use.rs` (what is on a tile), `roads.rs`, `towns.rs` (generation), `growth.rs`, `stations.rs` (stops, catchment, passengers), `freight.rs` (cargo at stops, deliveries), `vehicles.rs` (`VehicleKind`/`VehicleSpec`, driving, `call_at`), `routes.rs`, `planner.rs` (road planning), `compat.rs` (save-tolerant arrays), `testdata/` (golden save), `rival.rs` (built-in AI), `news.rs`, `rng.rs`. |
+| `sim/`        | The game simulation, with no rendering or windowing: `mod.rs` (`Sim`, ticks, day/month/year ends, bankruptcy), `clock.rs` (speed and tick accumulator), `calendar.rs`, `economy.rs` (1950 base prices, the `Prices` table and inflation, `Sim::price`, `Sim::delivery_pay`, `Sim::resale`), `company.rs` (money and books), `command.rs` (the `Command` list and the shared quote/apply checks), `grid.rs` (`Tile`, `Dir`, `step`, `l_path`), `path.rs` (`Graph` trait and the one `astar`), `tile_use.rs` (what is on a tile), `roads.rs`, `towns.rs` (generation), `growth.rs`, `stations.rs` (stops, catchment, passengers), `freight.rs` (cargo at stops, deliveries), `vehicles.rs` (`VehicleKind`/`VehicleSpec`, driving, `call_at`), `routes.rs`, `planner.rs` (road planning), `compat.rs` (save-tolerant arrays), `testdata/` (golden save), `rival.rs` (built-in AI), `news.rs`, `rng.rs`. |
 | `agent.rs`    | The agent protocol: JSON requests (observe, map, quote, do, plan_road, wait...) handled against a `Sim` for one company. |
 | `headless.rs`, `agent_server.rs` | `--headless` (stdin/stdout, time moves on `wait`) and `--agent-port` (TCP, served between frames by `game::AgentLink`). |
 | `game/tools/`, `game/inspect/`, `game/windows/`, `game/news.rs` | Building tools, one file per tool (`TOOLS`); the inspector, one file per kind of selection; the Timetable and Assets windows, one file each (`WINDOWS`), built as `Sheet`s; the news ticker, panel and bankruptcy banner. |
@@ -137,11 +137,20 @@ stops), lane offset, rivals' link range. Vehicle speeds are real km/h in
 `VehicleSpec::speed_kmh`; `tiles_per_tick(scale)` divides by
 `world::TIME_SCALE` so trips take game days.
 
-**Prices.** The constants in `economy.rs` are base (1950) values. Everything
-charged goes through `Sim::price(Price::..)`, `Sim::demolish_cost` and
-`Sim::delivery_pay(Carries, metres, days)` (one formula for fares and
-freight), which apply `Sim::prices.inflation_bp` (basis points; only the index
-is saved). Vehicle base prices live in `VehicleSpec`.
+**Prices.** The constants in `economy.rs` are base values in 1950 US
+dollars, per km for road (turned into per-tile prices with `Sim::scale`) and
+per unit otherwise; `docs/ai/economy.md` has the table and sources.
+Everything charged goes through `Sim::price(Price::..)`,
+`Sim::demolish_cost(residents)`, `Sim::resale(&Vehicle)` (75% of today's new
+price, 8 points less a year, at least 10%) and `Sim::delivery_pay(Carries,
+metres, days)` (one formula for fares and freight; `Sim::rate_cents` gives
+today's rates). Fares and freight are real 1950 per-km rates times
+`economy::TRAFFIC_FACTOR` (`TIME_SCALE / 6`), so a vehicle's yearly takings
+don't move when time compression is retuned. All of it applies
+`Sim::prices.inflation_bp` (basis points, 10 000 = 1950; only the index is
+saved), which grows each 1 January by the US CPI for the year just ended
+(`economy::CPI_BP`, 3% after 2024). Money is nominal. Vehicle base prices
+live in `VehicleSpec`.
 
 **Vehicles by kind.** `Vehicle::kind` (`VehicleKind`, saved; old saves derive
 it from `freight`) and `kind.spec()` give name, capacity, speed, dwell, price
@@ -263,9 +272,12 @@ changes with it).
   `quote`, `apply`, `category` and `layer` matches, a `quote_*`/`apply_*` pair
   in its subsystem, a tool or inspector button that sends it, and a line in
   `docs/ai/agent-protocol.md`.
-- **A new price**: a base constant in `sim/economy.rs`, a field in `Prices`
+- **A new price**: a base constant in 1950 dollars in `sim/economy.rs` (per
+  km for anything linear, converted with `Sim::per_tile`), a field in `Prices`
   (`#[serde(skip)]`, set in `Default`) and a `Price` variant read in
-  `Sim::price`; add it to `agent::prices`.
+  `Sim::price` (inflation is applied there); a line in `docs/ai/economy.md`;
+  add it to `agent::prices`. Run `cargo test --release balance_report --
+  --ignored --nocapture` to see rivals' money over eight years.
 - **A new vehicle kind**: a `VehicleKind` variant and its `VehicleSpec`;
   `call_at`, running costs, buying and selling follow from the spec.
 - **A new static model** (rail track, city buildings): write
