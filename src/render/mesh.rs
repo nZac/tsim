@@ -164,28 +164,69 @@ fn add_walls(world: &World, cx: u32, cz: u32, vertices: &mut Vec<Vertex>, indice
     }
 }
 
-fn terrain_color(world: &World, h: f32) -> [f32; 3] {
+/// Seeds for the colour noise, mixed into the world seed so they never
+/// line up with the noise that shaped the terrain.
+const PATCH_SEED: u64 = 0x7E44_A1C3_0000_0001;
+const SPECKLE_SEED: u64 = 0x7E44_A1C3_0000_0002;
+
+fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The colour of the ground at corner `(x, z)`, height `h`, with surface normal `n`.
+///
+/// Height picks the band (sand, meadow, forest, rock, snow). Then, so it doesn't
+/// read as stripes: broad noise patches shift the bands and tint the grass, steep
+/// slopes turn to bare rock whatever their height, and a per-corner speckle
+/// varies the brightness a little. All of it comes from the world seed, so a
+/// world always looks the same.
+fn terrain_color(world: &World, x: i64, z: i64, h: f32, n: [f32; 3]) -> [f32; 3] {
     let sea = world.sea_level;
+    let speckle = crate::world::lattice(world.seed ^ SPECKLE_SEED, x as i32, z as i32);
     if h <= sea {
         // Seabed: sandy shallows fading to deep blue.
         let depth = (sea - h) / sea.max(f32::EPSILON);
-        gradient(&[(0.0, 0xA39F7C), (0.2, 0x6F8F8E), (1.0, 0x1F3D56)], depth)
-    } else {
-        let rel = (h - sea) / (RELIEF - sea).max(f32::EPSILON);
-        gradient(
-            &[
-                (0.0, 0xD6C58F),
-                (0.04, 0xD6C58F),
-                (0.09, 0x4F8A47),
-                (0.45, 0x2F6A3A),
-                (0.62, 0x6F6A5C),
-                (0.85, 0x8A857A),
-                (0.95, 0xF0F3F6),
-                (1.0, 0xFFFFFF),
-            ],
-            rel,
-        )
+        let c = gradient(&[(0.0, 0xB5AC84), (0.15, 0x7C9A8E), (1.0, 0x1F3D56)], depth);
+        return lerp3(c, [0.0; 3], (speckle - 0.5) * 0.08);
     }
+    let patch =
+        crate::world::value_noise(world.seed ^ PATCH_SEED, x as f32 / 11.0, z as f32 / 11.0);
+    let rel = (h - sea) / (RELIEF - sea).max(f32::EPSILON);
+    let mut c = gradient(
+        &[
+            (0.0, 0xD9C99A),  // sand
+            (0.03, 0xD9C99A), // sand
+            (0.06, 0x6C9A4A), // fresh meadow by the shore
+            (0.30, 0x56893F), // meadow
+            (0.50, 0x3E6E37), // forest
+            (0.66, 0x75705F), // bare rock
+            (0.86, 0x948E80), // high rock
+        ],
+        rel + (patch - 0.5) * 0.08,
+    );
+    // Meadow patches: some drier and yellower, some lusher.
+    let grass = smoothstep(0.05, 0.08, rel) * (1.0 - smoothstep(0.5, 0.62, rel));
+    c = lerp3(c, rgb(0x8A9150), grass * smoothstep(0.55, 0.85, patch) * 0.5);
+    c = lerp3(c, rgb(0x3F7A3A), grass * (1.0 - smoothstep(0.15, 0.45, patch)) * 0.5);
+    // Steep ground is bare: dirt on gentle cliffs, rock on sheer ones.
+    let slope = 1.0 - n[1];
+    let rock = lerp3(rgb(0x7A6A55), rgb(0x857F72), smoothstep(0.2, 0.45, slope));
+    c = lerp3(c, rock, smoothstep(0.10, 0.30, slope));
+    // Snow settles on the highest ground, but not on steep faces.
+    let snow = smoothstep(0.88, 0.95, rel + (patch - 0.5) * 0.06) * (1.0 - smoothstep(0.15, 0.3, slope));
+    c = lerp3(c, rgb(0xEEF1F4), snow);
+    // Per-corner speckle: about 5% brighter or darker.
+    let k = 0.95 + 0.1 * speckle;
+    [c[0] * k, c[1] * k, c[2] * k]
 }
 
 /// Surface normal at a corner from the neighbouring heights (central differences).
@@ -210,10 +251,11 @@ pub fn build_chunk(world: &World, cx: u32, cz: u32) -> ChunkMesh {
             let h = world.corner(x, z);
             lo = lo.min(h);
             hi = hi.max(h);
+            let n = normal(world, x, z);
             vertices.push(Vertex {
                 pos: [x as f32, h, z as f32],
-                normal: normal(world, x, z),
-                color: terrain_color(world, h),
+                normal: n,
+                color: terrain_color(world, x, z, h, n),
             });
         }
     }
@@ -358,6 +400,17 @@ mod tests {
         // Mid-grey on screen is only about a fifth of white's light.
         assert!((srgb_to_linear(128) - 0.2158).abs() < 1e-3);
         assert_eq!(rgb(0xFF8000), [1.0, srgb_to_linear(0x80), 0.0]);
+    }
+
+    #[test]
+    fn terrain_colours_are_repeatable_and_in_range() {
+        let (a, b) = (build_chunk(&world(), 0, 0), build_chunk(&world(), 0, 0));
+        for (va, vb) in a.vertices.iter().zip(&b.vertices) {
+            assert_eq!(va.color, vb.color);
+            assert!(va.color.iter().all(|&c| (0.0..=1.0).contains(&c)), "{:?}", va.color);
+        }
+        // Not one flat colour: the noise varies it.
+        assert!(a.vertices.iter().any(|v| v.color != a.vertices[0].color));
     }
 
     #[test]

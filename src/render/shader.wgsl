@@ -90,6 +90,22 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(fogged(tonemap(in.color * light(n)), in.world), 1.0);
 }
 
+// Terrain: lit with the normal of the triangle itself rather than the smooth
+// per-corner normal, so the ground shows its facets (the low-poly look).
+// dpdx/dpdy give how the world position changes to the next pixel across and
+// down; their cross product is perpendicular to the triangle. A little of the
+// smooth normal stays in to soften it.
+@fragment
+fn fs_terrain(in: VertexOut) -> @location(0) vec4<f32> {
+    let smooth_n = normalize(in.normal);
+    var face = normalize(cross(dpdx(in.world), dpdy(in.world)));
+    if dot(face, smooth_n) < 0.0 {
+        face = -face;
+    }
+    let n = normalize(mix(face, smooth_n, 0.25));
+    return vec4<f32>(fogged(tonemap(in.color * light(n)), in.world), 1.0);
+}
+
 @fragment
 fn fs_water(in: VertexOut) -> @location(0) vec4<f32> {
     // Fogged water also turns opaque, so far-off seabed doesn't show through the haze.

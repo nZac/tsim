@@ -308,7 +308,7 @@ fn splitmix64(mut x: u64) -> u64 {
 }
 
 /// A pseudo-random value in `[0, 1)` for an integer lattice point.
-fn lattice(seed: u64, x: i32, y: i32) -> f32 {
+pub fn lattice(seed: u64, x: i32, y: i32) -> f32 {
     let h = splitmix64(
         seed ^ (x as u32 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
             ^ (y as u32 as u64)
@@ -323,7 +323,7 @@ fn quintic(t: f32) -> f32 {
 }
 
 /// Smooth value noise: bilinear interpolation of lattice values.
-fn value_noise(seed: u64, x: f32, y: f32) -> f32 {
+pub fn value_noise(seed: u64, x: f32, y: f32) -> f32 {
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (quintic(x - x0), quintic(y - y0));
     let (ix, iy) = (x0 as i32, y0 as i32);

@@ -120,6 +120,8 @@ pub struct Gpu {
     /// The plain (non-sRGB) view format the UI overlay renders through.
     ui_format: wgpu::TextureFormat,
 
+    /// The ground: lit per triangle, for a faceted look.
+    terrain_pipeline: wgpu::RenderPipeline,
     scene_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     /// Opaque geometry lying on the ground (roads), pulled towards the camera in depth.
@@ -294,6 +296,7 @@ impl Gpu {
         };
         let none = wgpu::DepthBiasState::default();
         // Opaque: write depth, no blending.
+        let terrain_pipeline = pipeline("terrain", "fs_terrain", false, true, none);
         let scene_pipeline = pipeline("scene", "fs_main", false, true, none);
         let decal_pipeline = pipeline("decals", "fs_main", false, true, decal_bias);
         // Translucent (water, the hover highlight, previews): test depth but never write it.
@@ -449,6 +452,7 @@ impl Gpu {
             config,
             target_format,
             ui_format,
+            terrain_pipeline,
             scene_pipeline,
             sky_pipeline,
             decal_pipeline,
@@ -697,12 +701,13 @@ impl Gpu {
                 pass.set_bind_group(0, &self.globals_bind_group, &[]);
                 pass.set_pipeline(&self.sky_pipeline);
                 pass.draw(0..3, 0..1);
-                pass.set_pipeline(&self.scene_pipeline);
+                pass.set_pipeline(&self.terrain_pipeline);
                 for c in &visible {
                     pass.set_vertex_buffer(0, c.vertex.slice(..));
                     pass.set_index_buffer(c.index.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..c.index_count, 0, 0..1);
                 }
+                pass.set_pipeline(&self.scene_pipeline);
                 self.dynamic.draw(&mut pass);
                 self.solids.draw(&mut pass);
                 pass.set_pipeline(&self.decal_pipeline);
