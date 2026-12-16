@@ -144,11 +144,11 @@ impl Sim {
         })
     }
 
-    /// People living within reach of a stop on `t`.
+    /// People living or working within reach of a stop on `t`.
     pub fn catchment_population(&self, t: Tile) -> u32 {
         self.catchment(t)
             .filter_map(|c| self.house_at(c))
-            .map(|h| h.population as u32)
+            .map(|h| h.people())
             .sum()
     }
 
@@ -311,7 +311,8 @@ impl Sim {
             }
             let best = covering.iter().map(|c| c.1).fold(0.0, f32::max);
             let total: f32 = covering.iter().map(|c| c.1).sum::<f32>().max(1e-3);
-            let made = h.population as f32 / PEOPLE_PER_DAILY_PASSENGER * best;
+            // Residents and workers both travel (jobs are destinations too).
+            let made = h.people() as f32 / PEOPLE_PER_DAILY_PASSENGER * best;
             for &(i, r) in &covering {
                 let owner = self.stations[i].owner as usize;
                 gained[i] += made * r / total * riders.get(owner).copied().unwrap_or(1.0);

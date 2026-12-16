@@ -34,13 +34,14 @@ fn preview(s: &Session, hover: Tile) -> Option<Preview> {
     if clicking && let Some(h) = s.sim.house_at(hover) {
         let (detail, ok) = quote_line(s, &SimCommand::DemolishHouse { tile: hover });
         let opinion = s.sim.company(me).opinion;
-        let after = opinion.saturating_sub(demolish_opinion(h.population));
+        let people = h.people().min(u16::MAX as u32) as u16;
+        let after = opinion.saturating_sub(demolish_opinion(people));
         let detail = format!("{detail}  OPINION {opinion}% > {after}%");
         let tint = if ok { DEMOLISH_TINT } else { BAD_TINT };
         let town = &s.sim.towns[h.town as usize].name;
         return Some(Preview {
             tiles: vec![(hover, tint)],
-            title: format!("DEMOLISH HOUSE IN {town}  ({} PEOPLE)", h.population),
+            title: format!("DEMOLISH {} IN {town}  ({people} PEOPLE)", h.tier_name()),
             detail,
             ok: ok && after >= OPINION_LOW,
         });

@@ -355,6 +355,29 @@ impl Game {
             .map_err(|r| r.to_string())
     }
 
+    /// Dev: runs the open world's clock `days` days forward (for screenshots
+    /// of grown towns).
+    pub fn dev_days(&mut self, days: &str) -> Result<(), String> {
+        let Screen::Play(s) = &mut self.screen else {
+            return Err("no world open".into());
+        };
+        let days: u64 = days.parse().map_err(|_| "expected a number of days")?;
+        for _ in 0..days * crate::sim::TICKS_PER_DAY {
+            s.sim.step(&s.world);
+        }
+        Ok(())
+    }
+
+    /// Dev: selects a town, so the inspector shows it.
+    pub fn dev_select_town(&mut self, id: &str) -> Result<(), String> {
+        let Screen::Play(s) = &mut self.screen else {
+            return Err("no world open".into());
+        };
+        let id = id.parse().map_err(|_| "expected a town id")?;
+        s.selected = Some(Selection::Town(id));
+        Ok(())
+    }
+
     /// Dev: prints the open world's towns.
     pub fn dev_list_towns(&self) {
         if let Some(s) = self.session() {

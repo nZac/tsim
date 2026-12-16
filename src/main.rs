@@ -277,6 +277,8 @@ fn main() {
         let Some(v) = args.get(i + 1) else { continue };
         let result = match a.as_str() {
             "--cmd" => game.dev_command(v),
+            "--days" => game.dev_days(v),
+            "--town" => game.dev_select_town(v),
             "--connect" => {
                 let n: Vec<u32> = v.split(',').filter_map(|p| p.parse().ok()).collect();
                 match n[..] {

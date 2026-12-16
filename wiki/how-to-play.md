@@ -88,16 +88,64 @@ speed buttons are top right.
   rates rise by that year's US inflation (1.3% in 1950, 7.9% in 1951, and so
   on; 3% a year after 2024). Your cash is not adjusted. The finance panel
   shows the price level against 1950.
-- **Towns grow** every month, much faster where many people ride your buses.
-- **Demolishing houses**: the bulldozer (**3**) knocks down a house you click,
-  to make room for a road. It costs money (in 1950, $800 to wreck it plus
-  $1,500 per resident to buy them out), the
-  people leave town, and **public opinion** of your company falls (3 points plus
-  one per 15 residents). Opinion shows in the top bar. Below 50% it turns red
-  and fewer people ride your buses (down to a quarter at 0%). It recovers by a
-  point a month, up to 70%, or 80% while you run buses.
+- **Towns grow** every month, much faster where many people ride your buses
+  (see Towns below).
+- **Demolishing buildings**: the bulldozer (**3**) knocks down a building you
+  click, to make room for a road. It costs money (in 1950, $800 to wreck it
+  plus $1,500 per resident or worker to buy them out), the people leave town,
+  the town council marks you down and may fine you (see Town councils), and
+  **public opinion** of your company falls (3 points plus one per 15 people).
+  Opinion shows in the top bar. Below 50% it turns red and fewer people ride
+  your buses (down to a quarter at 0%). It recovers by a point a month, up to
+  70%, or 80% while you run buses.
 - **Bankruptcy**: end three months in a row with negative cash and the company
   goes bankrupt.
+
+### Towns
+
+Every building in a town stands on its own lot and is one of four kinds:
+
+| Zone     | Tiers (small to large)               | Holds     |
+|----------|--------------------------------------|-----------|
+| Homes    | Cottage, terrace, apartment block    | Residents |
+| Shops    | Shop, high street                    | Jobs      |
+| Offices  | Office, office tower                 | Jobs      |
+| Industry | Workshop, works                      | Jobs      |
+
+Residents and workers both travel: a stop near offices and shops fills up as
+well as one near homes. Towns want jobs in proportion to their people (shops
+and works always, offices once a town has 600 people) and put new buildings
+where they are wanted: shops and offices in the centre, works on the
+outskirts, homes anywhere. Buildings fill up, then go up a tier when the town
+is served well enough and big enough: terraces need any service (or a spot
+right in the middle), apartment blocks a town of 2,500 with plenty of riders,
+office towers 3,000. Old homes in the centre give way to shops and offices
+when the town wants them. When a town runs out of room it lays new streets on
+its grid, out from its dead ends and across from its main streets, but never
+over your roads, stops or other property. Towns want food and goods too,
+about one tonne a month per 20 residents plus half a tonne per shop job;
+deliveries beyond that don't help them grow. Click a town to see its
+buildings by zone and tier, last month's growth, what it wants most, and the
+food and goods it took.
+
+### Town councils
+
+Every town's council rates every company from 0 to 1000; everyone starts at
+500 (mediocre). Building road and stops in town costs a few points (the
+noise), demolishing a building costs many (more for a full one), and a stop
+left unserved for two months costs points every month. Serving the town well
+earns points every month: stops with good ratings and passengers carried.
+Ratings drift slowly back towards 500.
+
+- Below 700 the council **fines** demolition, more the lower your rating.
+- Below 400 (poor) it **refuses demolition** in town.
+- Below 250 (very poor) it **refuses any building** in town: roads, stops.
+
+Building outside town limits needs no permit. Rivals are rated by the same
+rules, so a rival who bulldozes its way through a town gets shut out of it
+too. The town panel shows your rating, what the council will let you do, and
+every rival's rating; the news reports when a council refuses a company or
+lets it back.
 
 ### Industry
 
@@ -180,7 +228,7 @@ off for the new route's first stop, keeping what it carries.
   cash, prices against 1950 and last year's inflation, profit by month, and
   the company standings.
 - **News (L)**: first buses into towns, new routes, towns growing past
-  milestones, money warnings and yearly results. The newest item shows bottom
+  milestones, council fines and refusals, money warnings and yearly results. The newest item shows bottom
   left for a few seconds; click a news item to go there.
 
 ## Keys
