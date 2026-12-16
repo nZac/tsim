@@ -25,12 +25,13 @@ draws the 3D scene, then alpha-blends the canvas over it.
 |---------------|--------------------------------------------------------------------|
 | `main.rs`     | Window, event loop, fullscreen, maps winit events to `game::Key`.  |
 | `game/`       | Screens (main menu, load list, play, pause). No windowing or GPU code, so it is unit-testable. `mod.rs` state and update, `input.rs` keys and mouse, `ui.rs` layout and drawing, `tests.rs`. |
-| `render/camera.rs` | Orbit camera: ground target, yaw, pitch, zoom; view-projection.    |
-| `render/math.rs` | Tiny Mat4/Vec3 helpers (perspective, look_at, mul, frustum culling). |
+| `render/camera.rs` | Orbit camera: ground target, yaw, pitch, zoom; view-projection; `basis` (the view's forward/right/up, for rays and the sky). |
+| `render/math.rs` | Tiny Mat4/Vec3 helpers (perspective, orthographic, look_at, mul, frustum culling). |
+| `render/look.rs` | The scene's look in one place: sun, ambient, exposure, sky, fog and shadow-map constants; builds the shaders' `Globals` uniform and the sun's shadow-map matrix. |
 | `world.rs`    | World model and terrain generation: a `Terrain` of `Generated` (seeded fractal noise, exact water share via a sea-level quantile) or `Flat` (level ground, no water). |
-| `render/mesh.rs` | Builds terrain in 32x32-tile chunks (vertex colours and normals from heights) plus a water quad per chunk. |
-| `render/gpu.rs` | wgpu setup: terrain pipeline, water pipeline (translucent), overlay pipeline; culls chunks against the view frustum. |
-| `render/*.wgsl` | Lit flat-colour shader; fullscreen overlay shader. |
+| `render/mesh.rs` | Builds terrain in 32x32-tile chunks (colour from height, slope and noise; normals; baked ambient occlusion) plus a water grid per wet chunk that records depth. |
+| `render/gpu.rs` | wgpu setup and the frame: shadow pass, then one 4x MSAA pass (sky, terrain, solids, decals, water, previews), then the UI overlay; culls chunks against the view and sun frusta. `--screenshot` capture. |
+| `render/*.wgsl` | `shader.wgsl`: lighting, shadows, fog, sky, terrain facets, water; `overlay.wgsl`: the UI canvas. |
 | `settings.rs` | Shareable `settings.json` (flat JSON object of percentages, forgiving to read; reads an old `settings.cfg` once); the field table drives the Settings page. |
 | `ui/icons.rs` | Lucide SVGs (`assets/icons`, ISC) rasterized with `resvg` at the needed size, cached as tintable masks. |
 | `ui/gfx.rs`   | `Canvas`: ARGB pixel buffer, rect and text drawing for the UI.     |
@@ -77,8 +78,25 @@ frame, since the camera moves under a still mouse. `mesh::build_highlight` makes
 a faint fill and a ribbon outline that follow the terrain's heights, lifted and
 widened in proportion to the camera distance so it stays visible at any zoom.
 
-**Colour.** Colours are authored as plain sRGB bytes. The surface is rendered
-through a non-sRGB view so the GPU does not encode them a second time.
+**Colour.** Colours are authored as `0xRRGGBB` sRGB, and `mesh::rgb` decodes
+them to linear light, since lighting only adds up correctly in linear space.
+The scene renders through an sRGB view of the surface so the GPU encodes the
+result for the screen; the UI canvas is already sRGB bytes, so it renders
+through a plain view of the same surface.
+
+**Lighting.** `shader.wgsl`'s `light` adds a warm sun (dimmed by the shadow
+map) to hemisphere ambient (cool sky above, warm bounce below, dimmed by
+baked ambient occlusion), then an ACES curve tone-maps it. Distance fog
+blends into the same `sky` function the background is drawn with, so the
+world's edge fades into the horizon. Terrain is lit per triangle (normals
+from screen-space derivatives) for a faceted look. Tune the values in
+`render/look.rs`; `docs/ai/graphics-plan.md` explains each step.
+
+**Shadows.** Each frame a depth-only pass renders terrain, buildings and
+vehicles from the sun into a 2048x2048 map, through an orthographic box
+around the look-at point that moves only in whole texels (so edges don't
+shimmer). Scene shaders compare against it with 3x3 PCF. The SHADOWS setting
+sets their strength; 0 skips the drawing.
 
 **Headless testing.** `Game` takes keys and exposes state without a window, so
 the menu → world → rotate → save → load flow is tested in `game/tests.rs`. The
@@ -122,7 +140,9 @@ UI, not saved). `Sim::news` is the saved feed the ticker, panel and agents read.
 **Dev flags** for screenshots and debugging: `--new-world [--seed --size
 --water --flat --rivals]`, `--cmd '<json Command>'` and `--connect
 X1,Z1,X2,Z2` (applied in order, as the player), `--look X,Z,ZOOM`,
-`--follow BUS_ID`, `--press c,space,...`, `--list-towns`.
+`--follow BUS_ID`, `--press c,space,...`, `--list-towns`, and `--screenshot
+PATH` (draws 30 frames, saves the last as a PNG and quits; compare rendering
+changes with it).
 
 ## Adding things
 
