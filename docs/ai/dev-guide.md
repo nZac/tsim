@@ -155,7 +155,7 @@ changes with it).
 
 - **A new setting**: add a `Field` to `FIELDS` and a matching struct field and
   `field`/`field_mut` arm in `settings.rs`. The Settings page and the file
-  pick it up; read it where needed (`Settings::frac`).
+  pick it up; add a named accessor next to the others (`Settings::text_scale` and friends) and read that.
 - **A new screen**: add a `Screen` variant in `game/mod.rs`, handle it in
   `key_down` and `draw`.
 - **A new save field**: in `Sim` and what it holds, add `#[serde(default)]` so

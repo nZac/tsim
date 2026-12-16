@@ -136,9 +136,34 @@ impl Settings {
         *self.field_mut(i) = v.clamp(f.min as i32, f.max as i32) as u32;
     }
 
-    /// A value as a fraction (50 -> 0.5).
-    pub fn frac(&self, i: usize) -> f32 {
-        self.field(i) as f32 / 100.0
+    /// Text size in the panels, as a multiplier (1.0 is the default).
+    pub fn text_scale(&self) -> f32 {
+        pct(self.text_size)
+    }
+
+    /// Size of the round corner buttons, as a multiplier.
+    pub fn button_scale(&self) -> f32 {
+        pct(self.button_size)
+    }
+
+    /// How opaque the round corner buttons are, 0..1.
+    pub fn button_opacity(&self) -> f32 {
+        pct(self.button_opacity)
+    }
+
+    /// How opaque the panels are, 0..1.
+    pub fn panel_opacity(&self) -> f32 {
+        pct(self.panel_opacity)
+    }
+
+    /// Thickness of the hovered tile's outline (1.0 is the original, 0 none).
+    pub fn outline_width(&self) -> f32 {
+        pct(self.outline_width)
+    }
+
+    /// How dark sun shadows are, 0..1 (0 turns them off).
+    pub fn shadows(&self) -> f32 {
+        pct(self.shadows)
     }
 
     /// The settings as a JSON object of whole-number percentages.
@@ -187,6 +212,11 @@ impl Settings {
         }
         s
     }
+}
+
+/// A whole-number percentage as a fraction (50 -> 0.5).
+fn pct(v: u32) -> f32 {
+    v as f32 / 100.0
 }
 
 /// Where the settings document lives.

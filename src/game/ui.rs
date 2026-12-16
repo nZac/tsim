@@ -55,8 +55,8 @@ impl Layout {
             w,
             h,
             ui,
-            text: ui as f32 * settings.frac(0),
-            radius: (ui as f32 * 10.0 * settings.frac(1)).round().max(4.0) as i32,
+            text: ui as f32 * settings.text_scale(),
+            radius: (ui as f32 * 10.0 * settings.button_scale()).round().max(4.0) as i32,
             margin: ui as i32 * 5,
         }
     }
@@ -382,7 +382,7 @@ impl Game {
     /// With `preview` both panels are drawn open (the settings page uses this).
     pub(super) fn draw_play_ui(&self, canvas: &mut Canvas, s: &Session, l: &Layout, preview: bool) {
         let u = l.ui as i32;
-        let panel_alpha = (self.settings.frac(3) * 255.0) as u8;
+        let panel_alpha = (self.settings.panel_opacity() * 255.0) as u8;
         let (debug_open, help_open) = (s.debug_open || preview, s.help_open || preview);
         self.draw_labels(canvas, s, l);
         self.draw_popups(canvas, s, l);
@@ -433,7 +433,7 @@ impl Game {
             let (cx, cy) = l.center(b);
             let r = l.radius;
             // Translucent so the world shows through; firmer under the mouse.
-            let base = self.settings.frac(2);
+            let base = self.settings.button_opacity();
             let (fill_a, ring_a) = if hovered == Some(b) {
                 ((base + 0.4).min(1.0), (base + 0.55).min(1.0))
             } else {
