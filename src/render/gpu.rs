@@ -1012,7 +1012,11 @@ impl Gpu {
 /// 4x MSAA if the GPU can multisample the surface format, otherwise none.
 fn msaa_samples(adapter: &wgpu::Adapter, format: wgpu::TextureFormat) -> u32 {
     let flags = adapter.get_texture_format_features(format).flags;
-    if flags.sample_count_supported(4) { 4 } else { 1 }
+    if flags.sample_count_supported(4) {
+        4
+    } else {
+        1
+    }
 }
 
 fn make_msaa(
