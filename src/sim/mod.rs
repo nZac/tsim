@@ -8,18 +8,21 @@ pub mod calendar;
 pub mod clock;
 pub mod command;
 pub mod company;
+mod compat;
 pub mod economy;
 pub mod freight;
 pub mod grid;
 mod growth;
 pub mod industry;
 pub mod news;
+pub mod path;
 pub mod planner;
 mod rival;
 pub mod rng;
 pub mod roads;
 pub mod routes;
 pub mod stations;
+pub mod tile_use;
 pub mod towns;
 pub mod vehicles;
 
@@ -33,7 +36,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use towns::{House, Town};
 use vehicles::{Vehicle, VehicleId};
 
-use crate::world::World;
+use crate::world::{Scale, World};
 
 static VERSIONS: AtomicU64 = AtomicU64::new(1);
 
@@ -44,6 +47,51 @@ fn first_id() -> u32 {
 
 fn next_version() -> u64 {
     VERSIONS.fetch_add(1, Ordering::Relaxed)
+}
+
+/// A part of the world that is drawn or shown, with its own change counter
+/// (`Sim::versions`), so a renderer rebuilds only what changed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Layer {
+    /// Road tiles and their links.
+    Roads,
+    /// Houses and industry.
+    Buildings,
+    /// Stops.
+    Stations,
+    /// Routes and the vehicle list: nothing drawn as a structure, but panels
+    /// that list them redraw.
+    Routes,
+}
+
+/// One change counter per `Layer`. Not saved: every state gets fresh numbers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Versions {
+    pub roads: u64,
+    pub buildings: u64,
+    pub stations: u64,
+    pub routes: u64,
+}
+
+impl Default for Versions {
+    fn default() -> Self {
+        let v = next_version();
+        Self {
+            roads: v,
+            buildings: v,
+            stations: v,
+            routes: v,
+        }
+    }
+}
+
+impl Versions {
+    fn max(&self) -> u64 {
+        self.roads
+            .max(self.buildings)
+            .max(self.stations)
+            .max(self.routes)
+    }
 }
 
 /// Something that just happened, for the UI.
@@ -63,12 +111,18 @@ pub const BANKRUPT_AFTER_MONTHS: u8 = 3;
 /// One tick is one game hour.
 pub const TICKS_PER_DAY: u64 = 24;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// The whole game state. New feature state goes in its own `Default`
+/// sub-struct behind `#[serde(default)]` (like `prices`), so adding it is one
+/// line here and none in `Sim::new` (which fills the rest from `Default`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Sim {
     /// Ticks since the game began.
     pub tick: u64,
     /// Tiles per side (the world's size).
     pub size: u32,
+    /// How big a tile is on the ground (the world's scale).
+    #[serde(default = "Scale::legacy")]
+    pub scale: Scale,
     /// The player first, then rivals.
     pub companies: Vec<Company>,
     pub roads: Roads,
@@ -102,11 +156,17 @@ pub struct Sim {
     /// Things that just happened, for the UI to show (drained by it; not saved).
     #[serde(skip)]
     pub events: Vec<Event>,
+    /// What things cost (the inflation index; base values are game data).
+    #[serde(default)]
+    pub prices: economy::Prices,
     rng: Rng,
-    /// Changes whenever anything that is drawn as a structure (roads, buildings,
-    /// stops) changes. Not saved: every state gets a fresh number.
+    /// Changes whenever any layer changes: the largest of `versions`. Not
+    /// saved: every state gets a fresh number.
     #[serde(skip, default = "next_version")]
     pub version: u64,
+    /// Per-layer change counters, for rebuilding only what changed.
+    #[serde(skip)]
+    pub versions: Versions,
 }
 
 impl Sim {
@@ -115,29 +175,22 @@ impl Sim {
         let companies = (0..=rivals)
             .map(|i| Company::new(i as CompanyId, i > 0))
             .collect();
+        let cells = (world.size * world.size) as usize;
         let mut sim = Self {
-            tick: 0,
             size: world.size,
+            scale: world.scale(),
             companies,
             roads: Roads::new(world.size),
-            towns: Vec::new(),
-            houses: Vec::new(),
-            house_grid: vec![0; (world.size * world.size) as usize],
-            stations: Vec::new(),
+            house_grid: vec![0; cells],
             next_station_id: 1,
-            vehicles: Vec::new(),
             next_vehicle_id: 1,
-            routes: Vec::new(),
             next_route_id: 1,
-            events: Vec::new(),
-            news: Vec::new(),
-            industries: Vec::new(),
             next_industry_id: 1,
-            industries_placed: false,
-            industry_grid: vec![0; (world.size * world.size) as usize],
+            industry_grid: vec![0; cells],
             rng: Rng::new(world.seed),
-            version: next_version(),
+            ..Self::default()
         };
+        sim.version = sim.versions.max();
         sim.generate_towns(world);
         sim.generate_industries(world);
         sim
@@ -145,9 +198,11 @@ impl Sim {
 
     /// Restores what is not saved; call after deserializing.
     pub fn after_load(&mut self) {
+        self.version = self.versions.max();
         self.rebuild_house_grid();
         self.rebuild_industry_grid();
         self.recount_population();
+        self.adopt_kinds();
         self.adopt_routes();
     }
 
@@ -155,9 +210,27 @@ impl Sim {
         (t.1 * self.size + t.0) as usize
     }
 
-    /// Marks the structures as changed.
-    pub fn changed(&mut self) {
-        self.version = next_version();
+    /// Manhattan distance between two tiles in whole metres, for money maths.
+    pub fn distance_m(&self, a: Tile, b: Tile) -> u32 {
+        let tiles = a.0.abs_diff(b.0) + a.1.abs_diff(b.1);
+        self.scale.metres(tiles as f32).round() as u32
+    }
+
+    /// How many tiles a stop's catchment reaches in each direction.
+    pub fn catchment_reach(&self) -> i64 {
+        self.scale.tiles(economy::CATCHMENT_M).round() as i64
+    }
+
+    /// Marks one layer as changed.
+    pub fn changed_layer(&mut self, layer: Layer) {
+        let v = next_version();
+        match layer {
+            Layer::Roads => self.versions.roads = v,
+            Layer::Buildings => self.versions.buildings = v,
+            Layer::Stations => self.versions.stations = v,
+            Layer::Routes => self.versions.routes = v,
+        }
+        self.version = v;
     }
 
     /// Whole days since the game began.
@@ -214,11 +287,15 @@ impl Sim {
     fn end_month(&mut self) {
         self.station_month();
         self.industry_month();
+        let (road_upkeep, stop_upkeep) = (
+            self.price(economy::Price::RoadUpkeep),
+            self.price(economy::Price::StopUpkeep),
+        );
         for i in 0..self.companies.len() {
             let id = i as CompanyId;
             let roads = self.roads.count_owned(id) as i64;
             let stops = self.stations.iter().filter(|s| s.owner == id).count() as i64;
-            let upkeep = (roads * economy::ROAD_UPKEEP + stops * economy::STATION_UPKEEP) / 12;
+            let upkeep = (roads * road_upkeep + stops * stop_upkeep) / 12;
             if upkeep > 0 {
                 self.companies[i].book(Category::Property, -upkeep);
             }
@@ -268,7 +345,8 @@ impl Sim {
                 self.vehicles.retain(|v| v.owner != id);
                 self.stations.retain(|s| s.owner != id);
                 self.routes.retain(|r| r.owner != id);
-                self.changed();
+                self.changed_layer(Layer::Stations);
+                self.changed_layer(Layer::Routes);
                 self.post(
                     news::NewsKind::Warning,
                     format!("{name} HAS GONE BANKRUPT"),

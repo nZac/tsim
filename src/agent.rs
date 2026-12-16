@@ -185,7 +185,7 @@ fn news_json(n: &News) -> Value {
 /// The game state from one company's point of view.
 pub fn observe(sim: &Sim, me: CompanyId) -> Value {
     let c = sim.company(me);
-    let cat = |l: &[Money; 5]| {
+    let cat = |l: &[Money; crate::sim::company::Category::COUNT]| {
         json!({
             "income": l[Category::Income as usize],
             "running": l[Category::Running as usize],
@@ -355,38 +355,47 @@ pub fn observe(sim: &Sim, me: CompanyId) -> Value {
         "my_routes": routes,
         "my_vehicles": vehicles,
         "latest_news_id": sim.news.last().map_or(0, |n| n.id),
-        "prices": prices(),
+        "prices": prices(sim),
     })
 }
 
-fn prices() -> Value {
+fn prices(sim: &Sim) -> Value {
+    use crate::sim::stations::StationKind;
+    use crate::sim::vehicles::{Carries, VehicleKind};
+    let tile_m = |tiles: u32| sim.scale.metres(tiles as f32).round() as u32;
+    let (bus, truck) = (VehicleKind::Bus, VehicleKind::Truck);
     json!({
-        "road_tile": ROAD_TILE,
-        "road_slope_extra_per_unit": ROAD_SLOPE,
-        "road_remove": ROAD_REMOVE,
-        "road_upkeep_per_tile_year": ROAD_UPKEEP,
-        "stop": STATION,
-        "stop_upkeep_year": STATION_UPKEEP,
-        "stop_catchment_radius": CATCHMENT,
-        "bus": BUS_PRICE,
+        "road_tile": sim.price(Price::RoadTile),
+        "road_slope_extra_per_unit": sim.price(Price::RoadSlope),
+        "road_remove": sim.price(Price::RoadRemove),
+        "road_upkeep_per_tile_year": sim.price(Price::RoadUpkeep),
+        "stop": sim.price(Price::Stop(StationKind::Bus)),
+        "stop_upkeep_year": sim.price(Price::StopUpkeep),
+        "stop_catchment_radius": sim.catchment_reach(),
+        "bus": sim.price(Price::Vehicle(bus)),
         "bus_resale_pct": BUS_RESALE_PCT,
-        "bus_running_year": BUS_RUNNING,
-        "bus_capacity": BUS_CAPACITY,
-        "bus_tiles_per_day": BUS_SPEED * TICKS_PER_DAY as f32,
-        "truck_stop": TRUCK_STOP,
-        "truck": TRUCK_PRICE,
-        "truck_running_year": TRUCK_RUNNING,
-        "truck_capacity_tonnes": TRUCK_CAPACITY,
+        "bus_running_year": sim.price(Price::Running(bus)),
+        "bus_capacity": bus.spec().capacity,
+        "bus_tiles_per_day": bus.spec().tiles_per_tick(sim.scale) * TICKS_PER_DAY as f32,
+        "truck_stop": sim.price(Price::Stop(StationKind::Truck)),
+        "truck": sim.price(Price::Vehicle(truck)),
+        "truck_running_year": sim.price(Price::Running(truck)),
+        "truck_capacity_tonnes": truck.spec().capacity,
         "freight_cents_per_tonne_base_and_per_tile": crate::sim::industry::Cargo::ALL
             .iter()
-            .map(|&c| (c.name().to_lowercase(), freight_rates(c)))
+            .map(|&c| {
+                let (base, per_km) = freight_rates(c);
+                let per_tile = (per_km as f32 * sim.scale.metres_per_tile / 1000.0).round() as i64;
+                let inflate = |cents| sim.prices.inflate(cents);
+                (c.name().to_lowercase(), (inflate(base), inflate(per_tile)))
+            })
             .collect::<std::collections::BTreeMap<_, _>>(),
-        "demolish_house_base": HOUSE_DEMOLISH,
-        "demolish_house_per_resident": HOUSE_DEMOLISH_PER_RESIDENT,
+        "demolish_house_base": sim.price(Price::HouseDemolish),
+        "demolish_house_per_resident": sim.price(Price::HouseDemolishPerResident),
         "opinion_lost_per_house": format!("{OPINION_PER_HOUSE} + 1 per {OPINION_RESIDENTS_PER_POINT} residents"),
         "opinion_low": OPINION_LOW,
-        "fare_example_10_tiles": fare(10, 1),
-        "fare_example_30_tiles": fare(30, 3),
+        "fare_example_10_tiles": sim.delivery_pay(Carries::Passengers, tile_m(10), 1),
+        "fare_example_30_tiles": sim.delivery_pay(Carries::Passengers, tile_m(30), 3),
     })
 }
 

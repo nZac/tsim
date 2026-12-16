@@ -2,23 +2,25 @@
 //! picking passengers up and dropping them off for fares.
 
 use super::Sim;
+use super::command::Refusal;
 use super::company::{Category, CompanyId};
 use super::economy::*;
 use super::industry::Cargo;
 use super::roads::Tile;
+use super::routes::RouteSpec;
 use super::stations::{StationId, StationKind};
+use crate::world::{Scale, TIME_SCALE};
 use serde::{Deserialize, Serialize};
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::HashMap;
 
 pub type VehicleId = u32;
 
-/// How far right of the road's centre line buses drive, in tiles.
-pub const LANE_OFFSET: f32 = 0.14;
+/// How far right of the road's centre line vehicles drive: the middle of a
+/// 3.5 m lane (0.14 legacy tiles).
+pub const LANE_OFFSET_M: f32 = 1.68;
 
 /// What sort of vehicle something is. Buses carry passengers; trucks carry
 /// one cargo.
-#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VehicleKind {
@@ -29,7 +31,6 @@ pub enum VehicleKind {
 
 /// The fixed facts about a kind of vehicle. Prices here are base values; read
 /// what a company actually pays through `Sim::price`.
-#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VehicleSpec {
     /// "BUS": names vehicles ("BUS 3") and labels the UI.
@@ -42,39 +43,44 @@ pub struct VehicleSpec {
     pub running: Money,
     /// Passengers or tonnes it holds.
     pub capacity: u32,
-    /// Tiles it drives per tick (one hour).
-    pub speed: f32,
+    /// Real top speed in km/h; see `tiles_per_tick`.
+    pub speed_kmh: f32,
     /// Ticks it stands at a stop to unload and load.
     pub dwell: u32,
     /// The kind of stop it calls at.
     pub stop: StationKind,
 }
 
-#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+impl VehicleSpec {
+    /// Tiles it drives per tick (one game hour) on a grid of `scale`: its real
+    /// speed slowed by `TIME_SCALE`.
+    pub fn tiles_per_tick(&self, scale: Scale) -> f32 {
+        scale.tiles(self.speed_kmh * 1000.0 / TIME_SCALE)
+    }
+}
+
 const BUS: VehicleSpec = VehicleSpec {
     name: "BUS",
     plural: "BUSES",
     price: BUS_PRICE,
     running: BUS_RUNNING,
     capacity: BUS_CAPACITY,
-    speed: BUS_SPEED,
+    speed_kmh: BUS_SPEED_KMH,
     dwell: BUS_DWELL,
     stop: StationKind::Bus,
 };
 
-#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
 const TRUCK: VehicleSpec = VehicleSpec {
     name: "TRUCK",
     plural: "TRUCKS",
     price: TRUCK_PRICE,
     running: TRUCK_RUNNING,
     capacity: TRUCK_CAPACITY,
-    speed: BUS_SPEED,
+    speed_kmh: BUS_SPEED_KMH,
     dwell: BUS_DWELL,
     stop: StationKind::Truck,
 };
 
-#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
 impl VehicleKind {
     pub const ALL: [VehicleKind; 2] = [VehicleKind::Bus, VehicleKind::Truck];
 
@@ -87,7 +93,6 @@ impl VehicleKind {
 }
 
 /// What a vehicle carries: passengers, or tonnes of one cargo.
-#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Carries {
     Passengers,
@@ -118,6 +123,10 @@ pub struct Vehicle {
     pub owner: CompanyId,
     /// "BUS 3": numbered per company.
     pub name: String,
+    /// What sort of vehicle it is. Older saves lack it; `Sim::after_load`
+    /// derives it from `freight`.
+    #[serde(default)]
+    pub kind: VehicleKind,
     /// The route it is on.
     #[serde(default)]
     pub line: super::routes::RouteId,
@@ -138,7 +147,8 @@ pub struct Vehicle {
     pub path: Vec<Tile>,
     pub cargo: Vec<Load>,
     pub capacity: u32,
-    /// Trucks: the cargo it carries (buses carry passengers).
+    /// The cargo it carries, if any (buses carry passengers). The saved form
+    /// of `carries()`.
     #[serde(default)]
     pub freight: Option<super::industry::Cargo>,
     pub profit_this_year: Money,
@@ -147,17 +157,12 @@ pub struct Vehicle {
 }
 
 impl Vehicle {
-    /// What sort of vehicle it is (a truck if it carries freight).
-    #[allow(dead_code)] // A0 contract; drop once a caller lands.
+    /// What sort of vehicle it is.
     pub fn kind(&self) -> VehicleKind {
-        match self.freight {
-            Some(_) => VehicleKind::Truck,
-            None => VehicleKind::Bus,
-        }
+        self.kind
     }
 
     /// Passengers, or the one cargo it is set to carry.
-    #[allow(dead_code)] // A0 contract; drop once a caller lands.
     pub fn carries(&self) -> Carries {
         match self.freight {
             Some(c) => Carries::Cargo(c),
@@ -174,54 +179,35 @@ impl Vehicle {
     }
 }
 
+/// The road network as a search graph: every road tile, joined to the road
+/// tiles it links to, one step each.
+pub struct RoadGraph<'a>(pub &'a super::roads::Roads);
+
+impl super::path::Graph for RoadGraph<'_> {
+    type Node = Tile;
+
+    fn edges(&self, t: Tile, out: &mut Vec<(Tile, u32)>) {
+        out.extend(self.0.neighbours(t).map(|n| (n, 1)));
+    }
+
+    fn estimate(&self, t: Tile, goal: Tile) -> u32 {
+        t.0.abs_diff(goal.0) + t.1.abs_diff(goal.1)
+    }
+}
+
 /// Shortest road path between two tiles (both ends included), over everyone's roads.
 pub fn find_path(sim: &Sim, from: Tile, to: Tile) -> Option<Vec<Tile>> {
     if !sim.roads.has(from) || !sim.roads.has(to) {
         return None;
     }
-    if from == to {
-        return Some(vec![from]);
-    }
-    let h = |t: Tile| t.0.abs_diff(to.0) + t.1.abs_diff(to.1);
-    let mut open = BinaryHeap::new();
-    let mut came: HashMap<Tile, Tile> = HashMap::new();
-    let mut cost: HashMap<Tile, u32> = HashMap::new();
-    cost.insert(from, 0);
-    open.push(Reverse((h(from), 0u32, from)));
-    let mut expanded = 0;
-    while let Some(Reverse((_, g, t))) = open.pop() {
-        if t == to {
-            let mut path = vec![t];
-            let mut at = t;
-            while let Some(&p) = came.get(&at) {
-                path.push(p);
-                at = p;
-            }
-            path.reverse();
-            return Some(path);
-        }
-        if cost.get(&t).is_some_and(|&c| c < g) {
-            continue;
-        }
-        expanded += 1;
-        if expanded > 400_000 {
-            return None;
-        }
-        for n in sim.roads.neighbours(t) {
-            let ng = g + 1;
-            if cost.get(&n).is_none_or(|&c| ng < c) {
-                cost.insert(n, ng);
-                came.insert(n, t);
-                open.push(Reverse((ng + h(n), ng, n)));
-            }
-        }
-    }
-    None
+    let cap = super::path::cap_for(sim.size, 400_000);
+    super::path::astar(&RoadGraph(&sim.roads), from, to, cap)
 }
 
-/// The points a bus drives through along `path`: each tile's centre, moved into
-/// the right-hand lane (mitred at corners so turns are smooth).
-pub fn lane_points(path: &[Tile]) -> Vec<[f32; 2]> {
+/// The points a bus drives through along `path`: each tile's centre, moved
+/// `offset` tiles into the right-hand lane (mitred at corners so turns are
+/// smooth).
+pub fn lane_points(path: &[Tile], offset: f32) -> Vec<[f32; 2]> {
     let dir = |a: Tile, b: Tile| [b.0 as f32 - a.0 as f32, b.1 as f32 - a.1 as f32];
     let right = |d: [f32; 2]| [-d[1], d[0]];
     let n = path.len();
@@ -249,7 +235,7 @@ pub fn lane_points(path: &[Tile]) -> Vec<[f32; 2]> {
                 let k = 1.0 / (1.0 + dot);
                 [(a[0] + b[0]) * k, (a[1] + b[1]) * k]
             };
-            [c[0] + off[0] * LANE_OFFSET, c[1] + off[1] * LANE_OFFSET]
+            [c[0] + off[0] * offset, c[1] + off[1] * offset]
         })
         .collect()
 }
@@ -301,37 +287,36 @@ impl Sim {
         Ok(())
     }
 
-    /// A new vehicle on route `line` (a truck if it carries `freight`),
+    /// A new vehicle of `kind` on route `line` (carrying `freight`, if any),
     /// standing at its first stop, about to load.
     pub(super) fn spawn_vehicle(
         &mut self,
         owner: CompanyId,
         line: super::routes::RouteId,
-        freight: Option<super::industry::Cargo>,
+        kind: VehicleKind,
+        freight: Option<Cargo>,
     ) -> VehicleId {
+        let spec = kind.spec();
         let route = self.route(line).expect("checked").stops.clone();
         let id = self.next_vehicle_id;
         self.next_vehicle_id += 1;
         let number = self
             .vehicles
             .iter()
-            .filter(|v| v.owner == owner && v.freight.is_some() == freight.is_some())
+            .filter(|v| v.owner == owner && v.kind == kind)
             .count()
             + 1;
-        let (kind, capacity) = match freight {
-            Some(_) => ("TRUCK", TRUCK_CAPACITY),
-            None => ("BUS", BUS_CAPACITY),
-        };
         let tile = self.station(route[0]).expect("checked").tile;
         let p = [tile.0 as f32 + 0.5, tile.1 as f32 + 0.5];
         self.vehicles.push(Vehicle {
             id,
             owner,
-            name: format!("{kind} {number}"),
+            name: format!("{} {number}", spec.name),
+            kind,
             line,
             route,
             next: 0,
-            state: State::Loading(BUS_DWELL),
+            state: State::Loading(spec.dwell),
             pos: p,
             prev: p,
             heading: 0.0,
@@ -339,7 +324,7 @@ impl Sim {
             waypoints: Vec::new(),
             path: Vec::new(),
             cargo: Vec::new(),
-            capacity,
+            capacity: spec.capacity,
             freight,
             profit_this_year: 0,
             profit_last_year: 0,
@@ -347,8 +332,119 @@ impl Sim {
         });
         // Loading starts with the arrival bookkeeping (it is "at" its first stop).
         let i = self.vehicles.len() - 1;
-        self.arrive(i);
+        self.call_at(i);
         id
+    }
+
+    /// What a new vehicle of `kind` on a route costs (carrying `freight`, if
+    /// any), or why it can't run there.
+    pub(super) fn quote_buy(
+        &self,
+        company: CompanyId,
+        kind: VehicleKind,
+        route: &RouteSpec,
+        freight: Option<Cargo>,
+    ) -> Result<Money, Refusal> {
+        let spec = kind.spec();
+        let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
+        self.check_route(company, &stops).map_err(Refusal::new)?;
+        if self.stops_kind(&stops) != Some(spec.stop) {
+            return Err(Refusal::new(format!(
+                "{} NEED {}",
+                spec.plural,
+                spec.stop.plural()
+            )));
+        }
+        if let Some(c) = freight
+            && !self.route_cargoes(&stops).contains(&c)
+        {
+            return Err(Refusal::new(format!(
+                "NO STOP ON THIS ROUTE BOTH GETS AND TAKES {}",
+                c.name()
+            )));
+        }
+        Ok(self.price(Price::Vehicle(kind)))
+    }
+
+    /// Buys the vehicle `quote_buy` priced; the first on a route makes the news.
+    pub(super) fn apply_buy(
+        &mut self,
+        company: CompanyId,
+        kind: VehicleKind,
+        route: &RouteSpec,
+        freight: Option<Cargo>,
+    ) {
+        let line = self.resolve_route(company, route);
+        let opens = self.vehicles_on(line).next().is_none();
+        self.spawn_vehicle(company, line, kind, freight);
+        if opens {
+            let stops = self.route(line).expect("resolved").stops.clone();
+            let tile = self.station(stops[0]).map(|s| s.tile);
+            let what = match freight {
+                Some(c) => format!("A {}", c.name()),
+                None => format!("A {}", kind.spec().name),
+            };
+            let text = format!(
+                "{} OPENS {what} ROUTE: {}",
+                self.company(company).name,
+                self.route_summary(&stops)
+            );
+            self.post(super::news::NewsKind::Company, text, Some(company), tile);
+        }
+    }
+
+    /// `Command::SellBus`: part of the price back (a negative cost).
+    pub(super) fn quote_sell(&self, company: CompanyId, id: VehicleId) -> Result<Money, Refusal> {
+        match self.vehicle(id) {
+            Some(v) if v.owner == company => {
+                Ok(-self.price(Price::Vehicle(v.kind())) * BUS_RESALE_PCT / 100)
+            }
+            Some(_) => Err(Refusal::new("NOT YOUR BUS")),
+            None => Err(Refusal::new("NO SUCH BUS")),
+        }
+    }
+
+    pub(super) fn apply_sell(&mut self, id: VehicleId) {
+        self.vehicles.retain(|v| v.id != id);
+    }
+
+    /// `Command::SetRoute`: free, if the vehicle can drive the route.
+    pub(super) fn quote_set_route(
+        &self,
+        company: CompanyId,
+        id: VehicleId,
+        route: &RouteSpec,
+    ) -> Result<Money, Refusal> {
+        match self.vehicle(id) {
+            Some(v) if v.owner == company => {
+                let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
+                self.check_route(company, &stops).map_err(Refusal::new)?;
+                self.fits_vehicles(&stops, [v]).map_err(Refusal::new)?;
+                Ok(0)
+            }
+            Some(_) => Err(Refusal::new("NOT YOUR BUS")),
+            None => Err(Refusal::new("NO SUCH BUS")),
+        }
+    }
+
+    pub(super) fn apply_set_route(&mut self, company: CompanyId, id: VehicleId, route: &RouteSpec) {
+        let line = self.resolve_route(company, route);
+        let stops = self.route(line).expect("resolved").stops.clone();
+        if let Some(v) = self.vehicles.iter_mut().find(|v| v.id == id) {
+            v.line = line;
+            v.route = stops;
+            v.next = 0;
+            v.state = State::Lost(0); // re-plan next tick
+        }
+    }
+
+    /// Older saves: vehicles had no kind, only `freight`.
+    pub(super) fn adopt_kinds(&mut self) {
+        for v in &mut self.vehicles {
+            if v.kind == VehicleKind::Bus && v.freight.is_some() {
+                v.kind = VehicleKind::Truck;
+            }
+        }
     }
 
     pub fn vehicles_calling_at(&self, id: StationId) -> usize {
@@ -386,7 +482,7 @@ impl Sim {
         let v = &mut self.vehicles[i];
         match path {
             Some(path) => {
-                v.waypoints = lane_points(&path);
+                v.waypoints = lane_points(&path, self.scale.tiles(LANE_OFFSET_M));
                 v.path = path;
                 v.state = State::Driving;
             }
@@ -399,11 +495,11 @@ impl Sim {
     }
 
     fn drive(&mut self, i: usize) {
-        let mut budget = BUS_SPEED;
+        let mut budget = self.vehicles[i].kind().spec().tiles_per_tick(self.scale);
         loop {
             let v = &self.vehicles[i];
             let Some(&wp) = v.waypoints.first() else {
-                self.arrive(i);
+                self.call_at(i);
                 return;
             };
             // The road ahead was dug up: find another way.
@@ -433,16 +529,14 @@ impl Sim {
         }
     }
 
-    /// At a stop: passengers from elsewhere get off and pay; waiting ones get on.
-    fn arrive(&mut self, i: usize) {
-        if self.vehicles[i].freight.is_some() {
-            self.arrive_truck(i);
-            return;
-        }
+    /// A vehicle at a stop, whatever it carries: what it brought from
+    /// elsewhere is delivered and paid for if the stop takes it, then it loads
+    /// what is waiting for it and stands for its dwell time.
+    pub(super) fn call_at(&mut self, i: usize) {
         let today = self.day();
-        let (owner, sid) = {
+        let (owner, sid, what, spec) = {
             let v = &self.vehicles[i];
-            (v.owner, v.target())
+            (v.owner, v.target(), v.carries(), v.kind.spec())
         };
         let Some(st) = self.station(sid) else {
             // The stop is gone: skip it.
@@ -451,24 +545,33 @@ impl Sim {
             v.state = State::Loading(0);
             return;
         };
-        let (here, accepts) = (st.tile, self.accepts(st));
-        let mut income = 0;
+        let (here, accepts) = (st.tile, self.station_accepts(st, what));
+        let mut income: Money = 0;
         let mut delivered = 0;
         if accepts {
-            let tiles: HashMap<StationId, Tile> =
-                self.stations.iter().map(|s| (s.id, s.tile)).collect();
-            let v = &mut self.vehicles[i];
-            v.cargo.retain(|l| {
+            let metres: HashMap<StationId, u32> = self
+                .stations
+                .iter()
+                .map(|s| (s.id, self.distance_m(s.tile, here)))
+                .collect();
+            let mut cargo = std::mem::take(&mut self.vehicles[i].cargo);
+            cargo.retain(|l| {
                 if l.from == sid {
                     return true;
                 }
-                let from = tiles.get(&l.from).copied().unwrap_or(here);
-                let dist = from.0.abs_diff(here.0) + from.1.abs_diff(here.1);
-                income += fare(dist, today - l.day) * l.count as Money;
+                let dist = metres.get(&l.from).copied().unwrap_or(0);
+                income += self.delivery_pay(what, dist, today - l.day) * l.count as Money;
                 delivered += l.count;
                 false
             });
+            let v = &mut self.vehicles[i];
+            v.cargo = cargo;
             v.profit_this_year += income;
+        }
+        if delivered > 0
+            && let Carries::Cargo(c) = what
+        {
+            self.deliver(here, c, delivered);
         }
         let room = {
             let v = &self.vehicles[i];
@@ -476,42 +579,46 @@ impl Sim {
         };
         let st = self.station_mut(sid).expect("exists");
         st.delivered_month += delivered;
-        let mut boarded = 0;
         let first_visit = st.owner == owner && st.last_pickup.is_none();
-        if st.owner == owner {
-            boarded = room.min(st.waiting);
-            st.waiting -= boarded;
-            st.boarded_month += boarded;
+        let mut loaded = 0;
+        if st.owner == owner
+            && let Some(n) = st.take(what, room)
+        {
+            loaded = n;
+            st.boarded_month += n;
             st.last_pickup = Some(today);
         }
         let town = st.town;
-        if let Some(t) = town {
-            self.towns[t as usize].boarded_month += boarded;
+        if what == Carries::Passengers
+            && let Some(t) = town
+        {
+            self.towns[t as usize].boarded_month += loaded;
             // The company's first bus into this town makes the news.
             let before = self.stations.iter().any(|o| {
                 o.owner == owner && o.town == Some(t) && o.id != sid && o.last_pickup.is_some()
             });
             if first_visit && !before {
                 let text = format!(
-                    "FIRST {} BUS ARRIVES IN {}",
+                    "FIRST {} {} ARRIVES IN {}",
                     self.company(owner).name,
+                    spec.name,
                     self.towns[t as usize].name
                 );
                 self.post(super::news::NewsKind::Town, text, Some(owner), Some(here));
             }
         }
         let v = &mut self.vehicles[i];
-        if boarded > 0 {
+        if loaded > 0 {
             match v.cargo.iter_mut().find(|l| l.from == sid && l.day == today) {
-                Some(l) => l.count += boarded,
+                Some(l) => l.count += loaded,
                 None => v.cargo.push(Load {
                     from: sid,
-                    count: boarded,
+                    count: loaded,
                     day: today,
                 }),
             }
         }
-        v.state = State::Loading(BUS_DWELL);
+        v.state = State::Loading(spec.dwell);
         if income > 0 {
             self.company_mut(owner).book(Category::Income, income);
             self.events.push(super::Event::Income {
@@ -526,10 +633,7 @@ impl Sim {
     pub(super) fn vehicles_day(&mut self) {
         for i in 0..self.vehicles.len() {
             let owner = self.vehicles[i].owner;
-            let daily = match self.vehicles[i].freight {
-                Some(_) => TRUCK_RUNNING / 365,
-                None => BUS_RUNNING / 365,
-            };
+            let daily = self.price(Price::Running(self.vehicles[i].kind())) / 365;
             self.vehicles[i].profit_this_year -= daily;
             self.company_mut(owner).book(Category::Running, -daily);
         }
@@ -612,7 +716,7 @@ mod tests {
 
     #[test]
     fn lanes_keep_right_and_turn_smoothly() {
-        let pts = lane_points(&l_path((0, 0), (2, 2)));
+        let pts = lane_points(&l_path((0, 0), (2, 2)), 0.14);
         // Heading east along z = 0.5: the right-hand lane is south (+z).
         assert!(pts[0][1] > 0.5);
         // The corner point sits inside the turn.
@@ -740,8 +844,15 @@ mod tests {
         assert_eq!(bus.carries(), Carries::Passengers);
         assert_eq!(bus.capacity, bus.kind().spec().capacity);
         assert!(bus.name.starts_with(bus.kind().spec().name));
+        // An old save's truck: freight but no kind. Loading gives it one.
         let mut truck = bus.clone();
         truck.freight = Some(Cargo::Ore);
+        let json = serde_json::to_string(&truck)
+            .unwrap()
+            .replace(r#""kind":"bus","#, "");
+        s.vehicles.push(serde_json::from_str(&json).unwrap());
+        s.after_load();
+        let truck = s.vehicles.last().unwrap();
         assert_eq!(truck.kind(), VehicleKind::Truck);
         assert_eq!(truck.carries(), Carries::Cargo(Cargo::Ore));
     }
@@ -755,8 +866,8 @@ mod tests {
             (BUS_PRICE, BUS_RUNNING, BUS_CAPACITY)
         );
         assert_eq!(
-            (bus.speed, bus.dwell, bus.stop),
-            (BUS_SPEED, BUS_DWELL, StationKind::Bus)
+            (bus.tiles_per_tick(Scale::LEGACY), bus.dwell, bus.stop),
+            (0.25, BUS_DWELL, StationKind::Bus)
         );
         let truck = VehicleKind::Truck.spec();
         assert_eq!((truck.name, truck.plural), ("TRUCK", "TRUCKS"));
@@ -765,8 +876,8 @@ mod tests {
             (TRUCK_PRICE, TRUCK_RUNNING, TRUCK_CAPACITY)
         );
         assert_eq!(
-            (truck.speed, truck.dwell, truck.stop),
-            (BUS_SPEED, BUS_DWELL, StationKind::Truck)
+            (truck.tiles_per_tick(Scale::LEGACY), truck.dwell, truck.stop),
+            (0.25, BUS_DWELL, StationKind::Truck)
         );
     }
 

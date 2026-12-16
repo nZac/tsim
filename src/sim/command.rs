@@ -2,15 +2,22 @@
 //! built-in rivals and external AI agents all go through `Sim::apply`, with the
 //! same rules and prices. `Sim::quote` answers "what would this cost, and is it
 //! allowed?" without changing anything, for previews.
+//!
+//! This file holds the command list and the shared checks (the company exists
+//! and is solvent, it can afford the cost, the cost is booked). Each command's
+//! rules live with its subsystem as a `quote_*` / `apply_*` pair: roads in
+//! `roads.rs`, stops in `stations.rs`, houses in `towns.rs`, vehicles in
+//! `vehicles.rs`, routes in `routes.rs`. A new command is a variant here, one
+//! line in each match, and its handlers in its subsystem.
 
-use super::Sim;
+use super::{Layer, Sim};
 use super::company::{Category, CompanyId};
-use super::economy::*;
+use super::economy::{Money, fmt_money};
 use super::industry::Cargo;
-use super::roads::{Dir, Owner, Tile};
+use super::roads::Tile;
 use super::routes::{RouteId, RouteSpec};
-use super::stations::{START_RATING, Station, StationId, StationKind, straight};
-use super::vehicles::VehicleId;
+use super::stations::{StationId, StationKind};
+use super::vehicles::{VehicleId, VehicleKind};
 use crate::world::World;
 use serde::{Deserialize, Serialize};
 
@@ -57,6 +64,24 @@ pub enum Command {
 }
 
 impl Command {
+    /// The layer the command changes.
+    fn layer(&self) -> Layer {
+        match self {
+            Command::BuildRoad { .. } | Command::RemoveRoad { .. } => Layer::Roads,
+            Command::BuildStation { .. }
+            | Command::BuildTruckStop { .. }
+            | Command::RemoveStation { .. } => Layer::Stations,
+            Command::DemolishHouse { .. } => Layer::Buildings,
+            Command::BuyBus { .. }
+            | Command::BuyTruck { .. }
+            | Command::SellBus { .. }
+            | Command::SetRoute { .. }
+            | Command::CreateRoute { .. }
+            | Command::EditRoute { .. }
+            | Command::DeleteRoute { .. } => Layer::Routes,
+        }
+    }
+
     /// The ledger category the command's cost is booked under.
     fn category(&self) -> Category {
         match self {
@@ -92,7 +117,7 @@ impl Refusal {
         }
     }
 
-    fn at(reason: impl Into<String>, tile: Tile) -> Self {
+    pub fn at(reason: impl Into<String>, tile: Tile) -> Self {
         Self {
             reason: reason.into(),
             tile: Some(tile),
@@ -110,57 +135,6 @@ impl std::fmt::Display for Refusal {
 }
 
 impl Sim {
-    /// The kind of stop a route is made of (its first stop's).
-    pub fn stops_kind(&self, stops: &[StationId]) -> Option<StationKind> {
-        stops
-            .first()
-            .and_then(|&id| self.station(id))
-            .map(|s| s.kind)
-    }
-
-    /// Whether these vehicles can drive these stops: buses need bus stops and
-    /// trucks truck stops.
-    fn fits_vehicles<'a>(
-        &self,
-        stops: &[StationId],
-        vehicles: impl IntoIterator<Item = &'a super::vehicles::Vehicle>,
-    ) -> Result<(), String> {
-        let kind = self.stops_kind(stops);
-        for v in vehicles {
-            match (v.freight.is_some(), kind) {
-                (true, Some(StationKind::Bus)) => {
-                    return Err(format!("{} NEEDS TRUCK STOPS", v.name));
-                }
-                (false, Some(StationKind::Truck)) => {
-                    return Err(format!("{} NEEDS BUS STOPS", v.name));
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    /// What it costs to put road on one tile (0 if it already has road).
-    pub fn road_tile_cost(&self, world: &World, t: Tile) -> Result<Money, Refusal> {
-        if !world.contains(t.0 as i64, t.1 as i64) {
-            return Err(Refusal::at("OUTSIDE THE WORLD", t));
-        }
-        if self.roads.has(t) {
-            return Ok(0);
-        }
-        if world.tile_is_wet(t.0, t.1) {
-            return Err(Refusal::at("WATER", t));
-        }
-        if self.house_at(t).is_some() || self.industry_at(t).is_some() {
-            return Err(Refusal::at("BUILDING IN THE WAY", t));
-        }
-        let slope = world.tile_slope(t.0, t.1);
-        if slope > ROAD_MAX_SLOPE {
-            return Err(Refusal::at("TOO STEEP", t));
-        }
-        Ok(ROAD_TILE + (slope * ROAD_SLOPE as f32).round() as Money)
-    }
-
     /// The cost of a command for a company (negative for income), or why it is refused.
     pub fn quote(
         &self,
@@ -176,141 +150,23 @@ impl Sim {
             return Err(Refusal::new("BANKRUPT"));
         }
         match cmd {
-            Command::BuildRoad { path } => {
-                if path.is_empty() {
-                    return Err(Refusal::new("EMPTY ROAD"));
-                }
-                if let Some(w) = path.windows(2).find(|w| Dir::between(w[0], w[1]).is_none()) {
-                    return Err(Refusal::at("ROAD TILES MUST BE ADJACENT", w[1]));
-                }
-                let mut cost = 0;
-                for &t in path {
-                    cost += self.road_tile_cost(world, t)?;
-                }
-                Ok(cost)
+            Command::BuildRoad { path } => self.quote_build_road(world, path),
+            Command::RemoveRoad { tiles } => self.quote_remove_road(company, tiles),
+            Command::BuildStation { tile } => self.quote_build_stop(world, StationKind::Bus, *tile),
+            Command::BuildTruckStop { tile } => {
+                self.quote_build_stop(world, StationKind::Truck, *tile)
             }
-            Command::RemoveRoad { tiles } => {
-                let mut count = 0;
-                let mut last_refusal = None;
-                for &t in tiles {
-                    if self.station_at(t).is_some() {
-                        last_refusal = Some(Refusal::at("REMOVE THE STOP FIRST", t));
-                        continue;
-                    }
-                    match self.roads.owner(t) {
-                        Some(Owner::Company(id)) if id == company => count += 1,
-                        Some(Owner::Town) => last_refusal = Some(Refusal::at("TOWN ROAD", t)),
-                        Some(Owner::Company(id)) => {
-                            last_refusal = Some(Refusal::at(
-                                format!("OWNED BY {}", self.company(id).name),
-                                t,
-                            ))
-                        }
-                        None => {}
-                    }
-                }
-                if count == 0 {
-                    return Err(last_refusal.unwrap_or_else(|| Refusal::new("NO ROAD HERE")));
-                }
-                Ok(ROAD_REMOVE * count)
-            }
-            Command::BuildStation { tile } | Command::BuildTruckStop { tile } => {
-                let t = *tile;
-                if !world.contains(t.0 as i64, t.1 as i64) {
-                    return Err(Refusal::at("OUTSIDE THE WORLD", t));
-                }
-                if !self.roads.has(t) {
-                    return Err(Refusal::at("STOPS GO ON ROADS", t));
-                }
-                if self.station_at(t).is_some() {
-                    return Err(Refusal::at("ALREADY A STOP HERE", t));
-                }
-                if !straight(self.roads.links(t)) {
-                    return Err(Refusal::at("NEEDS A STRAIGHT ROAD", t));
-                }
-                Ok(match cmd {
-                    Command::BuildTruckStop { .. } => TRUCK_STOP,
-                    _ => STATION,
-                })
-            }
-            Command::RemoveStation { station } => match self.station(*station) {
-                Some(s) if s.owner == company => {
-                    if self.vehicles_calling_at(*station) > 0 {
-                        return Err(Refusal::at("VEHICLES STILL CALL HERE", s.tile));
-                    }
-                    Ok(STATION_REMOVE)
-                }
-                Some(s) => Err(Refusal::at("NOT YOUR STOP", s.tile)),
-                None => Err(Refusal::new("NO SUCH STOP")),
-            },
-            Command::DemolishHouse { tile } => match self.house_at(*tile) {
-                Some(h) => Ok(demolish_cost(h.population)),
-                None => Err(Refusal::at("NO HOUSE HERE", *tile)),
-            },
-            Command::BuyBus { route } => {
-                let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
-                self.check_route(company, &stops).map_err(Refusal::new)?;
-                if self.stops_kind(&stops) != Some(StationKind::Bus) {
-                    return Err(Refusal::new("BUSES NEED BUS STOPS"));
-                }
-                Ok(BUS_PRICE)
-            }
+            Command::RemoveStation { station } => self.quote_remove_stop(company, *station),
+            Command::DemolishHouse { tile } => self.quote_demolish(*tile),
+            Command::BuyBus { route } => self.quote_buy(company, VehicleKind::Bus, route, None),
             Command::BuyTruck { route, cargo } => {
-                let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
-                self.check_route(company, &stops).map_err(Refusal::new)?;
-                if self.stops_kind(&stops) != Some(StationKind::Truck) {
-                    return Err(Refusal::new("TRUCKS NEED TRUCK STOPS"));
-                }
-                if !self.route_cargoes(&stops).contains(cargo) {
-                    return Err(Refusal::new(format!(
-                        "NO STOP ON THIS ROUTE BOTH GETS AND TAKES {}",
-                        cargo.name()
-                    )));
-                }
-                Ok(TRUCK_PRICE)
+                self.quote_buy(company, VehicleKind::Truck, route, Some(*cargo))
             }
-            Command::SellBus { vehicle } => match self.vehicle(*vehicle) {
-                Some(v) if v.owner == company => {
-                    let price = if v.freight.is_some() {
-                        TRUCK_PRICE
-                    } else {
-                        BUS_PRICE
-                    };
-                    Ok(-price * BUS_RESALE_PCT / 100)
-                }
-                Some(_) => Err(Refusal::new("NOT YOUR BUS")),
-                None => Err(Refusal::new("NO SUCH BUS")),
-            },
-            Command::SetRoute { vehicle, route } => match self.vehicle(*vehicle) {
-                Some(v) if v.owner == company => {
-                    let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
-                    self.check_route(company, &stops).map_err(Refusal::new)?;
-                    self.fits_vehicles(&stops, [v]).map_err(Refusal::new)?;
-                    Ok(0)
-                }
-                Some(_) => Err(Refusal::new("NOT YOUR BUS")),
-                None => Err(Refusal::new("NO SUCH BUS")),
-            },
-            Command::CreateRoute { stops } => {
-                self.check_route(company, stops).map_err(Refusal::new)?;
-                Ok(0)
-            }
-            Command::EditRoute { route, stops } => {
-                self.spec_stops(company, &RouteSpec::Id(*route))
-                    .map_err(Refusal::new)?;
-                self.check_route(company, stops).map_err(Refusal::new)?;
-                self.fits_vehicles(stops, self.vehicles_on(*route))
-                    .map_err(Refusal::new)?;
-                Ok(0)
-            }
-            Command::DeleteRoute { route } => {
-                self.spec_stops(company, &RouteSpec::Id(*route))
-                    .map_err(Refusal::new)?;
-                if self.vehicles_on(*route).next().is_some() {
-                    return Err(Refusal::new("SELL ITS VEHICLES FIRST"));
-                }
-                Ok(0)
-            }
+            Command::SellBus { vehicle } => self.quote_sell(company, *vehicle),
+            Command::SetRoute { vehicle, route } => self.quote_set_route(company, *vehicle, route),
+            Command::CreateRoute { stops } => self.quote_create_route(company, stops),
+            Command::EditRoute { route, stops } => self.quote_edit_route(company, *route, stops),
+            Command::DeleteRoute { route } => self.quote_delete_route(company, *route),
         }
     }
 
@@ -326,128 +182,34 @@ impl Sim {
             return Err(Refusal::new(format!("NEED {}", fmt_money(cost))));
         }
         match cmd {
-            Command::BuildRoad { path } => {
-                for &t in path {
-                    self.roads.place(t, Owner::Company(company));
-                }
-                for w in path.windows(2) {
-                    self.roads.link(w[0], w[1]);
-                }
+            Command::BuildRoad { path } => self.apply_build_road(company, path),
+            Command::RemoveRoad { tiles } => self.apply_remove_road(company, tiles),
+            Command::BuildStation { tile } => {
+                self.apply_build_stop(company, StationKind::Bus, *tile)
             }
-            Command::RemoveRoad { tiles } => {
-                for &t in tiles {
-                    if self.roads.owner(t) == Some(Owner::Company(company))
-                        && self.station_at(t).is_none()
-                    {
-                        self.roads.remove(t);
-                    }
-                }
+            Command::BuildTruckStop { tile } => {
+                self.apply_build_stop(company, StationKind::Truck, *tile)
             }
-            Command::BuildStation { tile } | Command::BuildTruckStop { tile } => {
-                let truck = matches!(cmd, Command::BuildTruckStop { .. });
-                let (town, mut name) = self.station_name(*tile);
-                if truck {
-                    name = self.truck_stop_name(*tile);
-                }
-                let id = self.next_station_id;
-                self.next_station_id += 1;
-                self.stations.push(Station {
-                    id,
-                    owner: company,
-                    tile: *tile,
-                    name,
-                    town,
-                    waiting: 0,
-                    rating: START_RATING,
-                    last_pickup: None,
-                    boarded_month: 0,
-                    boarded_last_month: 0,
-                    delivered_month: 0,
-                    delivered_last_month: 0,
-                    kind: if truck {
-                        StationKind::Truck
-                    } else {
-                        StationKind::Bus
-                    },
-                    cargo: [0; 4],
-                });
+            Command::RemoveStation { station } => self.apply_remove_stop(*station),
+            Command::DemolishHouse { tile } => self.apply_demolish(company, *tile),
+            Command::BuyBus { route } => self.apply_buy(company, VehicleKind::Bus, route, None),
+            Command::BuyTruck { route, cargo } => {
+                self.apply_buy(company, VehicleKind::Truck, route, Some(*cargo))
             }
-            Command::RemoveStation { station } => {
-                self.stations.retain(|s| s.id != *station);
-                self.drop_stop_from_routes(*station);
-            }
-            Command::DemolishHouse { tile } => {
-                let h = self.remove_house(*tile).expect("quoted");
-                let c = self.company_mut(company);
-                let before = c.opinion;
-                c.opinion = c.opinion.saturating_sub(demolish_opinion(h.population));
-                if before >= OPINION_LOW && c.opinion < OPINION_LOW {
-                    let text = format!(
-                        "{} RESIDENTS TURN AGAINST {}: FEWER WILL RIDE ITS BUSES",
-                        self.towns[h.town as usize].name,
-                        self.company(company).name
-                    );
-                    self.post(
-                        super::news::NewsKind::Warning,
-                        text,
-                        Some(company),
-                        Some(*tile),
-                    );
-                }
-            }
-            Command::BuyBus { .. } | Command::BuyTruck { .. } => {
-                let (route, freight) = match cmd {
-                    Command::BuyTruck { route, cargo } => (route, Some(*cargo)),
-                    Command::BuyBus { route } => (route, None),
-                    _ => unreachable!(),
-                };
-                let line = self.resolve_route(company, route);
-                let opens = self.vehicles_on(line).next().is_none();
-                self.spawn_vehicle(company, line, freight);
-                if opens {
-                    let stops = self.route(line).expect("resolved").stops.clone();
-                    let tile = self.station(stops[0]).map(|s| s.tile);
-                    let what = freight.map_or("A BUS", |c| c.name());
-                    let text = format!(
-                        "{} OPENS {} ROUTE: {}",
-                        self.company(company).name,
-                        if freight.is_some() {
-                            format!("A {what}")
-                        } else {
-                            what.to_string()
-                        },
-                        self.route_summary(&stops)
-                    );
-                    self.post(super::news::NewsKind::Company, text, Some(company), tile);
-                }
-            }
-            Command::SellBus { vehicle } => {
-                self.vehicles.retain(|v| v.id != *vehicle);
-            }
-            Command::SetRoute { vehicle, route } => {
-                let line = self.resolve_route(company, route);
-                let stops = self.route(line).expect("resolved").stops.clone();
-                if let Some(v) = self.vehicles.iter_mut().find(|v| v.id == *vehicle) {
-                    v.line = line;
-                    v.route = stops;
-                    v.next = 0;
-                    v.state = super::vehicles::State::Lost(0); // re-plan next tick
-                }
-            }
-            Command::CreateRoute { stops } => {
-                self.new_route(company, stops.clone());
-            }
-            Command::EditRoute { route, stops } => {
-                self.set_route_stops(*route, stops.clone());
-            }
-            Command::DeleteRoute { route } => {
-                self.routes.retain(|r| r.id != *route);
-            }
+            Command::SellBus { vehicle } => self.apply_sell(*vehicle),
+            Command::SetRoute { vehicle, route } => self.apply_set_route(company, *vehicle, route),
+            Command::CreateRoute { stops } => self.apply_create_route(company, stops),
+            Command::EditRoute { route, stops } => self.apply_edit_route(*route, stops),
+            Command::DeleteRoute { route } => self.apply_delete_route(*route),
         }
         if cost != 0 {
             self.company_mut(company).book(cmd.category(), -cost);
         }
-        self.changed();
+        self.changed_layer(cmd.layer());
+        if matches!(cmd, Command::RemoveStation { .. }) {
+            // Routes lose the stop too.
+            self.changed_layer(Layer::Routes);
+        }
         Ok(cost)
     }
 }
@@ -456,12 +218,34 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::sim::company::PLAYER;
-    use crate::sim::roads::l_path;
+    use crate::sim::economy::*;
+    use crate::sim::roads::{Dir, l_path};
 
     fn flat() -> (World, Sim) {
         let w = World::flat(1, 1, 0);
         let s = Sim::new(&w, 1);
         (w, s)
+    }
+
+    #[test]
+    fn commands_bump_only_their_layer() {
+        let (w, mut s) = flat();
+        let before = s.versions.clone();
+        let v = s.version;
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuildRoad {
+                path: l_path((2, 2), (6, 2)),
+            },
+        )
+        .unwrap();
+        assert!(s.versions.roads > before.roads && s.version > v);
+        assert_eq!(s.version, s.versions.roads);
+        assert_eq!(
+            (s.versions.buildings, s.versions.stations),
+            (before.buildings, before.stations)
+        );
     }
 
     #[test]
@@ -587,7 +371,7 @@ mod tests {
         let h = s.houses[0].clone();
         let pop = s.towns[h.town as usize].population;
         let cmd = Command::DemolishHouse { tile: h.tile };
-        assert_eq!(s.quote(&w, PLAYER, &cmd), Ok(demolish_cost(h.population)));
+        assert_eq!(s.quote(&w, PLAYER, &cmd), Ok(s.demolish_cost(h.population)));
         s.apply(&w, PLAYER, &cmd).unwrap();
         assert!(s.house_at(h.tile).is_none());
         assert_eq!(

@@ -292,8 +292,8 @@ pub(super) fn load_key(sel: &mut usize, saves: &[SaveEntry], key: Key, out: &mut
                 match save::load(&entry.path) {
                     Ok(d) => {
                         out.message = Some(format!("Loaded world {}", d.world.id_string()));
-                        out.next =
-                            Some(Screen::Play(Session::with_camera(d.world, d.camera, d.sim)));
+                        let camera = super::saved_camera::from_save(d.camera, d.world.size);
+                        out.next = Some(Screen::Play(Session::with_camera(d.world, camera, d.sim)));
                     }
                     Err(e) => out.message = Some(format!("Load failed: {e}")),
                 }

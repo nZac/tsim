@@ -2,7 +2,9 @@
 //! They are laid out when a world is made, from its seed.
 
 use super::Sim;
-use super::economy::ROAD_MAX_SLOPE;
+use super::command::Refusal;
+use super::company::CompanyId;
+use super::economy::{Money, OPINION_LOW, ROAD_MAX_SLOPE, demolish_opinion};
 use super::rng::Rng;
 use super::roads::{Dir, Owner, Tile, step};
 use crate::world::World;
@@ -65,11 +67,6 @@ fn town_name(rng: &mut Rng, taken: &[Town]) -> String {
     format!("TOWN {}", taken.len() + 1)
 }
 
-/// Whether a tile is good for a street or a house.
-fn buildable(world: &World, t: Tile, max_slope: f32) -> bool {
-    !world.tile_is_wet(t.0, t.1) && world.tile_slope(t.0, t.1) <= max_slope
-}
-
 impl Sim {
     /// Lays out the world's towns. Deterministic for a given world.
     pub(super) fn generate_towns(&mut self, world: &World) {
@@ -89,7 +86,7 @@ impl Sim {
             let ok = (-2..=2).all(|dz| {
                 (-2..=2).all(|dx| {
                     let (tx, tz) = (x + dx, z + dz);
-                    world.contains(tx, tz) && buildable(world, (tx as u32, tz as u32), 1.6)
+                    world.contains(tx, tz) && self.site_free(world, (tx as u32, tz as u32), 1.6)
                 })
             });
             if !ok {
@@ -147,7 +144,7 @@ impl Sim {
         }
         for (start, dir, reach) in lines {
             // Walk out both ways from the line's middle until blocked.
-            if !buildable(world, start, ROAD_MAX_SLOPE) {
+            if !self.site_free(world, start, ROAD_MAX_SLOPE) {
                 continue;
             }
             self.roads.place(start, Owner::Town);
@@ -157,7 +154,7 @@ impl Sim {
                     let Some(next) = step(at, d, world.size) else {
                         break;
                     };
-                    if !buildable(world, next, ROAD_MAX_SLOPE) {
+                    if !self.site_free(world, next, ROAD_MAX_SLOPE) {
                         break;
                     }
                     self.roads.place(next, Owner::Town);
@@ -201,10 +198,10 @@ impl Sim {
                 }
                 let t = (x as u32, z as u32);
                 let d = (dx as f32).hypot(dz as f32) / r as f32;
-                if d > 1.0 || self.roads.has(t) || self.house_at(t).is_some() {
+                if d > 1.0 || !self.tile_use(t).is_empty() {
                     continue;
                 }
-                if !buildable(world, t, 2.0) || !self.beside_road(t) {
+                if !self.site_free(world, t, 2.0) || !self.beside_road(t) {
                     continue;
                 }
                 if !rng.chance(0.92 - 0.45 * d) {
@@ -288,6 +285,31 @@ impl Sim {
             .filter(|(town, d)| *d <= town.radius as f32 + 1.5)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(town, _)| town.id)
+    }
+
+    /// `Command::DemolishHouse`: what knocking down the house on `t` costs.
+    pub(super) fn quote_demolish(&self, t: Tile) -> Result<Money, Refusal> {
+        match self.house_at(t) {
+            Some(h) => Ok(self.demolish_cost(h.population)),
+            None => Err(Refusal::at("NO HOUSE HERE", t)),
+        }
+    }
+
+    /// Knocks the house down; its people leave and the public thinks less of
+    /// the company (news if that turns them against it).
+    pub(super) fn apply_demolish(&mut self, company: CompanyId, t: Tile) {
+        let h = self.remove_house(t).expect("quoted");
+        let c = self.company_mut(company);
+        let before = c.opinion;
+        c.opinion = c.opinion.saturating_sub(demolish_opinion(h.population));
+        if before >= OPINION_LOW && c.opinion < OPINION_LOW {
+            let text = format!(
+                "{} RESIDENTS TURN AGAINST {}: FEWER WILL RIDE ITS BUSES",
+                self.towns[h.town as usize].name,
+                self.company(company).name
+            );
+            self.post(super::news::NewsKind::Warning, text, Some(company), Some(t));
+        }
     }
 
     /// The town nearest a tile, and how far away its centre is.

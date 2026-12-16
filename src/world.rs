@@ -45,18 +45,28 @@ const OCTAVES: u32 = 6;
 /// world already implies: a road is 0.58 tiles wide (7 m, two 3.5 m lanes),
 /// vehicles drive 0.14 tiles right of the centre line (1.7 m, the middle of a
 /// lane), and a house fills most of a tile (a 10 m detached house on its plot).
-#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Scale {
     pub metres_per_tile: f32,
 }
 
-#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+impl Default for Scale {
+    fn default() -> Self {
+        Scale::LEGACY
+    }
+}
+
 impl Scale {
     /// The scale of every world made so far.
     pub const LEGACY: Scale = Scale {
         metres_per_tile: 12.0,
     };
+
+    /// `LEGACY`, for `#[serde(default = ..)]`.
+    pub fn legacy() -> Scale {
+        Scale::LEGACY
+    }
+
 
     /// `tiles` tiles in metres.
     pub fn metres(self, tiles: f32) -> f32 {
@@ -73,8 +83,7 @@ impl Scale {
 /// real distances, and movement is slowed by this one factor so trips take
 /// game days, not game hours. A vehicle covers `real speed / TIME_SCALE` per
 /// game hour. A placeholder until the scale track tunes it: 16 000 makes a
-/// 48 km/h bus drive 0.25 legacy tiles an hour, today's `BUS_SPEED`.
-#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
+/// 48 km/h bus drive 0.25 legacy tiles an hour, the speed buses always had.
 pub const TIME_SCALE: f32 = 16_000.0;
 
 #[derive(Clone, Debug)]
@@ -88,6 +97,8 @@ pub struct World {
     pub size: u32,
     /// Water surface height; terrain below it is underwater.
     pub sea_level: f32,
+    /// How big a tile is on the ground (saved as `grid=`).
+    scale: Scale,
     /// `(size + 1)^2` corner heights, row-major (`z * (size + 1) + x`).
     heights: Vec<f32>,
 }
@@ -102,10 +113,16 @@ pub fn random_seed() -> u64 {
 }
 
 impl World {
-    /// How big a tile is on the ground. Every world is legacy scale for now.
-    #[allow(dead_code)] // A0 contract; drop once a caller lands.
+    /// How big a tile is on the ground.
     pub fn scale(&self) -> Scale {
-        Scale::LEGACY
+        self.scale
+    }
+
+    /// The same world at another scale. Terrain does not depend on the scale
+    /// yet; the scale track makes generation follow it.
+    pub fn with_scale(mut self, scale: Scale) -> Self {
+        self.scale = scale;
+        self
     }
 
     /// Generates a world with a fresh unique id.
@@ -156,6 +173,7 @@ impl World {
             water_step,
             size,
             sea_level,
+            scale: Scale::LEGACY,
             heights,
         }
     }
@@ -173,6 +191,7 @@ impl World {
             water_step: 0,
             size,
             sea_level: 0.0,
+            scale: Scale::LEGACY,
             heights: vec![FLAT_HEIGHT; n * n],
         }
     }
@@ -407,7 +426,11 @@ mod tests {
         assert_eq!(s.tiles(s.metres(3.5)), 3.5);
         // A 48 km/h bus under TIME_SCALE drives today's 0.25 tiles an hour.
         let per_hour = s.tiles(48_000.0 / TIME_SCALE);
-        assert!((per_hour - crate::sim::economy::BUS_SPEED).abs() < 1e-6);
+        assert_eq!(per_hour, 0.25);
+        let fine = w.with_scale(Scale {
+            metres_per_tile: 6.0,
+        });
+        assert_eq!(fine.scale().tiles(12.0), 2.0);
     }
 
     #[test]

@@ -1,17 +1,45 @@
 //! Saving and loading worlds as simple `key=value` text files.
 
-use crate::render::camera::Camera;
 use crate::sim::Sim;
-use crate::world::{Terrain, World};
+use crate::world::{Scale, Terrain, World};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 const VERSION: u32 = 5;
 
+/// Where the camera was, as saved. Plain numbers: the game clamps them into
+/// its render camera, so the save format does not depend on render limits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraState {
+    /// The ground point looked at.
+    pub x: f32,
+    pub y: f32,
+    pub zoom: f32,
+    /// Quarter turns, 0..4.
+    pub rot: i32,
+    /// Radians above the ground; version 1 saves have none.
+    pub pitch: Option<f32>,
+}
+
+#[cfg(test)]
+impl CameraState {
+    /// Looking at the middle of a world of `size` tiles.
+    pub fn centered(size: u32) -> Self {
+        let c = size as f32 / 2.0;
+        Self {
+            x: c,
+            y: c,
+            zoom: 1.0,
+            rot: 0,
+            pitch: None,
+        }
+    }
+}
+
 pub struct SaveData {
     pub world: World,
-    pub camera: Camera,
+    pub camera: CameraState,
     /// Everything that happened in the world (version 5 and later).
     pub sim: Sim,
 }
@@ -41,7 +69,7 @@ pub fn dir() -> PathBuf {
 pub fn encode(data: &SaveData) -> String {
     let sim = serde_json::to_string(&data.sim).expect("sim state serializes");
     format!(
-        "version={VERSION}\nid={}\nseed={}\nsize_step={}\nwater_step={}\nterrain={}\ncam_x={}\ncam_y={}\nzoom={}\nrot={}\npitch={}\nsim={sim}\n",
+        "version={VERSION}\nid={}\nseed={}\nsize_step={}\nwater_step={}\nterrain={}\ngrid={}\ncam_x={}\ncam_y={}\nzoom={}\nrot={}\n{}sim={sim}\n",
         data.world.id,
         data.world.seed,
         data.world.size_step,
@@ -50,11 +78,14 @@ pub fn encode(data: &SaveData) -> String {
             Terrain::Generated => "generated",
             Terrain::Flat => "flat",
         },
+        data.world.scale().metres_per_tile,
         data.camera.x,
         data.camera.y,
         data.camera.zoom,
-        data.camera.rot_steps.rem_euclid(4),
-        data.camera.pitch,
+        data.camera.rot.rem_euclid(4),
+        data.camera
+            .pitch
+            .map_or(String::new(), |p| format!("pitch={p}\n")),
     )
 }
 
@@ -86,35 +117,41 @@ pub fn decode(text: &str) -> Result<SaveData, String> {
     }
     let id = parse("id", get("id")?)?;
     let seed = parse("seed", get("seed")?)?;
+    // Metres per tile. Saves without it were made on the legacy grid.
+    let scale = match get("grid") {
+        Ok(v) => {
+            let metres_per_tile: f32 = parse("grid", v)?;
+            if !(metres_per_tile.is_finite() && metres_per_tile > 0.0) {
+                return Err("bad value for 'grid'".into());
+            }
+            Scale { metres_per_tile }
+        }
+        Err(_) => Scale::LEGACY,
+    };
     // Saves before version 4 have no terrain line and are always generated.
     let world = match get("terrain") {
         Ok("flat") => World::flat(id, seed, size_step),
         Ok("generated") | Err(_) => World::generate_with_id(id, seed, size_step, water_step),
         Ok(_) => return Err("bad value for 'terrain'".into()),
-    };
-    let mut camera = Camera::centered(world.size);
-    camera.x = parse("cam_x", get("cam_x")?)?;
-    camera.y = parse("cam_y", get("cam_y")?)?;
-    camera.zoom = parse::<f32>("zoom", get("zoom")?)?.clamp(
-        crate::render::camera::MIN_ZOOM,
-        crate::render::camera::MAX_ZOOM,
-    );
-    camera.rot_steps = parse("rot", get("rot")?)?;
-    // Version 1 saves (the 2D build) have no pitch.
-    if let Ok(p) = get("pitch") {
-        camera.pitch = parse::<f32>("pitch", p)?.clamp(
-            crate::render::camera::MIN_PITCH,
-            crate::render::camera::MAX_PITCH,
-        );
     }
-    camera.angle = camera.target_angle();
-    camera.clamp_to(world.size);
+    .with_scale(scale);
+    let camera = CameraState {
+        x: parse("cam_x", get("cam_x")?)?,
+        y: parse("cam_y", get("cam_y")?)?,
+        zoom: parse("zoom", get("zoom")?)?,
+        rot: parse("rot", get("rot")?)?,
+        // Version 1 saves (the 2D build) have no pitch.
+        pitch: match get("pitch") {
+            Ok(p) => Some(parse("pitch", p)?),
+            Err(_) => None,
+        },
+    };
     // Saves before version 5 hold no simulation: start a fresh one.
     let sim = match get("sim") {
         Ok(json) => {
             let mut sim: Sim =
                 serde_json::from_str(json).map_err(|e| format!("bad sim state: {e}"))?;
-            if sim.size != world.size {
+            if sim.size != world.size || sim.scale != world.scale() {
                 return Err("sim state does not match the world".into());
             }
             sim.after_load();
@@ -171,12 +208,13 @@ mod tests {
     #[test]
     fn roundtrip() {
         let world = World::generate_with_id(0xDEADBEEF, 42, 0, 3);
-        let mut camera = Camera::centered(world.size);
-        camera.x = 3.5;
-        camera.y = 20.25;
-        camera.zoom = 2.0;
-        camera.rot_steps = -1; // saved as 3
-        camera.pitch = 1.0;
+        let camera = CameraState {
+            x: 3.5,
+            y: 20.25,
+            zoom: 2.0,
+            rot: -1, // saved as 3
+            pitch: Some(1.0),
+        };
         let mut sim = Sim::new(&world, 1);
         sim.tick = 12345;
         sim.company_mut(1).money = 77;
@@ -199,8 +237,8 @@ mod tests {
         assert_eq!(back.camera.x, 3.5);
         assert_eq!(back.camera.y, 20.25);
         assert_eq!(back.camera.zoom, 2.0);
-        assert_eq!(back.camera.rot_steps, 3);
-        assert_eq!(back.camera.pitch, 1.0);
+        assert_eq!(back.camera.rot, 3);
+        assert_eq!(back.camera.pitch, Some(1.0));
         assert_eq!(back.sim.tick, 12345);
         assert_eq!(back.sim.companies.len(), 2);
         assert_eq!(back.sim.company(1).money, 77);
@@ -210,8 +248,8 @@ mod tests {
     fn loads_version_1_saves() {
         let v1 = "version=1\nid=7\nseed=9\nsize=32\ncam_x=1\ncam_y=2\nzoom=1\nrot=2\n";
         let d = decode(v1).unwrap();
-        assert_eq!(d.camera.rot_steps, 2);
-        assert_eq!(d.camera.pitch, crate::render::camera::DEFAULT_PITCH);
+        assert_eq!(d.camera.rot, 2);
+        assert_eq!(d.camera.pitch, None);
     }
 
     #[test]
@@ -219,7 +257,7 @@ mod tests {
         let v2 = "version=2\nid=7\nseed=9\nsize=32\ncam_x=1\ncam_y=2\nzoom=1\nrot=0\npitch=0.9\n";
         let d = decode(v2).unwrap();
         assert_eq!(d.world.size_step, 0);
-        assert_eq!(d.camera.pitch, 0.9);
+        assert_eq!(d.camera.pitch, Some(0.9));
     }
 
     #[test]
@@ -227,7 +265,7 @@ mod tests {
         let world = World::flat(5, 9, 1);
         let sim = Sim::new(&world, 0);
         let text = encode(&SaveData {
-            camera: Camera::centered(world.size),
+            camera: CameraState::centered(world.size),
             world,
             sim,
         });
@@ -242,6 +280,30 @@ mod tests {
     }
 
     #[test]
+    fn the_grid_key_round_trips_and_defaults_to_legacy() {
+        let fine = Scale {
+            metres_per_tile: 6.0,
+        };
+        let world = World::flat(5, 9, 0).with_scale(fine);
+        let sim = Sim::new(&world, 0);
+        let text = encode(&SaveData {
+            camera: CameraState::centered(world.size),
+            world,
+            sim,
+        });
+        assert!(text.contains("\ngrid=6\n"));
+        let back = decode(&text).unwrap();
+        assert_eq!(back.world.scale(), fine);
+        assert_eq!(back.sim.scale, fine);
+        let old = text.replace("grid=6\n", "");
+        assert!(decode(&old).is_err(), "a fine sim on a legacy world");
+        let v3 =
+            "version=3\nid=7\nseed=9\nsize_step=0\nwater_step=1\ncam_x=1\ncam_y=2\nzoom=1\nrot=0\n";
+        assert_eq!(decode(v3).unwrap().world.scale(), Scale::LEGACY);
+        assert!(decode(&text.replace("grid=6", "grid=0")).is_err());
+    }
+
+    #[test]
     fn rejects_bad_settings() {
         let bad =
             "version=3\nid=7\nseed=9\nsize_step=9\nwater_step=1\ncam_x=1\ncam_y=2\nzoom=1\nrot=0\n";
@@ -252,5 +314,41 @@ mod tests {
     fn rejects_garbage() {
         assert!(decode("hello").is_err());
         assert!(decode("version=99\n").is_err());
+    }
+}
+
+#[cfg(test)]
+mod golden {
+    use super::*;
+    use crate::sim::TICKS_PER_DAY;
+    use crate::sim::vehicles::VehicleKind;
+
+    /// A version 5 save written by the build before the Wave 0 refactor: a
+    /// generated world with a rival's buses, the player's bus and food truck,
+    /// routes, news and cargo waiting. It must always load.
+    const GOLDEN: &str = include_str!("sim/testdata/v5_save.sav");
+
+    #[test]
+    fn the_golden_save_loads_and_runs_a_month() {
+        let mut d = decode(GOLDEN).expect("the golden save loads");
+        assert_eq!(d.world.size, 64);
+        let s = &d.sim;
+        assert_eq!(s.companies.len(), 2);
+        assert_eq!(s.vehicles.len(), 9);
+        assert_eq!(s.vehicles.iter().filter(|v| v.freight.is_some()).count(), 1);
+        // Vehicles had no kind then: loading derives it.
+        let trucks = s.vehicles.iter().filter(|v| v.kind() == VehicleKind::Truck);
+        assert_eq!(trucks.count(), 1);
+        assert!(s.routes.len() >= 4);
+        assert!(s.news.len() >= 10);
+        let money: Vec<_> = s.companies.iter().map(|c| c.money).collect();
+        for _ in 0..31 * TICKS_PER_DAY {
+            d.sim.step(&d.world);
+        }
+        let after: Vec<_> = d.sim.companies.iter().map(|c| c.money).collect();
+        assert_eq!(money, vec![897_845, 730_164]);
+        // Pins behaviour: a refactor must leave this alone. A track that means
+        // to change prices or the sim's rules updates it on purpose.
+        assert_eq!(after, vec![900_258, 735_600]);
     }
 }

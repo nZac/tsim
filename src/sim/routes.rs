@@ -3,8 +3,10 @@
 //! every vehicle on it.
 
 use super::Sim;
+use super::command::Refusal;
 use super::company::CompanyId;
-use super::stations::StationId;
+use super::economy::Money;
+use super::stations::{StationId, StationKind};
 use serde::{Deserialize, Serialize};
 
 pub type RouteId = u32;
@@ -139,6 +141,84 @@ impl Sim {
         let used: Vec<RouteId> = self.vehicles.iter().map(|v| v.line).collect();
         self.routes
             .retain(|r| r.stops.len() >= 2 || used.contains(&r.id));
+    }
+
+    /// The kind of stop a route is made of (its first stop's).
+    pub fn stops_kind(&self, stops: &[StationId]) -> Option<StationKind> {
+        stops
+            .first()
+            .and_then(|&id| self.station(id))
+            .map(|s| s.kind)
+    }
+
+    /// Whether these vehicles can drive these stops: each kind of vehicle
+    /// calls at one kind of stop.
+    pub(super) fn fits_vehicles<'a>(
+        &self,
+        stops: &[StationId],
+        vehicles: impl IntoIterator<Item = &'a super::vehicles::Vehicle>,
+    ) -> Result<(), String> {
+        let Some(kind) = self.stops_kind(stops) else {
+            return Ok(());
+        };
+        for v in vehicles {
+            let stop = v.kind().spec().stop;
+            if stop != kind {
+                return Err(format!("{} NEEDS {}", v.name, stop.plural()));
+            }
+        }
+        Ok(())
+    }
+
+    /// `Command::CreateRoute`: free, if the stops make a route.
+    pub(super) fn quote_create_route(
+        &self,
+        company: CompanyId,
+        stops: &[StationId],
+    ) -> Result<Money, Refusal> {
+        self.check_route(company, stops).map_err(Refusal::new)?;
+        Ok(0)
+    }
+
+    pub(super) fn apply_create_route(&mut self, company: CompanyId, stops: &[StationId]) {
+        self.new_route(company, stops.to_vec());
+    }
+
+    /// `Command::EditRoute`: free, if every vehicle on it can drive the new stops.
+    pub(super) fn quote_edit_route(
+        &self,
+        company: CompanyId,
+        route: RouteId,
+        stops: &[StationId],
+    ) -> Result<Money, Refusal> {
+        self.spec_stops(company, &RouteSpec::Id(route))
+            .map_err(Refusal::new)?;
+        self.check_route(company, stops).map_err(Refusal::new)?;
+        self.fits_vehicles(stops, self.vehicles_on(route))
+            .map_err(Refusal::new)?;
+        Ok(0)
+    }
+
+    pub(super) fn apply_edit_route(&mut self, route: RouteId, stops: &[StationId]) {
+        self.set_route_stops(route, stops.to_vec());
+    }
+
+    /// `Command::DeleteRoute`: only once no vehicle is on it.
+    pub(super) fn quote_delete_route(
+        &self,
+        company: CompanyId,
+        route: RouteId,
+    ) -> Result<Money, Refusal> {
+        self.spec_stops(company, &RouteSpec::Id(route))
+            .map_err(Refusal::new)?;
+        if self.vehicles_on(route).next().is_some() {
+            return Err(Refusal::new("SELL ITS VEHICLES FIRST"));
+        }
+        Ok(0)
+    }
+
+    pub(super) fn apply_delete_route(&mut self, route: RouteId) {
+        self.routes.retain(|r| r.id != route);
     }
 
     /// Older saves: vehicles had stops but no route.

@@ -10,8 +10,9 @@ use super::company::CompanyId;
 use super::economy::*;
 use super::roads::Tile;
 use super::routes::RouteSpec;
-use super::stations::{StationId, straight};
+use super::stations::{StationId, StationKind, straight};
 use super::towns::TownId;
+use super::vehicles::VehicleKind;
 use crate::world::World;
 
 /// Days between a rival's turns.
@@ -21,8 +22,10 @@ const RESERVE: Money = 120_000;
 /// Waiting passengers at a stop that call for another bus.
 const CROWDED: u32 = 70;
 const MAX_BUSES_PER_ROUTE: usize = 5;
-/// Towns further apart than this (tiles) are not linked.
-const MAX_LINK: u32 = 70;
+/// Towns closer than this, or further apart, are not linked (12 and 70
+/// legacy tiles, Manhattan).
+const MIN_LINK_M: u32 = 144;
+const MAX_LINK_M: u32 = 840;
 
 impl Sim {
     /// Gives each built-in rival its turn when due.
@@ -72,7 +75,8 @@ impl Sim {
                 continue;
             };
             let on_route = routes.iter().filter(|r| **r == route).count();
-            if on_route < MAX_BUSES_PER_ROUTE && self.company(me).money > RESERVE / 2 + BUS_PRICE {
+            let bus = self.price(Price::Vehicle(VehicleKind::Bus));
+            if on_route < MAX_BUSES_PER_ROUTE && self.company(me).money > RESERVE / 2 + bus {
                 let _ = self.apply(
                     world,
                     me,
@@ -87,7 +91,7 @@ impl Sim {
     /// Links the best pair of towns it can afford with a road, two stops and buses.
     fn rival_expand(&mut self, world: &World, me: CompanyId) {
         let money = self.company(me).money;
-        if money < RESERVE + 2 * STATION + 2 * BUS_PRICE {
+        if money < RESERVE + self.link_cost() {
             return;
         }
         let served: Vec<TownId> = self
@@ -104,17 +108,18 @@ impl Sim {
                 if a.id >= b.id {
                     continue;
                 }
-                let d = a.center.0.abs_diff(b.center.0) + a.center.1.abs_diff(b.center.1);
-                if !(12..=MAX_LINK).contains(&d) {
+                let metres = self.distance_m(a.center, b.center);
+                if !(MIN_LINK_M..=MAX_LINK_M).contains(&metres) {
                     continue;
                 }
+                let d = self.scale.tiles(metres as f32);
                 let weight =
                     |t: TownId, pop: u32| pop as f32 * if served.contains(&t) { 0.3 } else { 1.0 };
                 let people = weight(a.id, a.population).min(weight(b.id, b.population));
                 if self.company(me).tried.contains(&(a.id, b.id)) {
                     continue;
                 }
-                pairs.push((people / (d as f32 + 20.0), a.id, b.id));
+                pairs.push((people / (d + 20.0), a.id, b.id));
             }
         }
         pairs.sort_by(|x, y| y.0.total_cmp(&x.0));
@@ -127,6 +132,12 @@ impl Sim {
         }
     }
 
+    /// Two stops and two buses: what linking two towns costs besides the road.
+    fn link_cost(&self) -> Money {
+        2 * self.price(Price::Stop(StationKind::Bus))
+            + 2 * self.price(Price::Vehicle(VehicleKind::Bus))
+    }
+
     fn rival_link(&mut self, world: &World, me: CompanyId, a: TownId, b: TownId) -> bool {
         let (ca, cb) = (self.towns[a as usize].center, self.towns[b as usize].center);
         let Some(path) = self.plan_road(world, ca, cb) else {
@@ -137,7 +148,7 @@ impl Sim {
             return false;
         };
         let money = self.company(me).money;
-        if road_cost + 2 * STATION + 2 * BUS_PRICE > money - RESERVE / 2 {
+        if road_cost + self.link_cost() > money - RESERVE / 2 {
             return false;
         }
         // Stops first (so a failure costs little), then the road, then buses.
@@ -200,9 +211,11 @@ impl Sim {
                     continue;
                 }
                 // Keep away from rivals' stops (and its own) so they don't share people.
-                let crowded = self.stations.iter().any(|s| {
-                    s.tile.0.abs_diff(tile.0) + s.tile.1.abs_diff(tile.1) < CATCHMENT as u32 * 2
-                });
+                let apart = self.catchment_reach() as u32 * 2;
+                let crowded = self
+                    .stations
+                    .iter()
+                    .any(|s| s.tile.0.abs_diff(tile.0) + s.tile.1.abs_diff(tile.1) < apart);
                 let mut people = self.catchment_population(tile);
                 if crowded {
                     people /= 3;

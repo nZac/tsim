@@ -3,10 +3,14 @@
 //! different companies cover the same houses, the better-rated one gets more.
 
 use super::Sim;
+use super::command::Refusal;
 use super::company::CompanyId;
-use super::economy::CATCHMENT;
+use super::economy::{Money, Price};
+use super::industry::{Cargo, Industry};
 use super::roads::{Dir, Tile};
 use super::towns::TownId;
+use super::vehicles::Carries;
+use crate::world::World;
 use serde::{Deserialize, Serialize};
 
 pub type StationId = u32;
@@ -20,8 +24,15 @@ pub enum StationKind {
     Truck,
 }
 
-#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
 impl StationKind {
+    /// "BUS STOPS": for messages.
+    pub fn plural(self) -> &'static str {
+        match self {
+            StationKind::Bus => "BUS STOPS",
+            StationKind::Truck => "TRUCK STOPS",
+        }
+    }
+
     /// Whether houses in its catchment send passengers to it.
     pub fn gathers_passengers(self) -> bool {
         self == StationKind::Bus
@@ -54,18 +65,36 @@ pub struct Station {
     pub delivered_last_month: u32,
     #[serde(default)]
     pub kind: StationKind,
-    /// Truck stops: tonnes of each cargo waiting (by `Cargo::index`).
-    #[serde(default)]
-    pub cargo: [u32; 4],
+    /// Truck stops: tonnes of each cargo waiting (by `Cargo::index`). Saves
+    /// with fewer cargoes load padded.
+    #[serde(default, deserialize_with = "super::compat::pad")]
+    pub cargo: [u32; Cargo::COUNT],
 }
 
 impl Station {
     /// Passengers, or tonnes of cargo, waiting.
     pub fn waiting_total(&self) -> u32 {
-        match self.kind {
-            StationKind::Bus => self.waiting,
-            StationKind::Truck => self.cargo.iter().sum(),
+        let mut n = 0;
+        if self.kind.gathers_passengers() {
+            n += self.waiting;
         }
+        if self.kind.gathers_cargo() {
+            n += self.cargo.iter().sum::<u32>();
+        }
+        n
+    }
+
+    /// Takes up to `room` of `what` from those waiting, if this kind of stop
+    /// gathers it; returns how many.
+    pub fn take(&mut self, what: Carries, room: u32) -> Option<u32> {
+        let pile = match what {
+            Carries::Passengers if self.kind.gathers_passengers() => &mut self.waiting,
+            Carries::Cargo(c) if self.kind.gathers_cargo() => &mut self.cargo[c.index()],
+            _ => return None,
+        };
+        let n = room.min(*pile);
+        *pile -= n;
+        Some(n)
     }
 }
 
@@ -106,8 +135,9 @@ impl Sim {
     pub fn catchment(&self, t: Tile) -> impl Iterator<Item = Tile> + use<> {
         let size = self.size as i64;
         let (cx, cz) = (t.0 as i64, t.1 as i64);
-        (-CATCHMENT..=CATCHMENT).flat_map(move |dz| {
-            (-CATCHMENT..=CATCHMENT).filter_map(move |dx| {
+        let r = self.catchment_reach();
+        (-r..=r).flat_map(move |dz| {
+            (-r..=r).filter_map(move |dx| {
                 let (x, z) = (cx + dx, cz + dz);
                 (x >= 0 && z >= 0 && x < size && z < size).then_some((x as u32, z as u32))
             })
@@ -125,6 +155,31 @@ impl Sim {
     /// Whether passengers can get off at a stop (it is near enough people).
     pub fn accepts(&self, s: &Station) -> bool {
         self.catchment_population(s.tile) >= MIN_ACCEPT_POPULATION
+    }
+
+    /// Whether a stop takes deliveries of `what`: passengers if it is near
+    /// enough people, cargo if an industry it reaches takes it.
+    pub fn station_accepts(&self, s: &Station, what: Carries) -> bool {
+        match what {
+            Carries::Passengers => self.accepts(s),
+            Carries::Cargo(c) => self
+                .industries
+                .iter()
+                .any(|i| i.kind.accepts().contains(&c) && self.station_reaches(s, i)),
+        }
+    }
+
+    /// Whether tile `t` is in a stop's catchment. Every catchment test goes
+    /// through here (or `station_reaches`), so a stop that covers more than
+    /// one tile changes only these two.
+    pub fn station_covers(&self, s: &Station, t: Tile) -> bool {
+        let r = self.catchment_reach();
+        (s.tile.0 as i64 - t.0 as i64).abs() <= r && (s.tile.1 as i64 - t.1 as i64).abs() <= r
+    }
+
+    /// Whether any tile of an industry is in a stop's catchment.
+    pub fn station_reaches(&self, s: &Station, ind: &Industry) -> bool {
+        ind.near(s.tile, self.catchment_reach())
     }
 
     /// A name for a new stop: its town and which part of town it is in.
@@ -157,6 +212,77 @@ impl Sim {
         (Some(id), format!("{base} {}", self.next_station_id))
     }
 
+    /// `Command::BuildStation` / `BuildTruckStop`: a stop of `kind` on a
+    /// straight road tile with no stop yet.
+    pub(super) fn quote_build_stop(
+        &self,
+        world: &World,
+        kind: StationKind,
+        t: Tile,
+    ) -> Result<Money, Refusal> {
+        if !world.contains(t.0 as i64, t.1 as i64) {
+            return Err(Refusal::at("OUTSIDE THE WORLD", t));
+        }
+        if !self.roads.has(t) {
+            return Err(Refusal::at("STOPS GO ON ROADS", t));
+        }
+        if self.station_at(t).is_some() {
+            return Err(Refusal::at("ALREADY A STOP HERE", t));
+        }
+        if !straight(self.roads.links(t)) {
+            return Err(Refusal::at("NEEDS A STRAIGHT ROAD", t));
+        }
+        Ok(self.price(Price::Stop(kind)))
+    }
+
+    pub(super) fn apply_build_stop(&mut self, company: CompanyId, kind: StationKind, tile: Tile) {
+        let (town, mut name) = self.station_name(tile);
+        if kind.gathers_cargo() {
+            name = self.truck_stop_name(tile);
+        }
+        let id = self.next_station_id;
+        self.next_station_id += 1;
+        self.stations.push(Station {
+            id,
+            owner: company,
+            tile,
+            name,
+            town,
+            waiting: 0,
+            rating: START_RATING,
+            last_pickup: None,
+            boarded_month: 0,
+            boarded_last_month: 0,
+            delivered_month: 0,
+            delivered_last_month: 0,
+            kind,
+            cargo: [0; Cargo::COUNT],
+        });
+    }
+
+    /// `Command::RemoveStation`: one of the company's stops no vehicle calls at.
+    pub(super) fn quote_remove_stop(
+        &self,
+        company: CompanyId,
+        station: StationId,
+    ) -> Result<Money, Refusal> {
+        match self.station(station) {
+            Some(s) if s.owner == company => {
+                if self.vehicles_calling_at(station) > 0 {
+                    return Err(Refusal::at("VEHICLES STILL CALL HERE", s.tile));
+                }
+                Ok(self.price(Price::StopRemove))
+            }
+            Some(s) => Err(Refusal::at("NOT YOUR STOP", s.tile)),
+            None => Err(Refusal::new("NO SUCH STOP")),
+        }
+    }
+
+    pub(super) fn apply_remove_stop(&mut self, station: StationId) {
+        self.stations.retain(|s| s.id != station);
+        self.drop_stop_from_routes(station);
+    }
+
     /// Daily: passengers arrive at served stops, impatient ones leave, ratings move.
     pub(super) fn station_day(&mut self) {
         let today = self.day();
@@ -173,9 +299,10 @@ impl Sim {
         for h in &self.houses {
             covering.clear();
             for (i, s) in self.stations.iter().enumerate() {
-                let near = (s.tile.0 as i64 - h.tile.0 as i64).abs() <= CATCHMENT
-                    && (s.tile.1 as i64 - h.tile.1 as i64).abs() <= CATCHMENT;
-                if near && served.contains(&s.id) && s.kind == StationKind::Bus {
+                if s.kind.gathers_passengers()
+                    && served.contains(&s.id)
+                    && self.station_covers(s, h.tile)
+                {
                     covering.push((i, s.rating as f32 / 100.0));
                 }
             }

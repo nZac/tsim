@@ -1,8 +1,12 @@
 //! The road network: for each tile, whether it has road and which of its four
 //! neighbours that road connects to.
 
+use super::Sim;
+use super::command::Refusal;
 use super::company::CompanyId;
+use super::economy::{Money, Price, ROAD_MAX_SLOPE};
 pub use super::grid::*;
+use crate::world::World;
 use serde::{Deserialize, Serialize};
 
 /// Who owns a road tile.
@@ -16,7 +20,7 @@ pub enum Owner {
 const PRESENT: u8 = 0x80;
 const TOWN: u8 = 0xFF;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(from = "RoadsFile", into = "RoadsFile")]
 pub struct Roads {
     size: u32,
@@ -122,6 +126,95 @@ impl Roads {
             .zip(&self.owner)
             .filter(|&(&b, &o)| b & PRESENT != 0 && o == id)
             .count()
+    }
+}
+
+impl Sim {
+    /// What it costs to put road on one tile (0 if it already has road).
+    pub fn road_tile_cost(&self, world: &World, t: Tile) -> Result<Money, Refusal> {
+        if !world.contains(t.0 as i64, t.1 as i64) {
+            return Err(Refusal::at("OUTSIDE THE WORLD", t));
+        }
+        let here = self.tile_use(t);
+        if here.road {
+            return Ok(0);
+        }
+        if world.tile_is_wet(t.0, t.1) {
+            return Err(Refusal::at("WATER", t));
+        }
+        if here.building() {
+            return Err(Refusal::at("BUILDING IN THE WAY", t));
+        }
+        let slope = world.tile_slope(t.0, t.1);
+        if slope > ROAD_MAX_SLOPE {
+            return Err(Refusal::at("TOO STEEP", t));
+        }
+        Ok(self.price(Price::RoadTile)
+            + (slope * self.price(Price::RoadSlope) as f32).round() as Money)
+    }
+
+    /// `Command::BuildRoad`: the new tiles' cost; tiles with road are free.
+    pub(super) fn quote_build_road(&self, world: &World, path: &[Tile]) -> Result<Money, Refusal> {
+        if path.is_empty() {
+            return Err(Refusal::new("EMPTY ROAD"));
+        }
+        if let Some(w) = path.windows(2).find(|w| Dir::between(w[0], w[1]).is_none()) {
+            return Err(Refusal::at("ROAD TILES MUST BE ADJACENT", w[1]));
+        }
+        let mut cost = 0;
+        for &t in path {
+            cost += self.road_tile_cost(world, t)?;
+        }
+        Ok(cost)
+    }
+
+    pub(super) fn apply_build_road(&mut self, company: CompanyId, path: &[Tile]) {
+        for &t in path {
+            self.roads.place(t, Owner::Company(company));
+        }
+        for w in path.windows(2) {
+            self.roads.link(w[0], w[1]);
+        }
+    }
+
+    /// `Command::RemoveRoad`: the company's own tiles without a stop on them.
+    pub(super) fn quote_remove_road(
+        &self,
+        company: CompanyId,
+        tiles: &[Tile],
+    ) -> Result<Money, Refusal> {
+        let mut count = 0;
+        let mut last_refusal = None;
+        for &t in tiles {
+            if self.station_at(t).is_some() {
+                last_refusal = Some(Refusal::at("REMOVE THE STOP FIRST", t));
+                continue;
+            }
+            match self.roads.owner(t) {
+                Some(Owner::Company(id)) if id == company => count += 1,
+                Some(Owner::Town) => last_refusal = Some(Refusal::at("TOWN ROAD", t)),
+                Some(Owner::Company(id)) => {
+                    last_refusal = Some(Refusal::at(
+                        format!("OWNED BY {}", self.company(id).name),
+                        t,
+                    ))
+                }
+                None => {}
+            }
+        }
+        if count == 0 {
+            return Err(last_refusal.unwrap_or_else(|| Refusal::new("NO ROAD HERE")));
+        }
+        Ok(self.price(Price::RoadRemove) * count)
+    }
+
+    pub(super) fn apply_remove_road(&mut self, company: CompanyId, tiles: &[Tile]) {
+        for &t in tiles {
+            if self.roads.owner(t) == Some(Owner::Company(company)) && self.station_at(t).is_none()
+            {
+                self.roads.remove(t);
+            }
+        }
     }
 }
 

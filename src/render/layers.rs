@@ -33,47 +33,56 @@ pub struct Layer {
     pub build: fn(&World, &Sim, &mut MeshBuf),
 }
 
-/// The whole sim's version: any change rebuilds the layer. Swap in a per-layer
-/// version (`Sim::versions`) once the sim tracks them.
-fn any_change(sim: &Sim) -> u64 {
-    sim.version
+/// Per-layer versions (`Sim::versions`): each layer rebuilds only when what it
+/// draws changes.
+fn roads(sim: &Sim) -> u64 {
+    sim.versions.roads
+}
+
+fn buildings(sim: &Sim) -> u64 {
+    sim.versions.buildings
+}
+
+/// Stops face along their road, so road edits can turn them too.
+fn stops(sim: &Sim) -> u64 {
+    sim.versions.stations.max(sim.versions.roads)
 }
 
 pub static LAYERS: &[Layer] = &[
     Layer {
         name: "industry yards",
         pass: Pass::Decal,
-        version: any_change,
+        version: buildings,
         build: models::industry::yards,
     },
     Layer {
         name: "roads",
         pass: Pass::Decal,
-        version: any_change,
+        version: roads,
         build: models::road::build,
     },
     Layer {
         name: "stop bays",
         pass: Pass::Decal,
-        version: any_change,
+        version: stops,
         build: models::stop::bays,
     },
     Layer {
         name: "houses",
         pass: Pass::Solid,
-        version: any_change,
+        version: buildings,
         build: models::house::build,
     },
     Layer {
         name: "industry buildings",
         pass: Pass::Solid,
-        version: any_change,
+        version: buildings,
         build: models::industry::build,
     },
     Layer {
         name: "stops",
         pass: Pass::Solid,
-        version: any_change,
+        version: stops,
         build: models::stop::shelters,
     },
 ];

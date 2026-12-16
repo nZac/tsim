@@ -24,7 +24,8 @@ pub enum Cargo {
 }
 
 impl Cargo {
-    pub const ALL: [Cargo; 4] = [Cargo::Food, Cargo::Ore, Cargo::Steel, Cargo::Goods];
+    pub const COUNT: usize = 4;
+    pub const ALL: [Cargo; Cargo::COUNT] = [Cargo::Food, Cargo::Ore, Cargo::Steel, Cargo::Goods];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -247,7 +248,7 @@ impl Sim {
     pub fn ensure_industries(&mut self, world: &World) {
         if !self.industries_placed {
             self.generate_industries(world);
-            self.changed();
+            self.changed_layer(super::Layer::Buildings);
         }
     }
 
@@ -262,8 +263,7 @@ impl Sim {
                     return false;
                 }
                 let c = (x as u32, z as u32);
-                if self.roads.has(c) || self.house_at(c).is_some() || self.industry_at(c).is_some()
-                {
+                if !self.tile_use(c).is_empty() {
                     return false;
                 }
                 let inside = (0..n).contains(&dx) && (0..n).contains(&dz);

@@ -24,6 +24,7 @@ mod layout;
 mod menus;
 mod news;
 mod panels;
+mod saved_camera;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -561,7 +562,7 @@ impl Game {
 fn save_session(s: &Session) -> String {
     let data = SaveData {
         world: s.world.clone(),
-        camera: s.camera.clone(),
+        camera: saved_camera::to_save(&s.camera),
         sim: s.sim.clone(),
     };
     match save::save(&data) {

@@ -23,7 +23,8 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 5] = [
+    pub const COUNT: usize = 5;
+    pub const ALL: [Category; Category::COUNT] = [
         Category::Income,
         Category::Running,
         Category::Property,
@@ -46,8 +47,11 @@ impl Category {
 /// for each of the most recent months.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Ledger {
-    pub this_year: [Money; 5],
-    pub last_year: [Money; 5],
+    /// By `Category as usize`. Saves with fewer categories load padded.
+    #[serde(deserialize_with = "super::compat::pad")]
+    pub this_year: [Money; Category::COUNT],
+    #[serde(deserialize_with = "super::compat::pad")]
+    pub last_year: [Money; Category::COUNT],
     /// Net change this month so far.
     pub this_month: Money,
     /// Net change of past months, oldest first (at most `HISTORY_MONTHS`).
@@ -80,7 +84,7 @@ impl Ledger {
 
     pub fn end_year(&mut self) {
         self.last_year = self.this_year;
-        self.this_year = [0; 5];
+        self.this_year = [0; Category::COUNT];
     }
 }
 
@@ -169,5 +173,14 @@ mod tests {
             c.ledger.end_month();
         }
         assert_eq!(c.ledger.months.len(), HISTORY_MONTHS);
+    }
+
+    #[test]
+    fn ledgers_from_saves_with_fewer_categories_load() {
+        let json = r#"{"this_year":[1,2,3],"last_year":[4],"this_month":0,"months":[]}"#;
+        let l: Ledger = serde_json::from_str(json).unwrap();
+        assert_eq!(l.this_year[..3], [1, 2, 3]);
+        assert_eq!(l.last_year[0], 4);
+        assert!(l.this_year[3..].iter().all(|&m| m == 0));
     }
 }
