@@ -94,14 +94,14 @@ impl Layout {
             UiButton::Money => (0, 0, self.t(200), self.top_h()),
             UiButton::Group(g) => {
                 let (x, y, _, h) = self.toolbar_rect();
-                let i = Group::ALL.iter().position(|&o| o == g).unwrap() as i32;
+                let i = g.index() as i32;
                 let size = self.tool_size();
                 let gap = self.t(4);
                 (x + gap + i * (size + gap), y + gap, size, h - gap * 2)
             }
             UiButton::Window(k) => {
                 let (x, y, _, h) = self.toolbar_rect();
-                let i = Group::ALL.len() as i32
+                let i = Group::all().count() as i32
                     + WindowKind::ALL.iter().position(|&o| o == k).unwrap() as i32;
                 let size = self.tool_size();
                 let gap = self.t(4);
@@ -111,7 +111,7 @@ impl Layout {
             UiButton::Tool(t) => {
                 let g = t.group();
                 let (x, y, _, h) = self.menu_rect(g);
-                let i = g.tools().iter().position(|&o| o == t).unwrap() as i32;
+                let i = t.index() as i32;
                 let size = self.tool_size();
                 let gap = self.t(4);
                 (x + gap + i * (size + gap), y + gap, size, h - gap * 2)
@@ -148,7 +148,7 @@ impl Layout {
 
     /// The toolbar along the bottom middle.
     pub(super) fn toolbar_rect(&self) -> Rect {
-        let n = (Group::ALL.len() + WindowKind::ALL.len()) as i32;
+        let n = (Group::all().count() + WindowKind::ALL.len()) as i32;
         let (size, gap) = (self.tool_size(), self.t(4));
         let w = n * size + (n + 1) * gap + self.t(8);
         let h = size + gap * 2;
@@ -558,7 +558,7 @@ impl Game {
             );
             canvas.text_f(x + l.t(2), y + l.t(2), key, l.text * 0.7, DIM);
         };
-        for g in Group::ALL {
+        for g in Group::all() {
             let b = UiButton::Group(g);
             let active = s.tools.tool.group() == g;
             button(canvas, b, g.icon(), active, &g.key().to_string());
@@ -591,7 +591,7 @@ impl Game {
         if let Some(g) = s.tools.open_menu() {
             let r = l.menu_rect(g);
             panel(canvas, l, r, alpha);
-            for &t in g.tools() {
+            for t in g.tools() {
                 button(canvas, UiButton::Tool(t), t.icon(), s.tools.tool == t, "");
             }
             tip_bottom = r.1;
@@ -1002,5 +1002,33 @@ pub(super) fn menu(canvas: &mut Canvas, items: &[&str], sel: usize, y0: i32, ui:
             (item.to_string(), TEXT)
         };
         canvas.text_centered(cx, y0 + i as i32 * step, &label, ui * 2, color);
+    }
+}
+
+/// A short-lived label that floats up from a tile (money spent or earned).
+#[derive(Clone, Debug)]
+pub(super) struct Popup {
+    pub(super) tile: crate::sim::roads::Tile,
+    pub(super) text: String,
+    pub(super) color: u32,
+    /// Seconds since it appeared.
+    pub(super) age: f32,
+}
+
+pub(super) const POPUP_SECONDS: f32 = 1.6;
+
+impl Popup {
+    pub(super) fn money(tile: crate::sim::roads::Tile, amount: crate::sim::economy::Money) -> Self {
+        let (text, color) = if amount < 0 {
+            (format!("-{}", fmt_money(-amount)), NEGATIVE)
+        } else {
+            (format!("+{}", fmt_money(amount)), POSITIVE)
+        };
+        Self {
+            tile,
+            text,
+            color,
+            age: 0.0,
+        }
     }
 }

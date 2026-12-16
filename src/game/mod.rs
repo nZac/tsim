@@ -494,7 +494,7 @@ impl Game {
             outline_width: self.settings.outline_width(),
             shadows: self.settings.shadows(),
             overlay,
-            ghost: None,
+            ghost: s.ghost(),
             alpha: s.clock.alpha(),
             selected_vehicle: match s.selected {
                 Some(Selection::Vehicle(id)) => Some(id),

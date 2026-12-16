@@ -142,7 +142,9 @@ impl Game {
                             }
                         }
                     }
-                    Key::Enter if s.tools.tool == Tool::Bus => message = s.finish_route(),
+                    Key::Enter if s.tools.tool.def().enter.is_some() => {
+                        message = s.tool_enter().flatten()
+                    }
                     Key::N => {
                         if matches!(s.selected, Some(Selection::Vehicle(_))) {
                             message = s.do_action(Action::CloneBus);
@@ -154,7 +156,7 @@ impl Game {
                         _ => {}
                     },
                     Key::Tool(n) => {
-                        if let Some(&g) = Group::ALL.get(n.wrapping_sub(1)) {
+                        if let Some(g) = Group::all().nth(n.wrapping_sub(1)) {
                             s.tools.pick_group(g);
                         }
                     }
@@ -251,13 +253,13 @@ impl Game {
             (0..SPEEDS.len())
                 .map(UiButton::Speed)
                 .chain([UiButton::Money])
-                .chain(Group::ALL.map(UiButton::Group))
+                .chain(Group::all().map(UiButton::Group))
                 .chain(WindowKind::ALL.map(UiButton::Window))
                 .chain(
                     s.tools
                         .open_menu()
                         .into_iter()
-                        .flat_map(|g| g.tools().iter().map(|&t| UiButton::Tool(t))),
+                        .flat_map(|g| g.tools().into_iter().map(UiButton::Tool)),
                 )
                 .find(|&b| inside(l.rect(b), x, y))
         })
