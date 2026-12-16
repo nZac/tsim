@@ -36,8 +36,8 @@ draws the 3D scene, then alpha-blends the canvas over it.
 | `ui/icons.rs` | Lucide SVGs (`assets/icons`, ISC) rasterized with `resvg` at the needed size, cached as tintable masks. |
 | `ui/gfx.rs`   | `Canvas`: ARGB pixel buffer, rect and text drawing for the UI.     |
 | `ui/font.rs`  | Text via `fontdue`: embedded Noto Sans (`assets/fonts`, SIL OFL), glyphs cached per size. |
-| `save.rs`     | `key=value` save files (version 5; the sim is one `sim=<json>` line), atomic write. |
-| `sim/`        | The game simulation, with no rendering or windowing: `mod.rs` (`Sim`, ticks, day/month/year ends, bankruptcy), `clock.rs` (speed and tick accumulator), `calendar.rs`, `economy.rs` (every price), `company.rs` (money and books), `command.rs` (every action, with `quote` and `apply`), `roads.rs`, `towns.rs` (generation), `growth.rs`, `stations.rs` (stops and passengers), `vehicles.rs` (buses, pathfinding, fares), `planner.rs` (road planning), `rival.rs` (built-in AI), `news.rs`, `rng.rs`. |
+| `save.rs`     | `key=value` save files (version 5; the sim is one `sim=<json>` line; `grid=` metres per tile), atomic write. The camera is a plain `CameraState`; `game/saved_camera.rs` clamps it into a render `Camera`. |
+| `sim/`        | The game simulation, with no rendering or windowing: `mod.rs` (`Sim`, ticks, day/month/year ends, bankruptcy), `clock.rs` (speed and tick accumulator), `calendar.rs`, `economy.rs` (base prices, the `Prices` table, `Sim::price`, `Sim::delivery_pay`), `company.rs` (money and books), `command.rs` (the `Command` list and the shared quote/apply checks), `grid.rs` (`Tile`, `Dir`, `step`, `l_path`), `path.rs` (`Graph` trait and the one `astar`), `tile_use.rs` (what is on a tile), `roads.rs`, `towns.rs` (generation), `growth.rs`, `stations.rs` (stops, catchment, passengers), `freight.rs` (cargo at stops, deliveries), `vehicles.rs` (`VehicleKind`/`VehicleSpec`, driving, `call_at`), `routes.rs`, `planner.rs` (road planning), `compat.rs` (save-tolerant arrays), `testdata/` (golden save), `rival.rs` (built-in AI), `news.rs`, `rng.rs`. |
 | `agent.rs`    | The agent protocol: JSON requests (observe, map, quote, do, plan_road, wait...) handled against a `Sim` for one company. |
 | `headless.rs`, `agent_server.rs` | `--headless` (stdin/stdout, time moves on `wait`) and `--agent-port` (TCP, served between frames by `game::AgentLink`). |
 | `game/tools/`, `game/inspect/`, `game/windows/`, `game/news.rs` | Building tools, one file per tool (`TOOLS`); the inspector, one file per kind of selection; the Timetable and Assets windows, one file each (`WINDOWS`), built as `Sheet`s; the news ticker, panel and bankruptcy banner. |
@@ -121,8 +121,45 @@ frame rate, so the same commands on the same world give the same game.
 **Every change is a `Command`.** The player's tools, the built-in rivals and
 outside agents all go through `Sim::quote` (price or refusal, no change) and
 `Sim::apply` (checks, charges, then changes). Previews in the UI are quotes.
-A refusal carries a reason and often a tile. Add a new action by adding a
-`Command` variant with its `quote` and `apply` arms.
+A refusal carries a reason and often a tile. `command.rs` keeps the shared
+checks (company exists and is solvent, can afford it, booking, the layer's
+version bump); each command's rules are a `quote_*`/`apply_*` pair in its
+subsystem (`roads.rs`, `stations.rs`, `towns.rs`, `vehicles.rs`,
+`routes.rs`), called from one line in each match. The `Command` JSON is the
+agent protocol: keep it stable.
+
+**Units: metres and real speeds (decision D5).** `World::scale()` and
+`Sim::scale` say how many metres a tile is (`Scale::LEGACY` is 12 m, every
+world so far; saved as `grid=`). Distances that matter are in metres and
+converted once: catchment (`economy::CATCHMENT_M`, `Sim::catchment_reach`),
+fares and freight (`Sim::distance_m`, integer metres, Manhattan between
+stops), lane offset, rivals' link range. Vehicle speeds are real km/h in
+`VehicleSpec::speed_kmh`; `tiles_per_tick(scale)` divides by
+`world::TIME_SCALE` so trips take game days.
+
+**Prices.** The constants in `economy.rs` are base (1950) values. Everything
+charged goes through `Sim::price(Price::..)`, `Sim::demolish_cost` and
+`Sim::delivery_pay(Carries, metres, days)` (one formula for fares and
+freight), which apply `Sim::prices.inflation_bp` (basis points; only the index
+is saved). Vehicle base prices live in `VehicleSpec`.
+
+**Vehicles by kind.** `Vehicle::kind` (`VehicleKind`, saved; old saves derive
+it from `freight`) and `kind.spec()` give name, capacity, speed, dwell, price
+and the stop kind it calls at. Every arrival goes through `Sim::call_at`,
+keyed by `Vehicle::carries()`; stops answer with `StationKind::gathers_*`,
+`Station::take` and `Sim::station_accepts`. Catchment tests go only through
+`Sim::station_covers` / `station_reaches`. Trains will be another
+`VehicleKind` in the same `vehicles` list.
+
+**Paths.** A network implements `path::Graph` (nodes, edges with costs, an
+estimate); `path::astar` searches it with a cap from `path::cap_for` (grows
+with the world). Roads: `vehicles::RoadGraph` (`find_path`) and
+`planner::RoadPlanGraph` (`plan_road`). Rail will search (tile, direction).
+
+**Occupancy.** `Sim::tile_use(t)` returns a `TileUse` with one field per
+layer (road, house, industry, stop; not exclusive, so tram track can share a
+road tile). `Sim::site_free` adds terrain. Road building, towns, growth and
+industry siting all ask it; a new layer adds a field.
 
 **Deterministic.** Randomness comes from the sim's own seeded `Rng`, which is
 saved. Towns are generated from the world seed, so the same seed gives the same
@@ -133,11 +170,11 @@ ratings drift, buses pay running costs, rivals whose turn it is act. Every
 month figures roll over, upkeep is charged, towns grow and solvency is
 checked. Every year the books roll over and results make the news.
 
-**Render invalidation.** `Sim::changed()` bumps a global version counter.
-Each entry of `render::layers::LAYERS` has its own GPU buffer and a
-`version: fn(&Sim) -> u64`; `gpu.rs` rebuilds a layer only when that value
-(or the world) changes. Today every layer uses the whole-sim version; point a
-layer at a per-layer version once the sim tracks one. Vehicles are rebuilt
+**Render invalidation.** `Sim::changed_layer(Layer)` bumps one of
+`Sim::versions` (roads, buildings, stations, routes); `Sim::version` is the
+newest of them. Each entry of `render::layers::LAYERS` has its own GPU buffer
+and a `version: fn(&Sim) -> u64` reading the sim layers it draws; `gpu.rs`
+rebuilds a layer only when that value (or the world) changes. Vehicles are rebuilt
 every frame from the sim (`models::vehicles::build`, using `Frame::alpha` and
 `Frame::selected_vehicle`).
 
@@ -192,11 +229,24 @@ changes with it).
   `StationKind::gathers_*` and `inspect::calls_at(stop_kind)`, not bus/truck
   matches.
 - **A new save field**: in `Sim` and what it holds, add `#[serde(default)]` so
-  older saves still load; for the file format itself bump `VERSION` in
-  `save.rs` and handle the old one in `decode`.
-- **A new action**: a `Command` variant (`sim/command.rs`), a tool or inspector
-  button that sends it, and a line in `docs/ai/agent-protocol.md`.
-- **A new price**: a constant in `sim/economy.rs`; add it to `agent::prices`.
+  older saves still load. New feature state goes in its own `Default`
+  sub-struct (`#[serde(default)] pub rail: RailState`): `Sim` derives
+  `Default`, so `Sim::new` needs no edit. Fixed arrays indexed by an enum that
+  may grow (`Category`, `Cargo`) use `#[serde(deserialize_with =
+  "compat::pad")]`. For the file format itself add a key with a default (like
+  `grid=`) or bump `VERSION` in `save.rs` and handle the old one in `decode`.
+  `save::golden` loads `sim/testdata/v5_save.sav` (written before Wave 0),
+  runs a month and pins the money: never regenerate the fixture; update the
+  pinned numbers only when a change means to alter prices or rules.
+- **A new action**: a `Command` variant (`sim/command.rs`), a line in its
+  `quote`, `apply`, `category` and `layer` matches, a `quote_*`/`apply_*` pair
+  in its subsystem, a tool or inspector button that sends it, and a line in
+  `docs/ai/agent-protocol.md`.
+- **A new price**: a base constant in `sim/economy.rs`, a field in `Prices`
+  (`#[serde(skip)]`, set in `Default`) and a `Price` variant read in
+  `Sim::price`; add it to `agent::prices`.
+- **A new vehicle kind**: a `VehicleKind` variant and its `VehicleSpec`;
+  `call_at`, running costs, buying and selling follow from the spec.
 - **A new static model** (rail track, city buildings): write
   `render/models/<name>.rs` with a `pub fn build(world: &World, sim: &Sim, buf:
   &mut MeshBuf)` that appends every instance, add `pub mod <name>;` in
