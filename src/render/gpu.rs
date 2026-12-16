@@ -121,6 +121,7 @@ pub struct Gpu {
     ui_format: wgpu::TextureFormat,
 
     scene_pipeline: wgpu::RenderPipeline,
+    sky_pipeline: wgpu::RenderPipeline,
     /// Opaque geometry lying on the ground (roads), pulled towards the camera in depth.
     decal_pipeline: wgpu::RenderPipeline,
     /// Translucent previews on the ground, also pulled forward.
@@ -300,6 +301,38 @@ impl Gpu {
         let fill_pipeline = pipeline("hover fill", "fs_fill", true, false, none);
         let line_pipeline = pipeline("hover line", "fs_line", true, false, none);
         let ghost_pipeline = pipeline("ghost", "fs_ghost", true, false, decal_bias);
+        // The sky: a fullscreen triangle with no vertex buffer, drawn first. It
+        // passes every depth test and writes no depth, so everything covers it.
+        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky"),
+            layout: Some(&scene_layout),
+            vertex: wgpu::VertexState {
+                module: &scene_shader,
+                entry_point: Some("vs_sky"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &scene_shader,
+                entry_point: Some("fs_sky"),
+                compilation_options: Default::default(),
+                targets: &[Some(target_format.into())],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: wgpu::StencilState::default(),
+                bias: none,
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        });
         let water_index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("water indices"),
             contents: bytemuck::cast_slice(&[0u32, 1, 2, 0, 2, 3]),
@@ -417,6 +450,7 @@ impl Gpu {
             target_format,
             ui_format,
             scene_pipeline,
+            sky_pipeline,
             decal_pipeline,
             ghost_pipeline,
             water_pipeline,
@@ -547,8 +581,8 @@ impl Gpu {
             }
             let (hover, outline_width) = (f.hover, f.outline_width);
             let aspect = self.config.width as f32 / self.config.height as f32;
-            let vp = camera.view_proj(aspect);
-            let globals = Globals::new(vp, camera.eye());
+            let globals = Globals::new(camera, aspect);
+            let vp = globals.view_proj;
             self.queue
                 .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
             frustum = Some(math::frustum_planes(&vp));
@@ -660,8 +694,10 @@ impl Gpu {
                     .iter()
                     .filter(|c| math::aabb_in_frustum(&planes, c.min, c.max))
                     .collect();
-                pass.set_pipeline(&self.scene_pipeline);
                 pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                pass.set_pipeline(&self.sky_pipeline);
+                pass.draw(0..3, 0..1);
+                pass.set_pipeline(&self.scene_pipeline);
                 for c in &visible {
                     pass.set_vertex_buffer(0, c.vertex.slice(..));
                     pass.set_index_buffer(c.index.slice(..), wgpu::IndexFormat::Uint32);

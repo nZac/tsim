@@ -4,11 +4,20 @@
 struct Globals {
     view_proj: mat4x4<f32>,
     camera_pos: vec4<f32>,
+    // The view's forward, right and up vectors: forward + right * x + up * y
+    // points through the screen position (x, y) in -1..1.
+    cam_forward: vec4<f32>,
+    cam_right: vec4<f32>,
+    cam_up: vec4<f32>,
     // xyz: towards the sun; w: exposure.
     sun_dir: vec4<f32>,
     sun_color: vec4<f32>,
     sky_ambient: vec4<f32>,
     ground_ambient: vec4<f32>,
+    zenith: vec4<f32>,
+    horizon: vec4<f32>,
+    // x: fog start distance; y: 1 / fog range.
+    fog: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 
@@ -51,15 +60,62 @@ fn tonemap(c: vec3<f32>) -> vec3<f32> {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
 }
 
+// The sky's colour looking along `dir` (a unit vector): haze at the horizon
+// deepening to blue overhead, and a warm glow around the sun. Below the
+// horizon it stays haze, so the fogged edge of the world blends into it.
+fn sky(dir: vec3<f32>) -> vec3<f32> {
+    let up = clamp(dir.y, 0.0, 1.0);
+    var c = mix(globals.horizon.rgb, globals.zenith.rgb, pow(up, 0.6));
+    let toward_sun = max(dot(dir, globals.sun_dir.xyz), 0.0);
+    c += vec3<f32>(1.0, 0.85, 0.6) * (pow(toward_sun, 6.0) * 0.18 + pow(toward_sun, 200.0) * 0.6);
+    return c;
+}
+
+// Distance fog: blends a finished (tone-mapped) colour into the sky behind it.
+// Squared-exponential, so it stays clear up close and thickens smoothly.
+fn fog_amount(world: vec3<f32>) -> f32 {
+    let dist = distance(world, globals.camera_pos.xyz);
+    let x = max(dist - globals.fog.x, 0.0) * globals.fog.y;
+    return 1.0 - exp(-x * x);
+}
+
+fn fogged(c: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    let dir = normalize(world - globals.camera_pos.xyz);
+    return mix(c, sky(dir), fog_amount(world));
+}
+
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);
-    return vec4<f32>(tonemap(in.color * light(n)), 1.0);
+    return vec4<f32>(fogged(tonemap(in.color * light(n)), in.world), 1.0);
 }
 
 @fragment
 fn fs_water(in: VertexOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(in.color, 0.55);
+    // Fogged water also turns opaque, so far-off seabed doesn't show through the haze.
+    let f = fog_amount(in.world);
+    return vec4<f32>(fogged(in.color, in.world), mix(0.55, 1.0, f));
+}
+
+// The sky: one triangle covering the screen, drawn first behind everything.
+struct SkyOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) ndc: vec2<f32>,
+};
+
+@vertex
+fn vs_sky(@builtin(vertex_index) i: u32) -> SkyOut {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+    var out: SkyOut;
+    out.clip = vec4<f32>(p, 0.0, 1.0);
+    out.ndc = p;
+    return out;
+}
+
+@fragment
+fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
+    let dir = normalize(globals.cam_forward.xyz + globals.cam_right.xyz * in.ndc.x + globals.cam_up.xyz * in.ndc.y);
+    return vec4<f32>(sky(dir), 1.0);
 }
 
 // Hover highlight: a faint fill and a brighter outline.
@@ -77,5 +133,5 @@ fn fs_line(in: VertexOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_ghost(in: VertexOut) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);
-    return vec4<f32>(tonemap(in.color * light(n) * 1.2), 0.55);
+    return vec4<f32>(fogged(tonemap(in.color * light(n) * 1.2), in.world), 0.55);
 }

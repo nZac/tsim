@@ -103,18 +103,24 @@ impl Camera {
     /// The world-space ray through a point on screen, as `(origin, direction)`.
     /// `ndc_x` and `ndc_y` run -1..1 from left to right and bottom to top.
     pub fn ray(&self, ndc_x: f32, ndc_y: f32, aspect: f32) -> ([f32; 3], [f32; 3]) {
-        let eye = self.eye();
-        let f = math::normalize(math::sub([self.x, self.focus_y, self.y], eye));
+        let [f, right, up] = self.basis(aspect);
+        let dir = [
+            f[0] + right[0] * ndc_x + up[0] * ndc_y,
+            f[1] + right[1] * ndc_x + up[1] * ndc_y,
+            f[2] + right[2] * ndc_x + up[2] * ndc_y,
+        ];
+        (self.eye(), math::normalize(dir))
+    }
+
+    /// The view's forward unit vector, and its right and up vectors scaled so that
+    /// `forward + right * ndc_x + up * ndc_y` points through that spot on screen.
+    pub fn basis(&self, aspect: f32) -> [[f32; 3]; 3] {
+        let f = math::normalize(math::sub([self.x, self.focus_y, self.y], self.eye()));
         let right = math::normalize(math::cross(f, [0.0, 1.0, 0.0]));
         let up = math::cross(right, f);
         let t = (FOV_Y / 2.0).tan();
-        let (kx, ky) = (ndc_x * aspect * t, ndc_y * t);
-        let dir = [
-            f[0] + right[0] * kx + up[0] * ky,
-            f[1] + right[1] * kx + up[1] * ky,
-            f[2] + right[2] * kx + up[2] * ky,
-        ];
-        (eye, math::normalize(dir))
+        let scale = |v: [f32; 3], k: f32| [v[0] * k, v[1] * k, v[2] * k];
+        [f, scale(right, aspect * t), scale(up, t)]
     }
 
     pub fn view_proj(&self, aspect: f32) -> Mat4 {
