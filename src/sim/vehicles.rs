@@ -400,9 +400,7 @@ impl Sim {
     /// `Command::SellBus`: part of the price back (a negative cost).
     pub(super) fn quote_sell(&self, company: CompanyId, id: VehicleId) -> Result<Money, Refusal> {
         match self.vehicle(id) {
-            Some(v) if v.owner == company => {
-                Ok(-self.price(Price::Vehicle(v.kind())) * BUS_RESALE_PCT / 100)
-            }
+            Some(v) if v.owner == company => Ok(-self.resale(v)),
             Some(_) => Err(Refusal::new("NOT YOUR BUS")),
             None => Err(Refusal::new("NO SUCH BUS")),
         }

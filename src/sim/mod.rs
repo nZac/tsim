@@ -365,6 +365,7 @@ impl Sim {
     }
 
     fn end_year(&mut self) {
+        self.inflate_year();
         self.vehicles_year();
         for c in &mut self.companies {
             c.ledger.end_year();

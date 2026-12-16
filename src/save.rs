@@ -348,7 +348,9 @@ mod golden {
         let after: Vec<_> = d.sim.companies.iter().map(|c| c.money).collect();
         assert_eq!(money, vec![897_845, 730_164]);
         // Pins behaviour: a refactor must leave this alone. A track that means
-        // to change prices or the sim's rules updates it on purpose.
-        assert_eq!(after, vec![900_258, 735_600]);
+        // to change prices or the sim's rules updates it on purpose. (Was
+        // [900_258, 735_600] before the 1950 price list: lower fares and road
+        // upkeep, higher bus running costs.)
+        assert_eq!(after, vec![898_900, 730_785]);
     }
 }

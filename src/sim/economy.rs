@@ -1,44 +1,55 @@
 //! Prices and rates. Every number that balances the game lives here so it can be
 //! tuned in one place. Money is whole dollars.
 //!
-//! The constants are base (1950) values. What a company pays goes through the
-//! `Prices` table on `Sim` (`Sim::price`, `Sim::delivery_pay`), which applies
-//! the inflation index; sim code never reads a price constant directly.
+//! The constants are base values in 1950 US dollars, per metre (per km) or per
+//! unit, so they hold whatever size a tile is. What a company pays goes
+//! through the `Prices` table on `Sim` (`Sim::price`, `Sim::delivery_pay`,
+//! `Sim::demolish_cost`, `Sim::resale`), which converts to tiles with
+//! `Sim::scale` and applies the inflation index; sim code never reads a price
+//! constant directly. Sources and reasoning: `docs/ai/economy.md`.
 
 use crate::sim::industry::Cargo;
 use crate::sim::stations::StationKind;
-use crate::sim::vehicles::{Carries, VehicleKind};
+use crate::sim::vehicles::{Carries, Vehicle, VehicleKind};
+use crate::world::TIME_SCALE;
 use serde::{Deserialize, Serialize};
 
 pub type Money = i64;
 
-/// Cash every company starts with.
-pub const START_MONEY: Money = 1_000_000;
+/// Cash every company starts with: a small 1950 bus or haulage firm's
+/// capital, enough for a first road, stops and a handful of vehicles.
+pub const START_MONEY: Money = 300_000;
 
-/// Building a road on a level tile.
-pub const ROAD_TILE: Money = 600;
-/// Extra per unit of height difference across the tile.
-pub const ROAD_SLOPE: Money = 400;
+/// Building a two-lane paved road on level ground, per kilometre ($72,000 a
+/// mile: a 1950 rural two-lane highway with grading and drainage).
+pub const ROAD_PER_KM: Money = 45_000;
+/// Extra for a sloping tile, in percent of the level price per unit of height
+/// difference across the tile (cut and fill, retaining walls).
+pub const ROAD_SLOPE_PCT: Money = 50;
 /// Steepest tile a road can be built on (height difference across its corners).
 pub const ROAD_MAX_SLOPE: f32 = 3.0;
-/// Removing a road tile.
-pub const ROAD_REMOVE: Money = 150;
-/// Yearly upkeep per road tile, charged monthly.
-pub const ROAD_UPKEEP: Money = 25;
+/// Tearing up road, per kilometre.
+pub const ROAD_REMOVE_PER_KM: Money = 6_000;
+/// Yearly upkeep of road, per kilometre, charged monthly.
+pub const ROAD_UPKEEP_PER_KM: Money = 1_000;
 
-/// Building a bus stop.
-pub const STATION: Money = 5_000;
-/// Removing a bus stop.
-pub const STATION_REMOVE: Money = 1_000;
-/// Yearly upkeep per bus stop, charged monthly.
-pub const STATION_UPKEEP: Money = 600;
+/// Building a bus stop: sign, shelter and a paved bay.
+pub const STATION: Money = 1_500;
+/// Building a truck stop: a paved loading yard with a small dock.
+pub const TRUCK_STOP: Money = 5_000;
+/// Removing a stop.
+pub const STATION_REMOVE: Money = 400;
+/// Yearly upkeep per stop, charged monthly.
+pub const STATION_UPKEEP: Money = 120;
 /// How far a stop reaches in each direction for passengers and cargo (a
 /// square): 3 legacy tiles, a 7x7 square. See `Sim::catchment_reach`.
 pub const CATCHMENT_M: f32 = 36.0;
 
-/// Knocking down a house: a base plus this much per resident.
-pub const HOUSE_DEMOLISH: Money = 2_000;
-pub const HOUSE_DEMOLISH_PER_RESIDENT: Money = 150;
+/// Knocking down a house: wrecking it, plus buying out the property at about
+/// $1,500 a resident (the 1950 median home was worth $7,354 and held 3.4
+/// people; rented and shared homes are worth less per head).
+pub const HOUSE_DEMOLISH: Money = 800;
+pub const HOUSE_DEMOLISH_PER_RESIDENT: Money = 1_500;
 
 /// Public opinion of a company, 0 to 100. New companies start here, and it
 /// drifts back up to here (or `OPINION_SERVING` while it runs buses) by a
@@ -66,43 +77,64 @@ pub fn demolish_opinion(residents: u16) -> u8 {
     OPINION_PER_HOUSE + (residents / OPINION_RESIDENTS_PER_POINT).min(20) as u8
 }
 
-/// Buying a bus.
-pub const BUS_PRICE: Money = 30_000;
-/// Selling a bus returns this share of the price, in percent.
-pub const BUS_RESALE_PCT: Money = 60;
-/// Yearly running cost of a bus, charged daily.
-pub const BUS_RUNNING: Money = 8_000;
+/// Buying a city bus (a 1950 GM "old look" diesel was about $16,000).
+pub const BUS_PRICE: Money = 16_000;
+/// Selling a vehicle returns this share of today's new price, in percent,
+/// when it is new...
+pub const BUS_RESALE_PCT: Money = 75;
+/// ...less this much for every full year of age...
+pub const RESALE_PCT_PER_YEAR: Money = 8;
+/// ...down to its scrap value.
+pub const RESALE_MIN_PCT: Money = 10;
+/// Yearly running cost of a bus, charged daily: drivers, fuel, tyres,
+/// repairs and insurance.
+pub const BUS_RUNNING: Money = 10_000;
 pub const BUS_CAPACITY: u32 = 30;
 /// A bus's real top speed; it drives `km/h / TIME_SCALE` per game hour.
 pub const BUS_SPEED_KMH: f32 = 48.0;
 /// Ticks a bus stands at a stop to unload and load.
 pub const BUS_DWELL: u32 = 6;
 
-/// Building a truck stop.
-pub const TRUCK_STOP: Money = 6_000;
-
-/// Buying a truck.
-pub const TRUCK_PRICE: Money = 40_000;
+/// Buying a truck: a tractor and semi-trailer.
+pub const TRUCK_PRICE: Money = 14_000;
 /// Yearly running cost of a truck, charged daily.
 pub const TRUCK_RUNNING: Money = 10_000;
 /// Tonnes a truck carries.
 pub const TRUCK_CAPACITY: u32 = 20;
 
-/// What a tonne of cargo pays on delivery: a base plus a rate per kilometre,
-/// in cents. (The old per-tile rates times 1000 / 12 m.)
-pub fn freight_rates(c: Cargo) -> (i64, i64) {
+/// How many real passenger- or tonne-kilometres one carried in the game
+/// stands for. Time is compressed by `TIME_SCALE`, so a vehicle covers a tiny
+/// share of a real year's distance; paying 1950 per-km rates on that alone
+/// would earn nothing. Tied to `TIME_SCALE` so a vehicle's yearly takings
+/// stay put if time compression is retuned: a busy bus earns about what a
+/// 1950 bus did in a year.
+pub const TRAFFIC_FACTOR: i64 = TIME_SCALE as i64 / 6;
+
+/// Passenger fare: a boarding fare in cents plus a rate per kilometre in
+/// mills (tenths of a cent): 1950 intercity coach fares were about 1.8 cents
+/// a mile, 1.1 a km.
+pub const FARE_BASE_CENTS: i64 = 10;
+pub const FARE_MILLS_PER_KM: i64 = 11;
+
+/// What a tonne of cargo pays: a loading charge in cents and a rate per
+/// tonne-kilometre in mills. 1950 motor freight averaged about 5.5 cents a
+/// ton-mile (3.4 a tonne-km); bulk ore paid less, finished goods more.
+pub fn freight_mills(c: Cargo) -> (i64, i64) {
     match c {
-        Cargo::Food => (400, 10_000),
-        Cargo::Ore => (300, 8_333),
-        Cargo::Steel => (500, 12_500),
-        Cargo::Goods => (600, 15_000),
+        Cargo::Food => (150, 30),
+        Cargo::Ore => (100, 20),
+        Cargo::Steel => (200, 35),
+        Cargo::Goods => (250, 45),
     }
 }
 
-/// Fare paid per passenger on delivery: a base plus a rate per kilometre, in
-/// cents (50 cents a legacy 12 m tile).
-pub const FARE_BASE_CENTS: i64 = 200;
-pub const FARE_PER_KM_CENTS: i64 = 4_167;
+/// What a tonne of cargo pays on delivery at base prices: a base plus a rate
+/// per game kilometre (`TRAFFIC_FACTOR` applied), both in cents.
+pub fn freight_rates(c: Cargo) -> (i64, i64) {
+    let (base, mills) = freight_mills(c);
+    (base, mills * TRAFFIC_FACTOR / 10)
+}
+
 /// A trip may take this many days plus one day per this many metres before
 /// the fare falls (6 legacy tiles).
 pub const FARE_GRACE_DAYS: u64 = 2;
@@ -114,6 +146,37 @@ pub const FARE_MIN_PCT: i64 = 30;
 /// Inflation index meaning "1950 prices": basis points, 10 000 = 1.0.
 pub const NO_INFLATION_BP: u32 = 10_000;
 
+/// US consumer price inflation by year (BLS CPI-U, annual average change), in
+/// basis points. Each 1 January the index grows by the year just ended.
+#[rustfmt::skip]
+pub const CPI_BP: [(i32, i64); 75] = [
+    (1950, 130), (1951, 790), (1952, 190), (1953, 80), (1954, 70),
+    (1955, -40), (1956, 150), (1957, 330), (1958, 280), (1959, 70),
+    (1960, 170), (1961, 100), (1962, 100), (1963, 130), (1964, 130),
+    (1965, 160), (1966, 290), (1967, 310), (1968, 420), (1969, 550),
+    (1970, 570), (1971, 440), (1972, 320), (1973, 620), (1974, 1100),
+    (1975, 910), (1976, 580), (1977, 650), (1978, 760), (1979, 1130),
+    (1980, 1350), (1981, 1030), (1982, 620), (1983, 320), (1984, 430),
+    (1985, 360), (1986, 190), (1987, 360), (1988, 410), (1989, 480),
+    (1990, 540), (1991, 420), (1992, 300), (1993, 300), (1994, 260),
+    (1995, 280), (1996, 290), (1997, 230), (1998, 160), (1999, 220),
+    (2000, 340), (2001, 280), (2002, 160), (2003, 230), (2004, 270),
+    (2005, 340), (2006, 320), (2007, 280), (2008, 380), (2009, -40),
+    (2010, 160), (2011, 320), (2012, 210), (2013, 150), (2014, 160),
+    (2015, 10), (2016, 130), (2017, 210), (2018, 240), (2019, 180),
+    (2020, 120), (2021, 470), (2022, 800), (2023, 410), (2024, 290),
+];
+/// Inflation for years outside the table, in basis points.
+pub const CPI_DEFAULT_BP: i64 = 300;
+
+/// Inflation over `year`, in basis points.
+pub fn inflation_bp(year: i32) -> i64 {
+    CPI_BP
+        .iter()
+        .find(|(y, _)| *y == year)
+        .map_or(CPI_DEFAULT_BP, |&(_, bp)| bp)
+}
+
 /// What things cost in this game: base values plus the inflation index. Only
 /// the index is saved; the base values are game data and come from the
 /// constants above (so retuning them reaches old saves too).
@@ -123,14 +186,15 @@ pub struct Prices {
     /// Inflation since 1950 in basis points (10 000 = 1.0). An integer, so
     /// every machine gets the same prices.
     pub inflation_bp: u32,
+    /// Road per kilometre: building on level ground, removing, yearly upkeep.
     #[serde(skip)]
-    pub road_tile: Money,
+    pub road_per_km: Money,
     #[serde(skip)]
-    pub road_slope: Money,
+    pub road_slope_pct: Money,
     #[serde(skip)]
-    pub road_remove: Money,
+    pub road_remove_per_km: Money,
     #[serde(skip)]
-    pub road_upkeep: Money,
+    pub road_upkeep_per_km: Money,
     #[serde(skip)]
     pub bus_stop: Money,
     #[serde(skip)]
@@ -143,7 +207,7 @@ pub struct Prices {
     pub house_demolish: Money,
     #[serde(skip)]
     pub house_demolish_per_resident: Money,
-    /// Passenger fares: cents per trip and per kilometre.
+    /// Passenger fares: cents per trip and per game kilometre.
     #[serde(skip)]
     pub fare_base_cents: i64,
     #[serde(skip)]
@@ -154,10 +218,10 @@ impl Default for Prices {
     fn default() -> Self {
         Self {
             inflation_bp: NO_INFLATION_BP,
-            road_tile: ROAD_TILE,
-            road_slope: ROAD_SLOPE,
-            road_remove: ROAD_REMOVE,
-            road_upkeep: ROAD_UPKEEP,
+            road_per_km: ROAD_PER_KM,
+            road_slope_pct: ROAD_SLOPE_PCT,
+            road_remove_per_km: ROAD_REMOVE_PER_KM,
+            road_upkeep_per_km: ROAD_UPKEEP_PER_KM,
             bus_stop: STATION,
             truck_stop: TRUCK_STOP,
             stop_remove: STATION_REMOVE,
@@ -165,7 +229,7 @@ impl Default for Prices {
             house_demolish: HOUSE_DEMOLISH,
             house_demolish_per_resident: HOUSE_DEMOLISH_PER_RESIDENT,
             fare_base_cents: FARE_BASE_CENTS,
-            fare_per_km_cents: FARE_PER_KM_CENTS,
+            fare_per_km_cents: FARE_MILLS_PER_KM * TRAFFIC_FACTOR / 10,
         }
     }
 }
@@ -175,15 +239,27 @@ impl Prices {
     pub fn inflate(&self, base: Money) -> Money {
         base * self.inflation_bp as Money / NO_INFLATION_BP as Money
     }
+
+    /// The price level as a multiple of 1950's: 1.0 at the start.
+    pub fn level(&self) -> f64 {
+        self.inflation_bp as f64 / NO_INFLATION_BP as f64
+    }
+
+    /// Grows the index by `bp` basis points (rounded, never below 1).
+    pub fn apply_inflation(&mut self, bp: i64) {
+        let next = (self.inflation_bp as i64 * (10_000 + bp) + 5_000) / 10_000;
+        self.inflation_bp = next.clamp(1, u32::MAX as i64) as u32;
+    }
 }
 
 /// Something a company pays for. `Sim::price` gives what it costs today.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Price {
-    /// Building a road on a level tile.
+    /// Building a road on one level tile.
     RoadTile,
     /// Extra per unit of height difference across a road tile.
     RoadSlope,
+    /// Removing road from one tile.
     RoadRemove,
     /// Yearly, per road tile.
     RoadUpkeep,
@@ -202,14 +278,19 @@ pub enum Price {
 }
 
 impl super::Sim {
+    /// A per-kilometre base value for one tile of this world.
+    fn per_tile(&self, per_km: Money) -> Money {
+        (per_km as f64 * self.scale.metres_per_tile as f64 / 1000.0).round() as Money
+    }
+
     /// What `p` costs today.
     pub fn price(&self, p: Price) -> Money {
         let t = &self.prices;
         let base = match p {
-            Price::RoadTile => t.road_tile,
-            Price::RoadSlope => t.road_slope,
-            Price::RoadRemove => t.road_remove,
-            Price::RoadUpkeep => t.road_upkeep,
+            Price::RoadTile => self.per_tile(t.road_per_km),
+            Price::RoadSlope => self.per_tile(t.road_per_km) * t.road_slope_pct / 100,
+            Price::RoadRemove => self.per_tile(t.road_remove_per_km),
+            Price::RoadUpkeep => self.per_tile(t.road_upkeep_per_km),
             Price::Stop(StationKind::Bus) => t.bus_stop,
             Price::Stop(StationKind::Truck) => t.truck_stop,
             Price::StopRemove => t.stop_remove,
@@ -222,10 +303,38 @@ impl super::Sim {
         t.inflate(base)
     }
 
-    /// What knocking down a house with `residents` people costs.
+    /// What knocking down a house with `residents` people costs: wrecking it
+    /// plus buying out the people who live there.
     pub fn demolish_cost(&self, residents: u16) -> Money {
         self.price(Price::HouseDemolish)
             + self.price(Price::HouseDemolishPerResident) * residents as Money
+    }
+
+    /// What selling vehicle `v` brings in today: a share of today's new
+    /// price (so used values follow inflation) that falls with its age.
+    pub fn resale(&self, v: &Vehicle) -> Money {
+        let years = (self.day().saturating_sub(v.bought_day) / 365) as Money;
+        let pct = (BUS_RESALE_PCT - RESALE_PCT_PER_YEAR * years).max(RESALE_MIN_PCT);
+        self.price(Price::Vehicle(v.kind())) * pct / 100
+    }
+
+    /// Inflation over the year just ended, applied on 1 January.
+    pub(super) fn inflate_year(&mut self) {
+        let year = self.date().year - 1;
+        self.prices.apply_inflation(inflation_bp(year));
+    }
+
+    /// Fare or freight rate in cents at today's prices: (base, per kilometre).
+    pub fn rate_cents(&self, what: Carries) -> (i64, i64) {
+        let (base, per_km) = self.base_rate_cents(what);
+        (self.prices.inflate(base), self.prices.inflate(per_km))
+    }
+
+    fn base_rate_cents(&self, what: Carries) -> (i64, i64) {
+        match what {
+            Carries::Passengers => (self.prices.fare_base_cents, self.prices.fare_per_km_cents),
+            Carries::Cargo(c) => freight_rates(c),
+        }
     }
 
     /// What one passenger or tonne pays on delivery after a trip of `metres`
@@ -233,10 +342,7 @@ impl super::Sim {
     /// plus a rate per kilometre, less for each day over the allowance.
     /// Integer maths only.
     pub fn delivery_pay(&self, what: Carries, metres: u32, days: u64) -> Money {
-        let (base, per_km) = match what {
-            Carries::Passengers => (self.prices.fare_base_cents, self.prices.fare_per_km_cents),
-            Carries::Cargo(c) => freight_rates(c),
-        };
+        let (base, per_km) = self.base_rate_cents(what);
         let full = self
             .prices
             .inflate(base + (per_km * metres as i64 + 500) / 1000);
@@ -278,14 +384,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prices_are_the_old_constants() {
+    fn prices_come_from_the_base_values() {
         let w = crate::world::World::flat(1, 1, 0);
         let sim = crate::sim::Sim::new(&w, 1);
+        // Road is priced per km: a 12 m tile is 12/1000 of it.
         let cases = [
-            (Price::RoadTile, ROAD_TILE),
-            (Price::RoadSlope, ROAD_SLOPE),
-            (Price::RoadRemove, ROAD_REMOVE),
-            (Price::RoadUpkeep, ROAD_UPKEEP),
+            (Price::RoadTile, 540),
+            (Price::RoadSlope, 270),
+            (Price::RoadRemove, 72),
+            (Price::RoadUpkeep, 12),
             (Price::Stop(StationKind::Bus), STATION),
             (Price::Stop(StationKind::Truck), TRUCK_STOP),
             (Price::StopRemove, STATION_REMOVE),
@@ -303,6 +410,83 @@ mod tests {
     }
 
     #[test]
+    fn road_prices_follow_the_tile_size() {
+        let w = crate::world::World::flat(1, 1, 0);
+        let mut sim = crate::sim::Sim::new(&w, 0);
+        sim.scale = crate::world::Scale {
+            metres_per_tile: 6.0,
+        };
+        assert_eq!(sim.price(Price::RoadTile), 270);
+        assert_eq!(sim.price(Price::RoadUpkeep), 6);
+        assert_eq!(
+            sim.price(Price::Vehicle(VehicleKind::Bus)),
+            BUS_PRICE,
+            "vehicles don't care"
+        );
+    }
+
+    #[test]
+    fn inflation_follows_the_cpi_each_january() {
+        let w = crate::world::World::flat(1, 1, 0);
+        let mut sim = crate::sim::Sim::new(&w, 0);
+        while sim.date().year < 1951 {
+            sim.step(&w);
+        }
+        // 1950's 1.3% lands on 1 January 1951.
+        assert_eq!(sim.prices.inflation_bp, 10_130);
+        assert_eq!(
+            sim.price(Price::Vehicle(VehicleKind::Bus)),
+            BUS_PRICE * 10_130 / 10_000
+        );
+        let mut p = Prices::default();
+        for year in 1950..2025 {
+            p.apply_inflation(inflation_bp(year));
+        }
+        // CPI-U went from 24.1 (1950) to 313.7 (2024 average): 13x.
+        assert!((12.5..13.5).contains(&p.level()), "{}", p.level());
+        assert_eq!(inflation_bp(2100), CPI_DEFAULT_BP);
+        // Deflation lowers it; it never overflows or hits zero.
+        let mut q = Prices::default();
+        q.apply_inflation(-40);
+        assert_eq!(q.inflation_bp, 9_960);
+        q.inflation_bp = u32::MAX - 1;
+        q.apply_inflation(1000);
+        assert_eq!(q.inflation_bp, u32::MAX);
+    }
+
+    #[test]
+    fn resale_follows_todays_price_and_falls_with_age() {
+        let w = crate::world::World::flat(1, 1, 0);
+        let mut sim = crate::sim::Sim::new(&w, 0);
+        let v: Vehicle = serde_json::from_value(serde_json::json!({
+            "id": 1, "owner": 0, "name": "BUS 1", "kind": "bus", "route": [],
+            "next": 0, "state": {"Loading": 0}, "pos": [0.0, 0.0],
+            "prev": [0.0, 0.0], "heading": 0.0, "prev_heading": 0.0,
+            "waypoints": [], "path": [], "cargo": [], "capacity": 30,
+            "profit_this_year": 0, "profit_last_year": 0, "bought_day": 0
+        }))
+        .unwrap();
+        let new = BUS_PRICE * BUS_RESALE_PCT / 100;
+        assert_eq!(sim.resale(&v), new);
+        // Three years on, at double the prices.
+        sim.tick = 3 * 365 * crate::sim::TICKS_PER_DAY;
+        sim.prices.inflation_bp = 20_000;
+        let pct = BUS_RESALE_PCT - 3 * RESALE_PCT_PER_YEAR;
+        assert_eq!(sim.resale(&v), 2 * BUS_PRICE * pct / 100);
+        // Old enough, it is scrap.
+        sim.tick = 50 * 365 * crate::sim::TICKS_PER_DAY;
+        assert_eq!(sim.resale(&v), 2 * BUS_PRICE * RESALE_MIN_PCT / 100);
+    }
+
+    #[test]
+    fn demolition_is_priced_by_what_goes() {
+        let w = crate::world::World::flat(1, 1, 0);
+        let sim = crate::sim::Sim::new(&w, 0);
+        assert_eq!(sim.demolish_cost(4), 800 + 4 * 1_500);
+        assert!(sim.demolish_cost(60) > 10 * sim.demolish_cost(4));
+    }
+
+    #[test]
     fn money_formats_with_separators() {
         assert_eq!(fmt_money(1_000_000), "$1,000,000");
         assert_eq!(fmt_money(-1234), "-$1,234");
@@ -317,14 +501,15 @@ mod tests {
         let w = crate::world::World::flat(1, 1, 0);
         let mut sim = crate::sim::Sim::new(&w, 0);
         sim.prices.inflation_bp = 15_000;
-        assert_eq!(sim.price(Price::RoadTile), ROAD_TILE * 3 / 2);
+        assert_eq!(sim.price(Price::RoadTile), 540 * 3 / 2);
         assert_eq!(
             sim.price(Price::Vehicle(VehicleKind::Bus)),
             BUS_PRICE * 3 / 2
         );
         let fare = |s: &crate::sim::Sim| s.delivery_pay(Carries::Passengers, 4800, 0);
         let before = fare(&crate::sim::Sim::new(&w, 0));
-        assert_eq!(fare(&sim), before * 3 / 2);
+        // Within a dollar: dollars are rounded after inflating the cents.
+        assert!((fare(&sim) - before * 3 / 2).abs() <= 1);
         // Only the index is saved.
         let json = serde_json::to_string(&sim.prices).unwrap();
         assert_eq!(json, r#"{"inflation_bp":15000}"#);
@@ -339,20 +524,67 @@ mod tests {
         let w = crate::world::World::flat(1, 1, 0);
         let sim = crate::sim::Sim::new(&w, 0);
         let fare = |m, d| sim.delivery_pay(Carries::Passengers, m, d);
-        // 40 legacy tiles is 480 m.
-        assert_eq!(fare(0, 0), 2);
-        assert_eq!(fare(480, 0), 22);
+        // 40 legacy tiles is 480 m: a 10c boarding fare plus 0.48 km at
+        // 1.1c a km times the traffic factor (2 666), $14.17.
+        assert_eq!(fare(0, 0), 0);
+        assert_eq!(fare(480, 0), 14);
         assert!(fare(480, 30) < fare(480, 5));
-        assert!(fare(480, 1000) >= 22 * FARE_MIN_PCT / 100);
-        // A tonne of food: $4 plus $1.20 a tile.
-        assert_eq!(sim.delivery_pay(Carries::Cargo(Cargo::Food), 120, 0), 16);
-        // Per-km rates give the old per-tile cents at 12 m a tile.
-        for tiles in [1u32, 10, 40, 100] {
-            let m = tiles * 12;
-            assert_eq!(
-                (FARE_PER_KM_CENTS * m as i64 + 500) / 1000,
-                50 * tiles as i64
-            );
+        assert!(fare(480, 1000) >= 14 * FARE_MIN_PCT / 100);
+        // A tonne of food: $1.50 plus 3c a tonne-km times 2 666 ($80 a km).
+        assert_eq!(sim.delivery_pay(Carries::Cargo(Cargo::Food), 120, 0), 11);
+        assert_eq!(sim.rate_cents(Carries::Cargo(Cargo::Food)), (150, 7_998));
+        // The factor follows time compression, so yearly takings don't move
+        // when it is retuned.
+        assert_eq!(TRAFFIC_FACTOR, crate::world::TIME_SCALE as i64 / 6);
+        assert_eq!(
+            sim.rate_cents(Carries::Passengers),
+            (FARE_BASE_CENTS, FARE_MILLS_PER_KM * TRAFFIC_FACTOR / 10)
+        );
+    }
+}
+
+#[cfg(test)]
+mod balance {
+    use crate::sim::TICKS_PER_DAY;
+    use crate::sim::company::Category;
+    use crate::world::World;
+
+    /// Runs rivals for years on a few worlds and prints their money. Not a
+    /// pass/fail test: `cargo test balance_report -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn balance_report() {
+        for (seed, size) in [(0xC0FFEE, 2), (7, 2), (42, 3), (99, 1)] {
+            let w = World::generate_with_id(1, seed, size, 1);
+            let mut sim = crate::sim::Sim::new(&w, 3);
+            for year in 0..8 {
+                while sim.date().year < 1951 + year {
+                    for _ in 0..TICKS_PER_DAY {
+                        sim.step(&w);
+                    }
+                }
+                let row: Vec<String> = sim.companies[1..]
+                    .iter()
+                    .map(|c| {
+                        let buses = sim.vehicles.iter().filter(|v| v.owner == c.id).count();
+                        let inc = c.ledger.last_year[Category::Income as usize];
+                        let run = c.ledger.last_year[Category::Running as usize];
+                        format!(
+                            "{}{} b{buses} inc{} run{}",
+                            if c.bankrupt { "X" } else { "" },
+                            super::fmt_money_short(c.money),
+                            super::fmt_money_short(inc),
+                            super::fmt_money_short(run),
+                        )
+                    })
+                    .collect();
+                println!(
+                    "seed {seed:x} {} idx{}: {}",
+                    1951 + year,
+                    sim.prices.inflation_bp,
+                    row.join(" | ")
+                );
+            }
         }
     }
 }
