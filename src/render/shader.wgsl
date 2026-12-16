@@ -22,7 +22,7 @@ struct Globals {
     light_view_proj: mat4x4<f32>,
     // x: shadow strength 0..1; y: one shadow-map texel, in tiles.
     shadow: vec4<f32>,
-    // x: seconds since start.
+    // x: seconds since start; y: metres per tile.
     time: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -143,7 +143,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 }
 
 // Terrain: lit with the normal of the triangle itself rather than the smooth
-// per-corner normal, so the ground shows its facets (the low-poly look).
+// per-corner normal, so the ground shows its facets (the low-poly look),
+// softening into the smooth normal further away.
 // dpdx/dpdy give how the world position changes to the next pixel across and
 // down; their cross product is perpendicular to the triangle. A little of the
 // smooth normal stays in to soften it.
@@ -154,22 +155,26 @@ fn fs_terrain(in: VertexOut) -> @location(0) vec4<f32> {
     if dot(face, smooth_n) < 0.0 {
         face = -face;
     }
-    let n = normalize(mix(face, smooth_n, 0.25));
+    // The facets are what show the tile grid, so they soften with distance
+    // (in metres): crisp up close, a gentle hint across a wide view.
+    let dist = distance(in.world, globals.camera_pos.xyz) * globals.time.y;
+    let soft = mix(0.25, 0.65, smoothstep(300.0, 3000.0, dist));
+    let n = normalize(mix(face, smooth_n, soft));
     let vis = sun_visibility(in.world, face);
     return vec4<f32>(fogged(tonemap(in.color * light(n, vis, in.ao)), in.world), 1.0);
 }
 
-// Water's surface slope at `p` (x, z): a few sine waves of different sizes and
-// directions, drifting over time. Returns (d height / dx, d height / dz); the
-// surface stays flat, only the lighting ripples.
+// Water's surface slope at `p` (x, z, in metres): a few sine waves of
+// different sizes and directions, drifting over time. Returns (d height / dx,
+// d height / dz); the surface stays flat, only the lighting ripples.
 fn ripples(p: vec2<f32>, t: f32) -> vec2<f32> {
     var slope = vec2<f32>(0.0);
-    // direction (xy), wavelength in tiles (z), speed (w)
+    // direction (xy), wavelength in metres (z), speed in metres a second (w)
     let waves = array<vec4<f32>, 4>(
-        vec4<f32>(0.8, 0.6, 6.0, 0.9),
-        vec4<f32>(-0.5, 0.85, 3.1, 0.7),
-        vec4<f32>(0.2, -0.98, 1.7, 0.5),
-        vec4<f32>(-0.9, -0.3, 0.9, 0.35),
+        vec4<f32>(0.8, 0.6, 72.0, 10.8),
+        vec4<f32>(-0.5, 0.85, 37.0, 8.4),
+        vec4<f32>(0.2, -0.98, 20.0, 6.0),
+        vec4<f32>(-0.9, -0.3, 11.0, 4.2),
     );
     for (var i = 0; i < 4; i++) {
         let w = waves[i];
@@ -178,25 +183,27 @@ fn ripples(p: vec2<f32>, t: f32) -> vec2<f32> {
         // A wave of height a * sin(phase) has slope a * k * cos(phase) along its direction.
         slope += w.xy * (0.006 * w.z) * k * cos(phase);
     }
-    // Fade the ripples with distance: far away they are smaller than a pixel
-    // and would only flicker.
-    let dist = distance(vec3<f32>(p.x, globals.camera_pos.y, p.y), globals.camera_pos.xyz);
-    return slope / (1.0 + dist * 0.03);
+    // Fade the ripples with distance (in metres): far away they are smaller
+    // than a pixel and would only flicker.
+    let m = globals.time.y;
+    let dist = distance(vec3<f32>(p.x, globals.camera_pos.y * m, p.y), globals.camera_pos.xyz * m);
+    return slope / (1.0 + dist * 0.0025);
 }
 
-// Water: coloured by depth (`in.color.r` holds it), reflecting the sky at
-// grazing angles, with a sun glint and foam along the shore.
+// Water: coloured by depth (`in.color.r` holds it, in metres), reflecting the
+// sky at grazing angles, with a sun glint and foam along the shore.
 @fragment
 fn fs_water(in: VertexOut) -> @location(0) vec4<f32> {
     let depth = in.color.r;
     let t = globals.time.x;
-    let s = ripples(in.world.xz, t);
+    let metres = in.world.xz * globals.time.y;
+    let s = ripples(metres, t);
     let n = normalize(vec3<f32>(-s.x, 1.0, -s.y));
     let v = normalize(globals.camera_pos.xyz - in.world);
     let vis = sun_visibility(in.world, vec3<f32>(0.0, 1.0, 0.0));
 
     // The water itself: turquoise in the shallows, deep blue further out.
-    let deep = smoothstep(0.0, 3.0, depth);
+    let deep = smoothstep(0.0, 36.0, depth);
     let body = mix(vec3<f32>(0.06, 0.30, 0.32), vec3<f32>(0.015, 0.075, 0.16), deep);
     var c = tonemap(body * light(vec3<f32>(0.0, 1.0, 0.0), vis, 1.0));
 
@@ -210,7 +217,7 @@ fn fs_water(in: VertexOut) -> @location(0) vec4<f32> {
     c += globals.sun_color.rgb * pow(max(dot(n, h), 0.0), 180.0) * 0.6 * vis;
 
     // Foam where it meets the shore, breathing in and out.
-    let edge = 0.18 + 0.07 * sin(t * 1.3 + in.world.x * 0.9 + in.world.z * 0.6);
+    let edge = 2.2 + 0.84 * sin(t * 1.3 + metres.x * 0.075 + metres.y * 0.05);
     let foam = (1.0 - smoothstep(edge * 0.4, edge, depth)) * 0.8;
     c = mix(c, vec3<f32>(0.85, 0.9, 0.92), foam);
 

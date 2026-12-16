@@ -9,7 +9,7 @@ use super::Sim;
 use super::rng::Rng;
 use super::roads::Tile;
 use super::towns::TownId;
-use crate::world::World;
+use crate::world::{Scale, World};
 use serde::{Deserialize, Serialize};
 
 pub type IndustryId = u32;
@@ -91,12 +91,25 @@ impl IndustryKind {
         }
     }
 
-    /// Tiles along each side of its square footprint.
+    /// Tiles along each side of its square footprint on the legacy 12 m grid.
     pub fn size(self) -> u32 {
         match self {
             IndustryKind::Mine => 2,
             IndustryKind::Depot => 1,
             _ => 3,
+        }
+    }
+
+    /// Tiles along each side of its footprint at `scale`. Farms, mines and
+    /// works keep their size in metres (36 m, a mine 24 m); a depot takes one
+    /// town plot, like a house.
+    pub fn size_at(self, scale: Scale) -> u32 {
+        match self {
+            IndustryKind::Depot => 1,
+            _ => (scale
+                .tiles(self.size() as f32 * Scale::LEGACY.metres_per_tile)
+                .round() as u32)
+                .max(1),
         }
     }
 
@@ -155,11 +168,20 @@ pub struct Industry {
     /// Fractions of a tonne produced but not yet whole.
     #[serde(default)]
     pub carry: f32,
+    /// Tiles along each side (`IndustryKind::size_at` the world's scale);
+    /// 0 in saves from before the finer grid, which means `kind.size()`.
+    #[serde(default)]
+    pub side: u32,
 }
 
 impl Industry {
+    /// Tiles along each side of its square footprint.
     pub fn size(&self) -> u32 {
-        self.kind.size()
+        if self.side == 0 {
+            self.kind.size()
+        } else {
+            self.side
+        }
     }
 
     pub fn tiles(&self) -> impl Iterator<Item = Tile> + '_ {
@@ -182,9 +204,11 @@ impl Industry {
     }
 }
 
-/// How many of each producing industry a world gets, by its area.
-fn counts(size: u32) -> [(IndustryKind, usize); 4] {
-    let units = ((size / 64).max(1) * (size / 64).max(1)) as usize;
+/// How many of each producing industry a world gets, by its area: one more
+/// farm for every 768 m square.
+fn counts(size: u32, scale: Scale) -> [(IndustryKind, usize); 4] {
+    let side = (scale.metres(size as f32) / 768.0) as usize;
+    let units = side.max(1) * side.max(1);
     [
         (IndustryKind::Farm, 1 + units),
         (IndustryKind::Mine, 1 + units * 3 / 4),
@@ -220,13 +244,13 @@ impl Sim {
     /// first depots. Deterministic for a given world.
     pub(super) fn generate_industries(&mut self, world: &World) {
         let mut rng = Rng::new(world.seed ^ 0x1D05_7E15);
-        for (kind, want) in counts(world.size) {
+        for (kind, want) in counts(world.size, self.scale) {
             let mut placed = 0;
             for _ in 0..3000 {
                 if placed == want {
                     break;
                 }
-                let n = kind.size();
+                let n = kind.size_at(self.scale);
                 if world.size <= n + 4 {
                     break;
                 }
@@ -255,7 +279,7 @@ impl Sim {
     /// A good spot for a producing industry: dry, gentle, empty land with a
     /// clear border, away from towns and other industry.
     fn industry_site_ok(&self, world: &World, t: Tile, kind: IndustryKind) -> bool {
-        let n = kind.size() as i64;
+        let n = kind.size_at(self.scale) as i64;
         for dz in -1..=n {
             for dx in -1..=n {
                 let (x, z) = (t.0 as i64 + dx, t.1 as i64 + dz);
@@ -273,13 +297,15 @@ impl Sim {
             }
         }
         let (cx, cz) = (t.0 as f32 + n as f32 / 2.0, t.1 as f32 + n as f32 / 2.0);
+        // 60 m clear of a town's edge and 108 m between industries' middles.
+        let (clear, apart) = (self.scale.tiles(60.0), self.scale.tiles(108.0));
         let clear_of_towns = self.towns.iter().all(|town| {
             let d = (town.center.0 as f32 - cx).hypot(town.center.1 as f32 - cz);
-            d > town.radius as f32 + 5.0
+            d > town.radius as f32 + clear
         });
         let spread = self.industries.iter().all(|o| {
             let c = o.center();
-            (c[0] - cx).hypot(c[1] - cz) >= 9.0
+            (c[0] - cx).hypot(c[1] - cz) >= apart
         });
         clear_of_towns && spread
     }
@@ -287,7 +313,8 @@ impl Sim {
     pub(super) fn add_industry(&mut self, kind: IndustryKind, tile: Tile) -> IndustryId {
         let id = self.next_industry_id;
         self.next_industry_id += 1;
-        let n = kind.size() as f32 / 2.0;
+        let side = kind.size_at(self.scale);
+        let n = side as f32 / 2.0;
         let mid = ((tile.0 as f32 + n) as u32, (tile.1 as f32 + n) as u32);
         let town = self.nearest_town(mid).map(|(t, _)| t);
         let base = match town {
@@ -314,6 +341,7 @@ impl Sim {
             received_month: 0,
             received_last_month: 0,
             carry: 0.0,
+            side,
         });
         self.rebuild_industry_grid();
         id
@@ -414,6 +442,26 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn footprints_keep_their_metres_on_the_finer_grid() {
+        for kind in [
+            IndustryKind::Farm,
+            IndustryKind::Mine,
+            IndustryKind::Smelter,
+            IndustryKind::Factory,
+        ] {
+            assert_eq!(kind.size_at(Scale::LEGACY), kind.size());
+            assert_eq!(kind.size_at(Scale::NEW), kind.size() * 2);
+        }
+        assert_eq!(IndustryKind::Depot.size_at(Scale::NEW), 1, "a town plot");
+        // The same land gets the same number of producers at either scale.
+        let old = World::flat_at(1, 5, 1, Scale::LEGACY);
+        assert_eq!(counts(old.size, old.scale()), counts(256, Scale::NEW));
+        let s = Sim::new(&World::flat(1, 5, 1), 0);
+        let farm = s.industries.iter().find(|i| i.kind == IndustryKind::Farm);
+        assert_eq!(farm.unwrap().size(), 6);
+    }
 
     #[test]
     fn worlds_get_industry_and_towns_get_depots() {

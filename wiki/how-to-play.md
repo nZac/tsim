@@ -31,13 +31,14 @@ Move with Up/Down and change values with Left/Right.
 
 | Option   | Choices                                                       |
 |----------|---------------------------------------------------------------|
-| Size     | S (64x64), M (128), L (256), XL (512), 2XL (1024) tiles       |
+| Size     | S 0.8 km, M 1.5 km, L 3.1 km (default), XL 6.1 km, 2XL 12.3 km a side; tiles are 6 m, so L is 512x512 tiles |
 | Water    | 5 steps: 10%, 30%, 50%, 70%, 90% of the world is under water  |
 | Seed     | Type hex digits (Backspace deletes), or Enter for a random one |
 | Rivals   | None to 3 rival bus companies (default 2)                     |
 
 The same seed, size and water setting always produce exactly the same world, so
-you can share a world by sharing those three values. The world's ID is separate:
+you can share a world by sharing those three values. Worlds saved before
+the 6 m grid keep their 12 m tiles when loaded. The world's ID is separate:
 every new world gets its own ID, so saves never overwrite each other.
 
 ## Playing
@@ -79,7 +80,7 @@ speed buttons are top right.
   wait too long. Waiting passengers give up after a while.
 - Passengers pay when they get off at a different stop: more for longer trips,
   less if the trip took too long.
-- **Costs** (in 1950): road about $45,000 a km ($540 a tile, more on
+- **Costs** (in 1950): road about $45,000 a km ($270 a 6 m tile, more on
   slopes), a bus stop $1,500, a truck stop $5,000, a bus $16,000 and a truck
   $14,000, each costing about $10,000 a year to run, plus yearly upkeep for
   your roads ($1,000 a km) and stops ($120 each). Selling a vehicle refunds

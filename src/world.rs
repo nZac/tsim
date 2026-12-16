@@ -7,17 +7,42 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Selectable world sizes: label and tiles per side. All are multiples of the mesh chunk size.
+/// Selectable world sizes: label and metres per side. The land is the same at
+/// every scale; a finer grid puts more tiles on it. Each divides into whole
+/// mesh chunks (32 tiles) at both `Scale::LEGACY` and `Scale::NEW`.
 pub const SIZES: [(&str, u32); 5] = [
-    ("S", 64),
-    ("M", 128),
-    ("L", 256),
-    ("XL", 512),
-    ("2XL", 1024),
+    ("S", 768),
+    ("M", 1_536),
+    ("L", 3_072),
+    ("XL", 6_144),
+    ("2XL", 12_288),
 ];
 /// Selectable water coverage, in percent of the world.
 pub const WATER_PCTS: [u32; 5] = [10, 30, 50, 70, 90];
-pub const DEFAULT_SIZE_STEP: usize = 1;
+/// New worlds default to L: 3 km a side.
+pub const DEFAULT_SIZE_STEP: usize = 2;
+
+/// Tiles per side of size step `step` at `scale`.
+pub fn tiles_per_side(step: usize, scale: Scale) -> u32 {
+    let metres = SIZES[step.min(SIZES.len() - 1)].1 as f32;
+    (metres / scale.metres_per_tile).round() as u32
+}
+
+/// Whether size step `step` divides into whole 32-tile mesh chunks at `scale`
+/// (true for `Scale::LEGACY` and `Scale::NEW`; saves with another `grid=`
+/// must pass it).
+pub fn grid_fits(step: usize, scale: Scale) -> bool {
+    let tiles = SIZES[step.min(SIZES.len() - 1)].1 as f32 / scale.metres_per_tile;
+    tiles.fract() == 0.0 && tiles >= 32.0 && (tiles as u32).is_multiple_of(32)
+}
+
+/// A size step's side as text, in kilometres ("3.1 KM", as the UI writes).
+pub fn size_km(step: usize) -> String {
+    format!(
+        "{:.1} KM",
+        SIZES[step.min(SIZES.len() - 1)].1 as f32 / 1000.0
+    )
+}
 pub const DEFAULT_WATER_STEP: usize = 1;
 
 /// How a world's land is made.
@@ -29,22 +54,25 @@ pub enum Terrain {
     Flat,
 }
 
-/// Ground height of a flat world, above its (unused) sea level of zero.
-const FLAT_HEIGHT: f32 = 5.0;
+/// Ground height of a flat world in metres, above its (unused) sea level of zero.
+const FLAT_HEIGHT_M: f32 = 60.0;
 
-/// Vertical range of the terrain in tile units: heights span `0..=RELIEF`.
-pub const RELIEF: f32 = 20.0;
-/// Wavelength of the largest terrain features, in tiles. Fixed, so bigger worlds
-/// hold more landscape rather than a stretched-out one.
-const WAVELENGTH: f32 = 128.0;
+/// Vertical range of the terrain in metres: heights span `0..=RELIEF_M`
+/// (`World::relief` gives it in tiles).
+pub const RELIEF_M: f32 = 240.0;
+/// Wavelength of the largest terrain features, in metres. Fixed, so bigger
+/// worlds hold more landscape rather than a stretched-out one, and the noise
+/// is sampled in metres, so a seed gives the same landscape at any scale.
+const WAVELENGTH_M: f32 = 1_536.0;
 const OCTAVES: u32 = 6;
 
 /// How big a tile is on the ground.
 ///
-/// Today's grid is `Scale::LEGACY`: 12 m per tile. That is what the drawn
-/// world already implies: a road is 0.58 tiles wide (7 m, two 3.5 m lanes),
-/// vehicles drive 0.14 tiles right of the centre line (1.7 m, the middle of a
-/// lane), and a house fills most of a tile (a 10 m detached house on its plot).
+/// New worlds use `Scale::NEW`, 6 m per tile: a road tile holds a 5.5 m
+/// carriageway (two 2.75 m lanes) between 0.25 m kerbs, and a house plot is
+/// a 6 m terrace frontage. Worlds made before it use `Scale::LEGACY`, 12 m per
+/// tile (a 7 m road with pavements, a detached house per plot); saves record
+/// which in `grid=`.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Scale {
     pub metres_per_tile: f32,
@@ -62,11 +90,16 @@ impl Scale {
         metres_per_tile: 12.0,
     };
 
+    /// The grid of new worlds: twice as many tiles per side as `LEGACY` over
+    /// the same land.
+    pub const NEW: Scale = Scale {
+        metres_per_tile: 6.0,
+    };
+
     /// `LEGACY`, for `#[serde(default = ..)]`.
     pub fn legacy() -> Scale {
         Scale::LEGACY
     }
-
 
     /// `tiles` tiles in metres.
     pub fn metres(self, tiles: f32) -> f32 {
@@ -118,11 +151,9 @@ impl World {
         self.scale
     }
 
-    /// The same world at another scale. Terrain does not depend on the scale
-    /// yet; the scale track makes generation follow it.
-    pub fn with_scale(mut self, scale: Scale) -> Self {
-        self.scale = scale;
-        self
+    /// Vertical range of generated terrain, in tiles (`RELIEF_M` at this scale).
+    pub fn relief(&self) -> f32 {
+        self.scale.tiles(RELIEF_M)
     }
 
     /// Generates a world with a fresh unique id.
@@ -139,25 +170,42 @@ impl World {
         )
     }
 
+    /// A generated world on the grid of new worlds (`Scale::NEW`).
     pub fn generate_with_id(id: u32, seed: u64, size_step: usize, water_step: usize) -> Self {
+        Self::generate_at(id, seed, size_step, water_step, Scale::NEW)
+    }
+
+    /// A generated world at `scale`. The noise is sampled in metres, so the
+    /// same seed and size give the same landscape at any scale, only with
+    /// more or fewer tiles. `Scale::LEGACY` reproduces older worlds exactly.
+    pub fn generate_at(
+        id: u32,
+        seed: u64,
+        size_step: usize,
+        water_step: usize,
+        scale: Scale,
+    ) -> Self {
         let size_step = size_step.min(SIZES.len() - 1);
         let water_step = water_step.min(WATER_PCTS.len() - 1);
-        let size = SIZES[size_step].1;
+        let size = tiles_per_side(size_step, scale);
         let n = size as usize + 1;
 
+        // Tiles to wavelengths. Both scales make this a power of two, so a
+        // legacy world samples exactly the points it always did.
+        let k = scale.metres_per_tile / WAVELENGTH_M;
         let mut heights = Vec::with_capacity(n * n);
         for z in 0..n {
             for x in 0..n {
-                heights.push(fbm(seed, x as f32 / WAVELENGTH, z as f32 / WAVELENGTH));
+                heights.push(fbm(seed, x as f32 * k, z as f32 * k));
             }
         }
 
-        // Stretch to exactly 0..=RELIEF so the look doesn't depend on the seed.
+        // Stretch to exactly 0..=relief so the look doesn't depend on the seed.
         let min = heights.iter().copied().fold(f32::INFINITY, f32::min);
         let max = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        let scale = RELIEF / (max - min).max(f32::EPSILON);
+        let stretch = scale.tiles(RELIEF_M) / (max - min).max(f32::EPSILON);
         for h in &mut heights {
-            *h = (*h - min) * scale;
+            *h = (*h - min) * stretch;
         }
 
         // Put the sea level at the height quantile that gives the requested water share.
@@ -173,15 +221,20 @@ impl World {
             water_step,
             size,
             sea_level,
-            scale: Scale::LEGACY,
+            scale,
             heights,
         }
     }
 
-    /// A level world with no water.
+    /// A level world with no water, on the grid of new worlds.
     pub fn flat(id: u32, seed: u64, size_step: usize) -> Self {
+        Self::flat_at(id, seed, size_step, Scale::NEW)
+    }
+
+    /// A level world with no water at `scale`.
+    pub fn flat_at(id: u32, seed: u64, size_step: usize, scale: Scale) -> Self {
         let size_step = size_step.min(SIZES.len() - 1);
-        let size = SIZES[size_step].1;
+        let size = tiles_per_side(size_step, scale);
         let n = size as usize + 1;
         Self {
             id,
@@ -191,8 +244,8 @@ impl World {
             water_step: 0,
             size,
             sea_level: 0.0,
-            scale: Scale::LEGACY,
-            heights: vec![FLAT_HEIGHT; n * n],
+            scale,
+            heights: vec![scale.tiles(FLAT_HEIGHT_M); n * n],
         }
     }
 
@@ -419,18 +472,75 @@ mod tests {
 
     #[test]
     fn legacy_scale_converts_both_ways() {
-        let w = World::flat(1, 1, 0);
+        let w = World::flat_at(1, 1, 0, Scale::LEGACY);
         let s = w.scale();
         assert_eq!(s, Scale::LEGACY);
         assert_eq!(s.metres(2.0), 24.0);
         assert_eq!(s.tiles(s.metres(3.5)), 3.5);
-        // A 48 km/h bus under TIME_SCALE drives today's 0.25 tiles an hour.
+        // A 48 km/h bus under TIME_SCALE drives 0.25 legacy tiles an hour.
         let per_hour = s.tiles(48_000.0 / TIME_SCALE);
         assert_eq!(per_hour, 0.25);
-        let fine = w.with_scale(Scale {
-            metres_per_tile: 6.0,
-        });
+        let fine = World::flat(1, 1, 0);
+        assert_eq!(fine.scale(), Scale::NEW);
         assert_eq!(fine.scale().tiles(12.0), 2.0);
+    }
+
+    #[test]
+    fn sizes_are_the_same_land_at_every_scale() {
+        let legacy: Vec<u32> = (0..SIZES.len())
+            .map(|s| tiles_per_side(s, Scale::LEGACY))
+            .collect();
+        assert_eq!(
+            legacy,
+            [64, 128, 256, 512, 1024],
+            "old saves keep their size"
+        );
+        for (step, old) in legacy.iter().enumerate() {
+            let fine = tiles_per_side(step, Scale::NEW);
+            assert_eq!(fine, old * 2);
+            assert_eq!(fine % 32, 0, "whole mesh chunks");
+            assert_eq!(World::flat(1, 1, step).size, fine);
+        }
+        assert_eq!(size_km(DEFAULT_SIZE_STEP), "3.1 KM");
+    }
+
+    #[test]
+    fn legacy_worlds_regenerate_as_before() {
+        // The formula every save before the finer grid was made with.
+        let w = World::generate_at(1, 42, 0, 1, Scale::LEGACY);
+        assert_eq!(w.size, 64);
+        let raw: Vec<f32> = (0..65)
+            .flat_map(|z| (0..65).map(move |x| fbm(42, x as f32 / 128.0, z as f32 / 128.0)))
+            .collect();
+        let min = raw.iter().copied().fold(f32::INFINITY, f32::min);
+        let max = raw.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let k = 20.0 / (max - min);
+        let old: Vec<f32> = raw.iter().map(|h| (h - min) * k).collect();
+        assert_eq!(w.heights(), &old[..]);
+        assert_eq!(w.relief(), 20.0);
+    }
+
+    #[test]
+    fn a_seed_gives_the_same_landscape_on_the_finer_grid() {
+        let old = World::generate_at(1, 42, 1, 1, Scale::LEGACY);
+        let new = World::generate_with_id(1, 42, 1, 1);
+        assert_eq!(new.size, old.size * 2);
+        // Every legacy corner is a fine corner at twice the index; heights in
+        // metres agree to within a few metres (the stretch to the relief sees
+        // a few more samples), and land and sea mostly agree.
+        let (mut worst, mut same_side, mut n) = (0.0f32, 0, 0);
+        for z in 0..=old.size as i64 {
+            for x in 0..=old.size as i64 {
+                let a = old.scale().metres(old.corner(x, z));
+                let b = new.scale().metres(new.corner(2 * x, 2 * z));
+                worst = worst.max((a - b).abs());
+                same_side += ((a < old.scale().metres(old.sea_level))
+                    == (b < new.scale().metres(new.sea_level))) as u32;
+                n += 1;
+            }
+        }
+        assert!(worst < 10.0, "heights differ by up to {worst} m");
+        assert!(same_side as f32 / n as f32 > 0.97);
     }
 
     #[test]
@@ -458,8 +568,8 @@ mod tests {
             .copied()
             .fold(f32::NEG_INFINITY, f32::max);
         assert_eq!(min, 0.0);
-        assert!((max - RELIEF).abs() < 1e-3);
-        assert_eq!(w.heights().len(), 65 * 65);
+        assert!((max - w.relief()).abs() < 1e-3);
+        assert_eq!(w.heights().len(), 129 * 129);
     }
 
     #[test]
@@ -485,7 +595,7 @@ mod tests {
                 worst = worst.max((w.corner(x, z) - w.corner(x + 1, z)).abs());
             }
         }
-        assert!(worst < RELIEF / 4.0, "steepest step {worst}");
+        assert!(worst < w.relief() / 8.0, "steepest step {worst}");
     }
 
     #[test]

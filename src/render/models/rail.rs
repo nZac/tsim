@@ -350,8 +350,9 @@ mod tests {
             assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
             for v in &m.vertices {
                 let g = w.mesh_height(v.pos[0], v.pos[2]);
+                // Within 2.4 m of the ground at any grid.
                 assert!(
-                    v.pos[1] > g - 1e-3 && v.pos[1] < g + 0.2,
+                    v.pos[1] > g - 1e-3 && v.pos[1] < g + w.scale().tiles(2.4),
                     "{:?} vs {g}",
                     v.pos
                 );

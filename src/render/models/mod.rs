@@ -134,11 +134,12 @@ pub(crate) fn face_normal(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
 }
 
 /// Lays a rectangle `[x0,x1] x [z0,z1]` onto the terrain, `lift` above it, cut
-/// into small cells so it follows the ground.
+/// into cells of about 3 m (at most half a tile) so it follows the ground.
 pub fn drape(buf: &mut MeshBuf, world: &World, r: [f32; 4], lift: f32, color: u32) {
     let [x0, z0, x1, z1] = r;
-    let nx = ((x1 - x0) / 0.25).ceil().max(1.0) as usize;
-    let nz = ((z1 - z0) / 0.25).ceil().max(1.0) as usize;
+    let cell = world.scale().tiles(3.0).min(0.5);
+    let nx = ((x1 - x0) / cell).ceil().max(1.0) as usize;
+    let nz = ((z1 - z0) / cell).ceil().max(1.0) as usize;
     let c = rgb(color);
     let at = |i: usize, j: usize| {
         let x = x0 + (x1 - x0) * i as f32 / nx as f32;

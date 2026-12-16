@@ -1,5 +1,5 @@
 //! A truck: a cab in its company's colour and an open bed showing its load.
-//! 7.2 m long, 2.9 m wide.
+//! 7.2 m long, 2.5 m wide.
 
 use super::vehicles::Pose;
 use super::{MeshBuf, oriented_box};
@@ -7,7 +7,7 @@ use crate::sim::vehicles::{Carries, Vehicle};
 
 pub fn model(buf: &mut MeshBuf, v: &Vehicle, p: &Pose) {
     let (g, color) = (p.ground, p.color);
-    let hw = p.m(1.44);
+    let hw = p.m(1.25);
     // Cab at the front, windscreen, then the bed.
     oriented_box(
         buf,

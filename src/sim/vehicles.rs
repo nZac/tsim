@@ -832,8 +832,10 @@ mod tests {
         );
         assert_eq!(s.station(a).unwrap().waiting, 0);
         let before = s.company(PLAYER).money;
-        // 26 tiles at 0.25 a tick is ~104 ticks; give it a few days.
-        for _ in 0..24 * 6 {
+        // 26 tiles at the bus's speed on this grid, and a day to spare (but
+        // not so long that it is back at the first stop).
+        let speed = VehicleKind::Bus.spec().tiles_per_tick(s.scale);
+        for _ in 0..(26.0 / speed) as u32 + 24 {
             s.step(&w);
         }
         let v = &s.vehicles[0];

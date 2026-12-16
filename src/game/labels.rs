@@ -21,10 +21,10 @@ impl Game {
 
     /// Town names over the towns.
     pub(super) fn draw_labels(&self, canvas: &mut Canvas, s: &Session, l: &Layout) {
-        let far = s.camera.distance() > 160.0;
+        let far = s.camera.distance_m() > 1_920.0;
         for town in &s.sim.towns {
             let (x, z) = (town.center.0 as f32 + 0.5, town.center.1 as f32 + 0.5);
-            let y = s.world.surface_at(x, z) + 2.5;
+            let y = s.world.surface_at(x, z) + s.world.scale().tiles(30.0);
             let Some((sx, sy)) = self.to_screen(s, [x, y, z]) else {
                 continue;
             };
@@ -69,12 +69,12 @@ impl Game {
 
     /// Industry names, with what they make, when close enough.
     pub(super) fn draw_industry_labels(&self, canvas: &mut Canvas, s: &Session, l: &Layout) {
-        if s.camera.distance() > 70.0 {
+        if s.camera.distance_m() > 840.0 {
             return;
         }
         for ind in &s.sim.industries {
             let c = ind.center();
-            let y = s.world.surface_at(c[0], c[1]) + 1.6;
+            let y = s.world.surface_at(c[0], c[1]) + s.world.scale().tiles(19.2);
             let Some((sx, sy)) = self.to_screen(s, [c[0], y, c[1]]) else {
                 continue;
             };
@@ -101,12 +101,12 @@ impl Game {
 
     /// Stop names and waiting passengers, shown when close enough to tell them apart.
     pub(super) fn draw_stop_labels(&self, canvas: &mut Canvas, s: &Session, l: &Layout) {
-        if s.camera.distance() > 90.0 {
+        if s.camera.distance_m() > 1_080.0 {
             return;
         }
         for st in &s.sim.stations {
             let (x, z) = (st.tile.0 as f32 + 0.5, st.tile.1 as f32 + 0.5);
-            let y = s.world.surface_at(x, z) + 0.9;
+            let y = s.world.surface_at(x, z) + s.world.scale().tiles(10.8);
             let Some((sx, sy)) = self.to_screen(s, [x, y, z]) else {
                 continue;
             };

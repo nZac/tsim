@@ -3,11 +3,13 @@
 
 use crate::render::camera::{Camera, MAX_PITCH, MAX_ZOOM, MIN_PITCH, MIN_ZOOM};
 use crate::save::CameraState;
+use crate::world::World;
 
 /// The render camera for a saved one, clamped to the camera's limits and the
 /// world.
-pub(super) fn from_save(c: CameraState, size: u32) -> Camera {
-    let mut camera = Camera::centered(size);
+pub(super) fn from_save(c: CameraState, world: &World) -> Camera {
+    let size = world.size;
+    let mut camera = Camera::centered(size, world.scale());
     camera.x = c.x;
     camera.y = c.y;
     camera.zoom = c.zoom.clamp(MIN_ZOOM, MAX_ZOOM);

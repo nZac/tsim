@@ -295,9 +295,9 @@ mod tests {
         let path = l_path((2, 2), (6, 2));
         let cmd = Command::BuildRoad { path: path.clone() };
         let cost = s.quote(&w, PLAYER, &cmd).unwrap();
-        // A level 12 m tile: $45,000 a km is $540.
-        assert_eq!(cost, 5 * 540);
-        assert_eq!(s.price(Price::RoadTile), ROAD_PER_KM * 12 / 1000);
+        // A level 6 m tile: $45,000 a km is $270.
+        assert_eq!(cost, 5 * 270);
+        assert_eq!(s.price(Price::RoadTile), ROAD_PER_KM * 6 / 1000);
         assert_eq!(s.apply(&w, PLAYER, &cmd), Ok(cost));
         assert_eq!(s.company(PLAYER).money, START_MONEY - cost);
         assert_eq!(
@@ -309,7 +309,7 @@ mod tests {
         let more = Command::BuildRoad {
             path: l_path((4, 2), (4, 4)),
         };
-        assert_eq!(s.quote(&w, PLAYER, &more), Ok(2 * 540));
+        assert_eq!(s.quote(&w, PLAYER, &more), Ok(2 * 270));
     }
 
     #[test]
@@ -366,7 +366,7 @@ mod tests {
         };
         assert_eq!(
             s.apply(&w, PLAYER, &both),
-            Ok(2 * ROAD_REMOVE_PER_KM * 12 / 1000)
+            Ok(2 * ROAD_REMOVE_PER_KM * 6 / 1000)
         );
         assert!(s.roads.has((3, 1)), "the rival's tile stays");
         assert!(!s.roads.has((3, 2)));

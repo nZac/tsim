@@ -1,5 +1,5 @@
 //! A bus: a body in its company's colour with a band of windows and a light
-//! roof. 7.2 m long, 2.9 m wide, 2.9 m tall.
+//! roof. 7.2 m long, 2.5 m wide (a 1950 bus), 2.9 m tall.
 
 use super::vehicles::Pose;
 use super::{MeshBuf, oriented_box};
@@ -7,7 +7,7 @@ use crate::sim::vehicles::Vehicle;
 
 pub fn model(buf: &mut MeshBuf, _v: &Vehicle, p: &Pose) {
     let (g, color) = (p.ground, p.color);
-    let (hl, hw) = (p.m(3.6), p.m(1.44));
+    let (hl, hw) = (p.m(3.6), p.m(1.25));
     // The roof is the company colour, lightened, so buses read from above.
     let ch = |shift: u32| {
         let c = (color >> shift) & 0xFF;

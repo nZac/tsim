@@ -28,10 +28,17 @@ fn floor(world: &World, ind: &Industry) -> f32 {
         - units::m(world.scale(), 0.6)
 }
 
+/// How many tiles the footprint has for each tile it had on the legacy grid:
+/// the models below are laid out in legacy tiles and stretched by this.
+fn stretch(ind: &Industry) -> f32 {
+    ind.size() as f32 / ind.kind.size() as f32
+}
+
 /// The ground of an industry: fields for a farm, yards for the rest.
 pub fn yard(buf: &mut MeshBuf, world: &World, ind: &Industry) {
     let (x, z) = (ind.tile.0 as f32, ind.tile.1 as f32);
     let n = ind.size() as f32;
+    let u = stretch(ind);
     match ind.kind {
         IndustryKind::Farm => {
             // Strips of crops in two colours; the barnyard in one corner.
@@ -40,12 +47,12 @@ pub fn yard(buf: &mut MeshBuf, world: &World, ind: &Industry) {
                 let x0 = x + 0.05 + i as f32 * (n - 0.1) / strips as f32;
                 let x1 = x0 + (n - 0.1) / strips as f32 - 0.04;
                 let color = if i % 2 == 0 { 0xC9B458 } else { 0x7FA650 };
-                drape(buf, world, [x0, z + 1.1, x1, z + n - 0.05], 0.02, color);
+                drape(buf, world, [x0, z + 1.1 * u, x1, z + n - 0.05], 0.02, color);
             }
             drape(
                 buf,
                 world,
-                [x + 0.05, z + 0.05, x + n - 0.05, z + 1.05],
+                [x + 0.05, z + 0.05, x + n - 0.05, z + 1.05 * u],
                 0.02,
                 0x8C7B5E,
             );
@@ -56,9 +63,22 @@ pub fn yard(buf: &mut MeshBuf, world: &World, ind: &Industry) {
     }
 }
 
-/// An industry's buildings, laid out over its footprint in tile fractions,
-/// with heights in metres.
+/// An industry's buildings: laid out in legacy tiles from its corner, then
+/// stretched over its footprint (see `stretch`), with heights in metres.
 pub fn buildings(buf: &mut MeshBuf, world: &World, ind: &Industry) {
+    let start = buf.vertices.len();
+    legacy_buildings(buf, world, ind);
+    let (x, z, u) = (ind.tile.0 as f32, ind.tile.1 as f32, stretch(ind));
+    if u != 1.0 {
+        // Even in x and z, so walls keep their normals.
+        for v in &mut buf.vertices[start..] {
+            v.pos[0] = x + (v.pos[0] - x) * u;
+            v.pos[2] = z + (v.pos[2] - z) * u;
+        }
+    }
+}
+
+fn legacy_buildings(buf: &mut MeshBuf, world: &World, ind: &Industry) {
     let m = |metres: f32| units::m(world.scale(), metres);
     let (x, z) = (ind.tile.0 as f32, ind.tile.1 as f32);
     let g = floor(world, ind);

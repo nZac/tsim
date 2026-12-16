@@ -155,7 +155,7 @@ enum Selection {
 impl Session {
     /// Opens a world with the camera centred on it.
     fn new(world: World, rivals: usize) -> Self {
-        let mut camera = Camera::centered(world.size);
+        let mut camera = Camera::centered(world.size, world.scale());
         let sim = Sim::new(&world, rivals);
         // Start over the town nearest the middle, close enough to see its streets.
         let mid = (world.size / 2, world.size / 2);
@@ -163,10 +163,10 @@ impl Session {
             Some((id, _)) => {
                 let c = sim.towns[id as usize].center;
                 (camera.x, camera.y) = (c.0 as f32 + 0.5, c.1 as f32 + 0.5);
-                camera.zoom = 0.9;
+                camera.zoom = crate::render::camera::DEFAULT_ZOOM;
             }
             None => {
-                camera.zoom = 0.4; // far enough out to see the shape of the land
+                camera.zoom = 0.2; // far enough out to see the shape of the land
                 (camera.x, camera.y) = world.land_near_centre();
             }
         }

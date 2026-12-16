@@ -432,7 +432,7 @@ mod tests {
 
     #[test]
     fn prices_come_from_the_base_values() {
-        let w = crate::world::World::flat(1, 1, 0);
+        let w = crate::world::World::flat_at(1, 1, 0, crate::world::Scale::LEGACY);
         let sim = crate::sim::Sim::new(&w, 1);
         // Road is priced per km: a 12 m tile is 12/1000 of it.
         let cases = [
@@ -462,11 +462,10 @@ mod tests {
 
     #[test]
     fn road_prices_follow_the_tile_size() {
-        let w = crate::world::World::flat(1, 1, 0);
+        let w = crate::world::World::flat_at(1, 1, 0, crate::world::Scale::LEGACY);
         let mut sim = crate::sim::Sim::new(&w, 0);
-        sim.scale = crate::world::Scale {
-            metres_per_tile: 6.0,
-        };
+        assert_eq!(sim.price(Price::RoadTile), 540);
+        sim.scale = crate::world::Scale::NEW;
         assert_eq!(sim.price(Price::RoadTile), 270);
         assert_eq!(sim.price(Price::RoadUpkeep), 6);
         assert_eq!(
@@ -549,7 +548,7 @@ mod tests {
 
     #[test]
     fn inflation_scales_every_price() {
-        let w = crate::world::World::flat(1, 1, 0);
+        let w = crate::world::World::flat_at(1, 1, 0, crate::world::Scale::LEGACY);
         let mut sim = crate::sim::Sim::new(&w, 0);
         sim.prices.inflation_bp = 15_000;
         assert_eq!(sim.price(Price::RoadTile), 540 * 3 / 2);
