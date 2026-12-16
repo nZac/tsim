@@ -9,6 +9,7 @@ use super::command::Command;
 use super::company::CompanyId;
 use super::economy::*;
 use super::roads::Tile;
+use super::routes::RouteSpec;
 use super::stations::{StationId, straight};
 use super::towns::TownId;
 use crate::world::World;
@@ -72,7 +73,13 @@ impl Sim {
             };
             let on_route = routes.iter().filter(|r| **r == route).count();
             if on_route < MAX_BUSES_PER_ROUTE && self.company(me).money > RESERVE / 2 + BUS_PRICE {
-                let _ = self.apply(world, me, &Command::BuyBus { route });
+                let _ = self.apply(
+                    world,
+                    me,
+                    &Command::BuyBus {
+                        route: RouteSpec::Stops(route),
+                    },
+                );
             }
         }
     }
@@ -149,14 +156,20 @@ impl Sim {
                 world,
                 me,
                 &Command::BuyBus {
-                    route: route.clone(),
+                    route: RouteSpec::Stops(route.clone()),
                 },
             )
             .is_err()
         {
             return false;
         }
-        let _ = self.apply(world, me, &Command::BuyBus { route });
+        let _ = self.apply(
+            world,
+            me,
+            &Command::BuyBus {
+                route: RouteSpec::Stops(route),
+            },
+        );
         true
     }
 

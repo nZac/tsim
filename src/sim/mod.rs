@@ -15,6 +15,7 @@ pub mod planner;
 mod rival;
 pub mod rng;
 pub mod roads;
+pub mod routes;
 pub mod stations;
 pub mod towns;
 pub mod vehicles;
@@ -80,6 +81,10 @@ pub struct Sim {
     #[serde(default = "first_id")]
     pub next_vehicle_id: VehicleId,
     #[serde(default)]
+    pub routes: Vec<routes::Route>,
+    #[serde(default = "first_id")]
+    pub next_route_id: routes::RouteId,
+    #[serde(default)]
     pub news: Vec<news::News>,
     /// Things that just happened, for the UI to show (drained by it; not saved).
     #[serde(skip)]
@@ -109,6 +114,8 @@ impl Sim {
             next_station_id: 1,
             vehicles: Vec::new(),
             next_vehicle_id: 1,
+            routes: Vec::new(),
+            next_route_id: 1,
             events: Vec::new(),
             news: Vec::new(),
             rng: Rng::new(world.seed),
@@ -122,6 +129,7 @@ impl Sim {
     pub fn after_load(&mut self) {
         self.rebuild_house_grid();
         self.recount_population();
+        self.adopt_routes();
     }
 
     fn idx(&self, t: Tile) -> usize {
@@ -218,6 +226,7 @@ impl Sim {
                 self.companies[i].bankrupt = true;
                 self.vehicles.retain(|v| v.owner != id);
                 self.stations.retain(|s| s.owner != id);
+                self.routes.retain(|r| r.owner != id);
                 self.changed();
                 self.post(
                     news::NewsKind::Warning,

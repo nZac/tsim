@@ -62,10 +62,21 @@ The same commands the player's tools send (`src/sim/command.rs`):
 {"type": "remove_road", "tiles": [[11, 4]]}
 {"type": "build_station", "tile": [12, 4]}
 {"type": "remove_station", "station": 3}
+{"type": "create_route", "stops": [1, 2]}
+{"type": "edit_route", "route": 1, "stops": [1, 2, 3]}
+{"type": "delete_route", "route": 1}
+{"type": "buy_bus", "route": 1}
 {"type": "buy_bus", "route": [1, 2]}
 {"type": "sell_bus", "vehicle": 1}
-{"type": "set_route", "vehicle": 1, "route": [1, 2, 3]}
+{"type": "set_route", "vehicle": 1, "route": 2}
 ```
+
+A **route** is a numbered list of your stops; vehicles are assigned to one and
+drive its stops in order, round and round. Editing a route changes every
+vehicle on it. Where a command takes `route`, a number is a route id and a
+list is stops (your route with exactly those stops, made if there is none).
+A route can be deleted once it has no vehicles. `observe` lists them under
+`my_routes`; each vehicle's `route` is its route id and `stops` the stops.
 
 Road paths are adjacent tiles in order; existing road along the way is free.
 Stops go on a straight piece of road (anyone's) and gather passengers from

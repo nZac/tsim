@@ -470,7 +470,11 @@ fn the_road_button_opens_a_menu_that_remembers_the_last_tool() {
     tap(&mut g, Key::Tool(1));
     assert_eq!(play(&mut g).tools.open_menu(), None);
     tap(&mut g, Key::Tool(2));
-    assert_eq!(play(&mut g).tools.tool, Tool::Stop, "reopens on the last one");
+    assert_eq!(
+        play(&mut g).tools.tool,
+        Tool::Stop,
+        "reopens on the last one"
+    );
     let mut canvas = Canvas::new(1280, 720);
     g.draw(&mut canvas);
 }

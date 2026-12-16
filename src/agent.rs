@@ -256,7 +256,8 @@ pub fn observe(sim: &Sim, me: CompanyId) -> Value {
             json!({
                 "id": v.id,
                 "name": v.name,
-                "route": v.route,
+                "route": v.line,
+                "stops": v.route,
                 "heading_to": v.target(),
                 "state": state,
                 "tile": sim.vehicle_tile(v),
@@ -264,6 +265,19 @@ pub fn observe(sim: &Sim, me: CompanyId) -> Value {
                 "capacity": v.capacity,
                 "profit_this_year": v.profit_this_year,
                 "profit_last_year": v.profit_last_year,
+            })
+        })
+        .collect();
+    let routes: Vec<Value> = sim
+        .routes
+        .iter()
+        .filter(|r| r.owner == me)
+        .map(|r| {
+            json!({
+                "id": r.id,
+                "name": r.name(),
+                "stops": r.stops,
+                "vehicles": sim.vehicles_on(r.id).map(|v| v.id).collect::<Vec<_>>(),
             })
         })
         .collect();
@@ -300,6 +314,7 @@ pub fn observe(sim: &Sim, me: CompanyId) -> Value {
         "towns": towns,
         "my_stations": mine.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
         "rival_stations": theirs.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+        "my_routes": routes,
         "my_vehicles": vehicles,
         "latest_news_id": sim.news.last().map_or(0, |n| n.id),
         "prices": prices(),
@@ -399,9 +414,12 @@ fn help() -> Value {
             "remove_road": "{\"type\":\"remove_road\",\"tiles\":[[x,z],...]}: your own road only",
             "build_station": "{\"type\":\"build_station\",\"tile\":[x,z]}: a bus stop on a straight road",
             "remove_station": "{\"type\":\"remove_station\",\"station\":ID}",
-            "buy_bus": "{\"type\":\"buy_bus\",\"route\":[STOP_ID,...]}: two or more of your stops, joined by road",
+            "buy_bus": "{\"type\":\"buy_bus\",\"route\":ROUTE_ID or [STOP_ID,...]}: a list is two or more of your stops joined by road (your route with those stops, made if new)",
             "sell_bus": "{\"type\":\"sell_bus\",\"vehicle\":ID}",
-            "set_route": "{\"type\":\"set_route\",\"vehicle\":ID,\"route\":[STOP_ID,...]}",
+            "set_route": "{\"type\":\"set_route\",\"vehicle\":ID,\"route\":ROUTE_ID or [STOP_ID,...]}",
+            "create_route": "{\"type\":\"create_route\",\"stops\":[STOP_ID,...]}: a route with no vehicles yet",
+            "edit_route": "{\"type\":\"edit_route\",\"route\":ID,\"stops\":[STOP_ID,...]}: every vehicle on it follows",
+            "delete_route": "{\"type\":\"delete_route\",\"route\":ID}: once it has no vehicles",
         },
         "rules": "Stops gather passengers from houses within the catchment square while a bus calls. \
     Buses carry them to other stops for a fare that grows with distance and drops if the trip is slow. \

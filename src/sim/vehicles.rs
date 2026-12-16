@@ -39,7 +39,11 @@ pub struct Vehicle {
     pub owner: CompanyId,
     /// "BUS 3": numbered per company.
     pub name: String,
-    /// Stops visited in order, then round again.
+    /// The route it is on.
+    #[serde(default)]
+    pub line: super::routes::RouteId,
+    /// Its route's stops, visited in order, then round again (kept in step with
+    /// the route).
     pub route: Vec<StationId>,
     /// Index into `route` of the stop it is heading to or standing at.
     pub next: usize,
@@ -190,8 +194,13 @@ impl Sim {
         Ok(())
     }
 
-    /// A new bus standing at the first stop of `route`, about to load.
-    pub(super) fn spawn_bus(&mut self, owner: CompanyId, route: Vec<StationId>) -> VehicleId {
+    /// A new bus on route `line`, standing at its first stop, about to load.
+    pub(super) fn spawn_bus(
+        &mut self,
+        owner: CompanyId,
+        line: super::routes::RouteId,
+    ) -> VehicleId {
+        let route = self.route(line).expect("checked").stops.clone();
         let id = self.next_vehicle_id;
         self.next_vehicle_id += 1;
         let number = self.vehicles.iter().filter(|v| v.owner == owner).count() + 1;
@@ -201,6 +210,7 @@ impl Sim {
             id,
             owner,
             name: format!("BUS {number}"),
+            line,
             route,
             next: 0,
             state: State::Loading(BUS_DWELL),
@@ -428,6 +438,7 @@ mod tests {
     use crate::sim::command::Command;
     use crate::sim::company::PLAYER;
     use crate::sim::roads::l_path;
+    use crate::sim::routes::RouteSpec;
     use crate::world::World;
 
     /// A flat world with a straight road between two stops far apart, away from towns.
@@ -487,7 +498,13 @@ mod tests {
         let (w, mut s, a, b) = line();
         s.station_mut(a).unwrap().waiting = 20;
         let cost = s
-            .apply(&w, PLAYER, &Command::BuyBus { route: vec![a, b] })
+            .apply(
+                &w,
+                PLAYER,
+                &Command::BuyBus {
+                    route: RouteSpec::Stops(vec![a, b]),
+                },
+            )
             .unwrap();
         assert_eq!(cost, BUS_PRICE);
         assert_eq!(
@@ -527,7 +544,7 @@ mod tests {
             &w,
             PLAYER,
             &Command::BuyBus {
-                route: vec![a, island],
+                route: RouteSpec::Stops(vec![a, island]),
             },
         );
         assert!(r.unwrap_err().reason.starts_with("NO ROAD FROM"));
@@ -535,7 +552,7 @@ mod tests {
             &w,
             1,
             &Command::BuyBus {
-                route: vec![a, island],
+                route: RouteSpec::Stops(vec![a, island]),
             },
         );
         assert!(r.unwrap_err().reason.contains("NOT YOUR STOP"));
@@ -544,8 +561,14 @@ mod tests {
     #[test]
     fn digging_up_the_road_strands_the_bus_until_rebuilt() {
         let (w, mut s, a, b) = line();
-        s.apply(&w, PLAYER, &Command::BuyBus { route: vec![a, b] })
-            .unwrap();
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuyBus {
+                route: RouteSpec::Stops(vec![a, b]),
+            },
+        )
+        .unwrap();
         s.apply(
             &w,
             PLAYER,
@@ -578,11 +601,97 @@ mod tests {
     #[test]
     fn selling_refunds_part_of_the_price() {
         let (w, mut s, a, b) = line();
-        s.apply(&w, PLAYER, &Command::BuyBus { route: vec![a, b] })
-            .unwrap();
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuyBus {
+                route: RouteSpec::Stops(vec![a, b]),
+            },
+        )
+        .unwrap();
         let id = s.vehicles[0].id;
         let r = s.apply(&w, PLAYER, &Command::SellBus { vehicle: id });
         assert_eq!(r, Ok(-BUS_PRICE * BUS_RESALE_PCT / 100));
         assert!(s.vehicles.is_empty());
+    }
+
+    #[test]
+    fn routes_are_shared_by_their_buses_and_edited_together() {
+        let (w, mut s, a, b) = line();
+        let spec = RouteSpec::Stops(vec![a, b]);
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuyBus {
+                route: spec.clone(),
+            },
+        )
+        .unwrap();
+        s.apply(&w, PLAYER, &Command::BuyBus { route: spec })
+            .unwrap();
+        assert_eq!(s.routes.len(), 1, "the same stops make the same route");
+        let r = s.routes[0].id;
+        assert_eq!(s.vehicles_on(r).count(), 2);
+        // A third stop on the road, added to the route: both buses get it.
+        s.apply(&w, PLAYER, &Command::BuildStation { tile: (25, 10) })
+            .unwrap();
+        let c = s.stations[2].id;
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::EditRoute {
+                route: r,
+                stops: vec![a, c, b],
+            },
+        )
+        .unwrap();
+        assert!(s.vehicles.iter().all(|v| v.route == vec![a, c, b]));
+        let del = Command::DeleteRoute { route: r };
+        assert_eq!(
+            s.quote(&w, PLAYER, &del).unwrap_err().reason,
+            "SELL ITS VEHICLES FIRST"
+        );
+        assert!(s.quote(&w, 1, &del).is_err(), "not theirs");
+        // JSON: a number is a route id, a list is stops.
+        let by_id: Command =
+            serde_json::from_str(&format!(r#"{{"type":"buy_bus","route":{r}}}"#)).unwrap();
+        assert_eq!(
+            by_id,
+            Command::BuyBus {
+                route: RouteSpec::Id(r)
+            }
+        );
+        let by_stops: Command =
+            serde_json::from_str(r#"{"type":"buy_bus","route":[1,2]}"#).unwrap();
+        assert_eq!(
+            by_stops,
+            Command::BuyBus {
+                route: RouteSpec::Stops(vec![1, 2])
+            }
+        );
+        for v in s.vehicles.clone() {
+            s.apply(&w, PLAYER, &Command::SellBus { vehicle: v.id })
+                .unwrap();
+        }
+        assert_eq!(s.apply(&w, PLAYER, &del), Ok(0));
+        assert!(s.routes.is_empty());
+    }
+
+    #[test]
+    fn old_saves_get_routes_for_their_buses() {
+        let (w, mut s, a, b) = line();
+        s.apply(
+            &w,
+            PLAYER,
+            &Command::BuyBus {
+                route: RouteSpec::Stops(vec![a, b]),
+            },
+        )
+        .unwrap();
+        s.routes.clear();
+        s.vehicles[0].line = 0;
+        s.after_load();
+        assert_eq!(s.routes.len(), 1);
+        assert_eq!(s.vehicles[0].line, s.routes[0].id);
     }
 }

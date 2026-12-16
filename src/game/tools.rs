@@ -5,6 +5,7 @@ use super::*;
 use crate::sim::command::{Command as SimCommand, Refusal};
 use crate::sim::economy::{BUS_PRICE, Money};
 use crate::sim::roads::{Owner, Tile, l_path};
+use crate::sim::routes::RouteSpec;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Tool {
@@ -453,7 +454,7 @@ impl Session {
             let cash = self.sim.company(PLAYER).money;
             if route.len() >= 2 {
                 let cmd = SimCommand::BuyBus {
-                    route: route.clone(),
+                    route: RouteSpec::Stops(route.clone()),
                 };
                 match self.sim.quote(&self.world, PLAYER, &cmd) {
                     Ok(cost) => {
@@ -485,10 +486,13 @@ impl Session {
         }
         let route = std::mem::take(&mut self.tools.route);
         let first = self.sim.station(route[0]).map(|s| s.tile);
-        match self
-            .sim
-            .apply(&self.world, PLAYER, &SimCommand::BuyBus { route })
-        {
+        match self.sim.apply(
+            &self.world,
+            PLAYER,
+            &SimCommand::BuyBus {
+                route: RouteSpec::Stops(route),
+            },
+        ) {
             Ok(cost) => {
                 if let Some(t) = first {
                     self.popups.push(Popup::money(t, -cost));

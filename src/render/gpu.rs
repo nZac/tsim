@@ -766,7 +766,11 @@ fn padded_row(width: u32) -> u32 {
 
 impl Gpu {
     /// Queues a copy of the finished frame into a readable buffer.
-    fn copy_frame(&self, encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture) -> wgpu::Buffer {
+    fn copy_frame(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+    ) -> wgpu::Buffer {
         let (w, h) = (self.config.width, self.config.height);
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("screenshot"),

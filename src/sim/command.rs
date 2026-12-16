@@ -7,6 +7,7 @@ use super::Sim;
 use super::company::{Category, CompanyId};
 use super::economy::*;
 use super::roads::{Dir, Owner, Tile};
+use super::routes::{RouteId, RouteSpec};
 use super::stations::{START_RATING, Station, StationId, straight};
 use super::vehicles::VehicleId;
 use crate::world::World;
@@ -25,15 +26,25 @@ pub enum Command {
     BuildStation { tile: Tile },
     /// Removes one of the company's stops.
     RemoveStation { station: StationId },
-    /// A new bus driving the stops in order, round and round.
-    BuyBus { route: Vec<StationId> },
+    /// A new bus on a route: a route id, or a list of stops (the route with
+    /// those stops, made if new). It drives the stops in order, round and round.
+    BuyBus { route: RouteSpec },
     /// Sells a bus for part of its price; passengers on board are lost.
     SellBus { vehicle: VehicleId },
-    /// Gives a bus a new route; it heads for the new first stop.
+    /// Moves a bus to another route (an id, or a list of stops).
     SetRoute {
         vehicle: VehicleId,
-        route: Vec<StationId>,
+        route: RouteSpec,
     },
+    /// A new route with no vehicles yet.
+    CreateRoute { stops: Vec<StationId> },
+    /// New stops for a route and every vehicle on it.
+    EditRoute {
+        route: RouteId,
+        stops: Vec<StationId>,
+    },
+    /// Removes a route that has no vehicles left.
+    DeleteRoute { route: RouteId },
 }
 
 impl Command {
@@ -44,9 +55,12 @@ impl Command {
             | Command::RemoveRoad { .. }
             | Command::BuildStation { .. }
             | Command::RemoveStation { .. } => Category::Construction,
-            Command::BuyBus { .. } | Command::SellBus { .. } | Command::SetRoute { .. } => {
-                Category::Vehicles
-            }
+            Command::BuyBus { .. }
+            | Command::SellBus { .. }
+            | Command::SetRoute { .. }
+            | Command::CreateRoute { .. }
+            | Command::EditRoute { .. }
+            | Command::DeleteRoute { .. } => Category::Vehicles,
         }
     }
 }
@@ -185,7 +199,8 @@ impl Sim {
                 None => Err(Refusal::new("NO SUCH STOP")),
             },
             Command::BuyBus { route } => {
-                self.check_route(company, route).map_err(Refusal::new)?;
+                let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
+                self.check_route(company, &stops).map_err(Refusal::new)?;
                 Ok(BUS_PRICE)
             }
             Command::SellBus { vehicle } => match self.vehicle(*vehicle) {
@@ -195,12 +210,31 @@ impl Sim {
             },
             Command::SetRoute { vehicle, route } => match self.vehicle(*vehicle) {
                 Some(v) if v.owner == company => {
-                    self.check_route(company, route).map_err(Refusal::new)?;
+                    let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
+                    self.check_route(company, &stops).map_err(Refusal::new)?;
                     Ok(0)
                 }
                 Some(_) => Err(Refusal::new("NOT YOUR BUS")),
                 None => Err(Refusal::new("NO SUCH BUS")),
             },
+            Command::CreateRoute { stops } => {
+                self.check_route(company, stops).map_err(Refusal::new)?;
+                Ok(0)
+            }
+            Command::EditRoute { route, stops } => {
+                self.spec_stops(company, &RouteSpec::Id(*route))
+                    .map_err(Refusal::new)?;
+                self.check_route(company, stops).map_err(Refusal::new)?;
+                Ok(0)
+            }
+            Command::DeleteRoute { route } => {
+                self.spec_stops(company, &RouteSpec::Id(*route))
+                    .map_err(Refusal::new)?;
+                if self.vehicles_on(*route).next().is_some() {
+                    return Err(Refusal::new("SELL ITS VEHICLES FIRST"));
+                }
+                Ok(0)
+            }
         }
     }
 
@@ -254,23 +288,19 @@ impl Sim {
             }
             Command::RemoveStation { station } => {
                 self.stations.retain(|s| s.id != *station);
+                self.drop_stop_from_routes(*station);
             }
             Command::BuyBus { route } => {
-                let new_route = !self
-                    .vehicles
-                    .iter()
-                    .any(|v| v.owner == company && v.route == *route);
-                self.spawn_bus(company, route.clone());
-                if new_route {
-                    let names: Vec<String> = route
-                        .iter()
-                        .filter_map(|&id| self.station(id).map(|s| s.name.clone()))
-                        .collect();
-                    let tile = self.station(route[0]).map(|s| s.tile);
+                let line = self.resolve_route(company, route);
+                let opens = self.vehicles_on(line).next().is_none();
+                self.spawn_bus(company, line);
+                if opens {
+                    let stops = self.route(line).expect("resolved").stops.clone();
+                    let tile = self.station(stops[0]).map(|s| s.tile);
                     let text = format!(
                         "{} OPENS A BUS ROUTE: {}",
                         self.company(company).name,
-                        names.join(" - ")
+                        self.route_summary(&stops)
                     );
                     self.post(super::news::NewsKind::Company, text, Some(company), tile);
                 }
@@ -279,11 +309,23 @@ impl Sim {
                 self.vehicles.retain(|v| v.id != *vehicle);
             }
             Command::SetRoute { vehicle, route } => {
+                let line = self.resolve_route(company, route);
+                let stops = self.route(line).expect("resolved").stops.clone();
                 if let Some(v) = self.vehicles.iter_mut().find(|v| v.id == *vehicle) {
-                    v.route = route.clone();
+                    v.line = line;
+                    v.route = stops;
                     v.next = 0;
                     v.state = super::vehicles::State::Lost(0); // re-plan next tick
                 }
+            }
+            Command::CreateRoute { stops } => {
+                self.new_route(company, stops.clone());
+            }
+            Command::EditRoute { route, stops } => {
+                self.set_route_stops(*route, stops.clone());
+            }
+            Command::DeleteRoute { route } => {
+                self.routes.retain(|r| r.id != *route);
             }
         }
         if cost != 0 {

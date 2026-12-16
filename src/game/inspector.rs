@@ -4,6 +4,7 @@
 use super::input::inside;
 use super::*;
 use crate::sim::command::Command as SimCommand;
+use crate::sim::routes::RouteSpec;
 use crate::sim::vehicles::State;
 
 /// A button in the inspector.
@@ -170,12 +171,15 @@ impl Session {
             }
             (Action::CloneBus, Selection::Vehicle(id)) => {
                 let v = self.sim.vehicle(id)?;
-                let route = v.route.clone();
-                let at = self.sim.station(route[0]).map(|s| s.tile);
-                match self
-                    .sim
-                    .apply(&self.world, PLAYER, &SimCommand::BuyBus { route })
-                {
+                let route = v.line;
+                let at = self.sim.station(v.route[0]).map(|s| s.tile);
+                match self.sim.apply(
+                    &self.world,
+                    PLAYER,
+                    &SimCommand::BuyBus {
+                        route: RouteSpec::Id(route),
+                    },
+                ) {
                     Ok(cost) => {
                         if let Some(t) = at {
                             self.popups.push(Popup::money(t, -cost));
