@@ -16,7 +16,7 @@ use crate::world::World;
 
 /// Layer: every stop's painted bay along the kerb, on the side the shelter stands.
 pub fn bays(world: &World, sim: &Sim, buf: &mut MeshBuf) {
-    for st in &sim.stations {
+    for st in sim.stations.iter().filter(|s| !s.is_rail()) {
         let (x, z) = (st.tile.0 as f32, st.tile.1 as f32);
         let color = sim.company(st.owner).color;
         let (outer, inner) = (
@@ -34,7 +34,7 @@ pub fn bays(world: &World, sim: &Sim, buf: &mut MeshBuf) {
 
 /// Layer: every stop's shelter or dock.
 pub fn shelters(world: &World, sim: &Sim, buf: &mut MeshBuf) {
-    for st in &sim.stations {
+    for st in sim.stations.iter().filter(|s| !s.is_rail()) {
         shelter(buf, world, sim, st);
     }
 }

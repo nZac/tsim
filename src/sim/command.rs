@@ -17,7 +17,7 @@ use super::industry::Cargo;
 use super::rail::{Dir8, SignalKind, TrackKind};
 use super::roads::Tile;
 use super::routes::{RouteId, RouteSpec};
-use super::stations::{StationId, StationKind};
+use super::stations::{PlatformSpec, StationId, StationKind};
 use super::vehicles::{VehicleId, VehicleKind};
 use super::{Layer, Sim};
 use crate::world::World;
@@ -83,6 +83,16 @@ pub enum Command {
     },
     /// Takes away the signal at `(tile, heading)`.
     RemoveSignal { tile: Tile, heading: Dir8 },
+    /// A rail station: platforms on runs of the company's plain straight
+    /// track (each run from one end tile to the other, inclusive; all
+    /// parallel and close together). With `station`, adds platforms to that
+    /// rail station instead of making a new one. Taking a station away is
+    /// `RemoveStation`; its tiles are locked against track edits meanwhile.
+    BuildRailStation {
+        runs: Vec<PlatformSpec>,
+        #[serde(default)]
+        station: Option<StationId>,
+    },
     /// Turns "load until full" on or off at a route's `stop`th stop (from 0).
     SetWaitFull {
         route: RouteId,
@@ -98,6 +108,7 @@ impl Command {
             Command::BuildRoad { .. } | Command::RemoveRoad { .. } => Layer::Roads,
             Command::BuildStation { .. }
             | Command::BuildTruckStop { .. }
+            | Command::BuildRailStation { .. }
             | Command::RemoveStation { .. } => Layer::Stations,
             Command::DemolishHouse { .. } => Layer::Buildings,
             Command::BuyBus { .. }
@@ -123,6 +134,7 @@ impl Command {
             | Command::BuildStation { .. }
             | Command::BuildTruckStop { .. }
             | Command::RemoveStation { .. }
+            | Command::BuildRailStation { .. }
             | Command::DemolishHouse { .. }
             | Command::BuildTrack { .. }
             | Command::RemoveTrack { .. }
@@ -195,6 +207,9 @@ impl Sim {
             Command::BuildTruckStop { tile } => {
                 self.quote_build_stop(world, StationKind::Truck, *tile)
             }
+            Command::BuildRailStation { runs, station } => {
+                self.quote_build_rail_station(world, company, runs, *station)
+            }
             Command::RemoveStation { station } => self.quote_remove_stop(company, *station),
             Command::DemolishHouse { tile } => self.quote_demolish(company, *tile),
             Command::BuyBus { route } => self.quote_buy(company, VehicleKind::Bus, route, None),
@@ -244,6 +259,9 @@ impl Sim {
             }
             Command::BuildTruckStop { tile } => {
                 self.apply_build_stop(company, StationKind::Truck, *tile)
+            }
+            Command::BuildRailStation { runs, station } => {
+                self.apply_build_rail_station(world, company, runs, *station)
             }
             Command::RemoveStation { station } => self.apply_remove_stop(*station),
             Command::DemolishHouse { tile } => self.apply_demolish(company, *tile),

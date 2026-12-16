@@ -290,6 +290,10 @@ impl Sim {
             Command::BuildStation { tile } | Command::BuildTruckStop { tile } => {
                 self.authority_check(company, *tile, Permit::Build)
             }
+            Command::BuildRailStation { runs, .. } => runs
+                .iter()
+                .filter(|r| self.size > r.from.0 && self.size > r.from.1)
+                .try_for_each(|r| self.authority_check(company, r.from, Permit::Build)),
             Command::BuildTrack { path, .. } => path
                 .iter()
                 .filter(|&&t| self.size > t.0 && self.size > t.1 && !self.rail.has(t))
@@ -314,6 +318,14 @@ impl Sim {
             Command::BuildStation { tile } | Command::BuildTruckStop { tile } => {
                 vec![(*tile, Act::BuildStop)]
             }
+            Command::BuildRailStation {
+                runs,
+                station: None,
+            } => runs
+                .first()
+                .map(|r| (r.from, Act::BuildStop))
+                .into_iter()
+                .collect(),
             Command::BuildTrack { path, .. } => path
                 .iter()
                 .filter(|&&t| !self.rail.has(t))

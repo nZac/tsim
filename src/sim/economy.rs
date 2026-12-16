@@ -55,6 +55,12 @@ pub const STATION: Money = 1_500;
 pub const TRUCK_STOP: Money = 5_000;
 /// Removing a stop.
 pub const STATION_REMOVE: Money = 400;
+/// A rail station's building (booking hall, shelters, signage), once per station.
+pub const RAIL_STATION: Money = 25_000;
+/// Platform per kilometre: edge, surfacing and canopy; per tile it is priced by length.
+pub const RAIL_PLATFORM_PER_KM: Money = 400_000;
+/// Taking a platform up, per kilometre.
+pub const RAIL_PLATFORM_REMOVE_PER_KM: Money = 40_000;
 /// Yearly upkeep per stop, charged monthly.
 pub const STATION_UPKEEP: Money = 120;
 /// How far a stop reaches in each direction for passengers and cargo (a
@@ -236,6 +242,12 @@ pub struct Prices {
     #[serde(skip)]
     pub truck_stop: Money,
     #[serde(skip)]
+    pub rail_station: Money,
+    #[serde(skip)]
+    pub rail_platform_per_km: Money,
+    #[serde(skip)]
+    pub rail_platform_remove_per_km: Money,
+    #[serde(skip)]
     pub stop_remove: Money,
     #[serde(skip)]
     pub stop_upkeep: Money,
@@ -269,6 +281,9 @@ impl Default for Prices {
             signal_remove: SIGNAL_REMOVE,
             bus_stop: STATION,
             truck_stop: TRUCK_STOP,
+            rail_station: RAIL_STATION,
+            rail_platform_per_km: RAIL_PLATFORM_PER_KM,
+            rail_platform_remove_per_km: RAIL_PLATFORM_REMOVE_PER_KM,
             stop_remove: STATION_REMOVE,
             stop_upkeep: STATION_UPKEEP,
             house_demolish: HOUSE_DEMOLISH,
@@ -320,8 +335,12 @@ pub enum Price {
     /// Placing a signal of this kind, and taking one away.
     Signal(super::rail::SignalKind),
     SignalRemove,
-    /// Building a stop of this kind.
+    /// Building a stop of this kind (a rail station's building, once).
     Stop(StationKind),
+    /// Platform on one tile of a rail station.
+    RailPlatform,
+    /// Taking the platform off one tile.
+    RailPlatformRemove,
     StopRemove,
     /// Yearly, per stop.
     StopUpkeep,
@@ -359,6 +378,9 @@ impl super::Sim {
             Price::SignalRemove => t.signal_remove,
             Price::Stop(StationKind::Bus) => t.bus_stop,
             Price::Stop(StationKind::Truck) => t.truck_stop,
+            Price::Stop(StationKind::Rail) => t.rail_station,
+            Price::RailPlatform => self.per_tile(t.rail_platform_per_km),
+            Price::RailPlatformRemove => self.per_tile(t.rail_platform_remove_per_km),
             Price::StopRemove => t.stop_remove,
             Price::StopUpkeep => t.stop_upkeep,
             Price::Vehicle(k) => k.spec().price,
@@ -462,6 +484,9 @@ mod tests {
             (Price::RoadUpkeep, 12),
             (Price::Stop(StationKind::Bus), STATION),
             (Price::Stop(StationKind::Truck), TRUCK_STOP),
+            (Price::Stop(StationKind::Rail), RAIL_STATION),
+            (Price::RailPlatform, 4_800),
+            (Price::RailPlatformRemove, 480),
             (Price::StopRemove, STATION_REMOVE),
             (Price::StopUpkeep, STATION_UPKEEP),
             (Price::Vehicle(VehicleKind::Bus), BUS_PRICE),

@@ -17,6 +17,7 @@ mod bulldoze;
 mod bus_route;
 mod inspect;
 mod rail;
+mod rail_station;
 mod road;
 mod stop;
 mod truck_stop;
@@ -30,6 +31,7 @@ pub(super) enum Tool {
     TruckStop,
     Bus,
     Rail,
+    RailStation,
     Bulldoze,
 }
 
@@ -41,6 +43,7 @@ pub(super) static TOOLS: &[ToolDef] = &[
     truck_stop::TOOL,
     bus_route::TOOL,
     rail::TOOL,
+    rail_station::TOOL,
     bulldoze::TOOL,
 ];
 

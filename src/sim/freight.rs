@@ -3,7 +3,7 @@
 //! industry (or town depot) that takes them.
 
 use super::Sim;
-use super::industry::{Cargo, IndustryKind};
+use super::industry::{Cargo, Industry, IndustryKind};
 use super::roads::Tile;
 use super::stations::StationId;
 
@@ -12,18 +12,28 @@ use super::stations::StationId;
 pub const CARGO_PATIENCE: u32 = 300;
 
 impl Sim {
+    /// Whether industry `i` is within reach of a stop on `t`: of the whole
+    /// station if a rail station stands there (its platforms are many tiles),
+    /// else of the tile.
+    fn reaches_from(&self, t: Tile, i: &Industry) -> bool {
+        match self.station_at(t) {
+            Some(s) => self.station_reaches(s, i),
+            None => i.near(t, self.catchment_reach()),
+        }
+    }
+
     /// Whether an industry near tile `t` takes this cargo.
     pub fn accepts_cargo(&self, t: Tile, c: Cargo) -> bool {
         self.industries
             .iter()
-            .any(|i| i.kind.accepts().contains(&c) && i.near(t, self.catchment_reach()))
+            .any(|i| i.kind.accepts().contains(&c) && self.reaches_from(t, i))
     }
 
     /// Whether an industry near tile `t` makes this cargo.
     pub fn supplies_cargo(&self, t: Tile, c: Cargo) -> bool {
         self.industries
             .iter()
-            .any(|i| i.kind.produces() == Some(c) && i.near(t, self.catchment_reach()))
+            .any(|i| i.kind.produces() == Some(c) && self.reaches_from(t, i))
     }
 
     /// Cargo a truck on these stops could carry: made near one stop and taken
@@ -125,7 +135,7 @@ impl Sim {
             .industries
             .iter()
             .enumerate()
-            .filter(|(_, i)| i.kind.accepts().contains(&c) && i.near(t, self.catchment_reach()))
+            .filter(|(_, i)| i.kind.accepts().contains(&c) && self.reaches_from(t, i))
             .min_by(|a, b| d2(a.1.center()).total_cmp(&d2(b.1.center())))
             .map(|(k, _)| k)
         else {

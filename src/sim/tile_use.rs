@@ -23,6 +23,8 @@ pub struct TileUse {
     /// Track and its kind. Heavy rail shares a tile with road only at a
     /// level crossing; tram track will share any road tile.
     pub rail: Option<TrackKind>,
+    /// A rail station's platform stands on this tile (its track is locked).
+    pub rail_station: Option<StationId>,
 }
 
 impl TileUse {
@@ -52,6 +54,11 @@ impl Sim {
             // Stops stand only on roads, so only road tiles need the search.
             station: road.then(|| self.station_at(t).map(|s| s.id)).flatten(),
             rail: self.rail.get(t).map(|k| k.kind),
+            rail_station: self
+                .rail
+                .has(t)
+                .then(|| self.rail_station_at(t).map(|s| s.id))
+                .flatten(),
         }
     }
 
