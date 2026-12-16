@@ -18,6 +18,7 @@ pub mod industry;
 pub mod news;
 pub mod path;
 pub mod planner;
+pub mod rail;
 mod rival;
 pub mod rng;
 pub mod roads;
@@ -63,6 +64,8 @@ pub enum Layer {
     /// Routes and the vehicle list: nothing drawn as a structure, but panels
     /// that list them redraw.
     Routes,
+    /// Rail track.
+    Rail,
 }
 
 /// One change counter per `Layer`. Not saved: every state gets fresh numbers.
@@ -72,6 +75,7 @@ pub struct Versions {
     pub buildings: u64,
     pub stations: u64,
     pub routes: u64,
+    pub rail: u64,
 }
 
 impl Default for Versions {
@@ -82,6 +86,7 @@ impl Default for Versions {
             buildings: v,
             stations: v,
             routes: v,
+            rail: v,
         }
     }
 }
@@ -92,6 +97,7 @@ impl Versions {
             .max(self.buildings)
             .max(self.stations)
             .max(self.routes)
+            .max(self.rail)
     }
 }
 
@@ -163,6 +169,9 @@ pub struct Sim {
     /// Town councils' ratings of companies.
     #[serde(default)]
     pub authority: authority::Authority,
+    /// Rail track (older saves have none).
+    #[serde(default)]
+    pub rail: rail::RailState,
     rng: Rng,
     /// Changes whenever any layer changes: the largest of `versions`. Not
     /// saved: every state gets a fresh number.
@@ -234,6 +243,7 @@ impl Sim {
             Layer::Buildings => self.versions.buildings = v,
             Layer::Stations => self.versions.stations = v,
             Layer::Routes => self.versions.routes = v,
+            Layer::Rail => self.versions.rail = v,
         }
         self.version = v;
     }
@@ -293,15 +303,17 @@ impl Sim {
     fn end_month(&mut self) {
         self.station_month();
         self.industry_month();
-        let (road_upkeep, stop_upkeep) = (
+        let (road_upkeep, stop_upkeep, rail_upkeep) = (
             self.price(economy::Price::RoadUpkeep),
             self.price(economy::Price::StopUpkeep),
+            self.price(economy::Price::RailUpkeep),
         );
         for i in 0..self.companies.len() {
             let id = i as CompanyId;
             let roads = self.roads.count_owned(id) as i64;
             let stops = self.stations.iter().filter(|s| s.owner == id).count() as i64;
-            let upkeep = (roads * road_upkeep + stops * stop_upkeep) / 12;
+            let track = self.rail.count_owned(id) as i64;
+            let upkeep = (roads * road_upkeep + stops * stop_upkeep + track * rail_upkeep) / 12;
             if upkeep > 0 {
                 self.companies[i].book(Category::Property, -upkeep);
             }

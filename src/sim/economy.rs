@@ -33,6 +33,17 @@ pub const ROAD_REMOVE_PER_KM: Money = 6_000;
 /// Yearly upkeep of road, per kilometre, charged monthly.
 pub const ROAD_UPKEEP_PER_KM: Money = 1_000;
 
+/// Laying single heavy-rail track, per kilometre: grading, ballast, sleepers
+/// and rail. Placeholders until the economy track sets rail prices.
+pub const RAIL_PER_KM: Money = 60_000;
+/// Extra for a sloping tile getting track, in percent of a level tile's price
+/// per unit of height difference across the tile.
+pub const RAIL_SLOPE_PCT: Money = 50;
+/// Lifting track, per kilometre.
+pub const RAIL_REMOVE_PER_KM: Money = 8_000;
+/// Yearly upkeep of track, per kilometre, charged monthly.
+pub const RAIL_UPKEEP_PER_KM: Money = 1_500;
+
 /// Building a bus stop: sign, shelter and a paved bay.
 pub const STATION: Money = 1_500;
 /// Building a truck stop: a paved loading yard with a small dock.
@@ -200,6 +211,15 @@ pub struct Prices {
     pub road_remove_per_km: Money,
     #[serde(skip)]
     pub road_upkeep_per_km: Money,
+    /// Rail per kilometre: laying, removing, yearly upkeep; slope extra.
+    #[serde(skip)]
+    pub rail_per_km: Money,
+    #[serde(skip)]
+    pub rail_slope_pct: Money,
+    #[serde(skip)]
+    pub rail_remove_per_km: Money,
+    #[serde(skip)]
+    pub rail_upkeep_per_km: Money,
     #[serde(skip)]
     pub bus_stop: Money,
     #[serde(skip)]
@@ -229,6 +249,10 @@ impl Default for Prices {
             road_slope_pct: ROAD_SLOPE_PCT,
             road_remove_per_km: ROAD_REMOVE_PER_KM,
             road_upkeep_per_km: ROAD_UPKEEP_PER_KM,
+            rail_per_km: RAIL_PER_KM,
+            rail_slope_pct: RAIL_SLOPE_PCT,
+            rail_remove_per_km: RAIL_REMOVE_PER_KM,
+            rail_upkeep_per_km: RAIL_UPKEEP_PER_KM,
             bus_stop: STATION,
             truck_stop: TRUCK_STOP,
             stop_remove: STATION_REMOVE,
@@ -271,6 +295,14 @@ pub enum Price {
     RoadRemove,
     /// Yearly, per road tile.
     RoadUpkeep,
+    /// Laying heavy-rail track, per kilometre (track is charged by length).
+    RailTrack,
+    /// Extra per unit of height difference across a tile getting new track.
+    RailSlope,
+    /// Removing the track from one tile.
+    RailRemove,
+    /// Yearly, per track tile.
+    RailUpkeep,
     /// Building a stop of this kind.
     Stop(StationKind),
     StopRemove,
@@ -301,6 +333,10 @@ impl super::Sim {
             Price::RoadSlope => self.per_tile(t.road_per_km) * t.road_slope_pct / 100,
             Price::RoadRemove => self.per_tile(t.road_remove_per_km),
             Price::RoadUpkeep => self.per_tile(t.road_upkeep_per_km),
+            Price::RailTrack => t.rail_per_km,
+            Price::RailSlope => self.per_tile(t.rail_per_km) * t.rail_slope_pct / 100,
+            Price::RailRemove => self.per_tile(t.rail_remove_per_km),
+            Price::RailUpkeep => self.per_tile(t.rail_upkeep_per_km),
             Price::Stop(StationKind::Bus) => t.bus_stop,
             Price::Stop(StationKind::Truck) => t.truck_stop,
             Price::StopRemove => t.stop_remove,
@@ -414,6 +450,10 @@ mod tests {
             (Price::Running(VehicleKind::Truck), TRUCK_RUNNING),
             (Price::HouseDemolish, HOUSE_DEMOLISH),
             (Price::HouseDemolishPerResident, HOUSE_DEMOLISH_PER_RESIDENT),
+            (Price::RailTrack, RAIL_PER_KM),
+            (Price::RailSlope, 360),
+            (Price::RailRemove, 96),
+            (Price::RailUpkeep, 18),
         ];
         for (p, want) in cases {
             assert_eq!(sim.price(p), want, "{p:?}");

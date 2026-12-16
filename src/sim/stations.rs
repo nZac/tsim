@@ -229,6 +229,9 @@ impl Sim {
         if self.station_at(t).is_some() {
             return Err(Refusal::at("ALREADY A STOP HERE", t));
         }
+        if self.rail.has(t) {
+            return Err(Refusal::at("TRACK IN THE WAY", t));
+        }
         if !straight(self.roads.links(t)) {
             return Err(Refusal::at("NEEDS A STRAIGHT ROAD", t));
         }

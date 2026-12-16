@@ -2,10 +2,11 @@
 //!
 //! Layers are not exclusive. A tile can hold road and a stop now, and road and
 //! tram track later, so this is a struct of layers rather than an enum. A new
-//! layer (rail track, zones) adds a field here and its builders and towns then
+//! layer (zones) adds a field here and its builders and towns then
 //! see it through `Sim::tile_use`.
 
 use super::Sim;
+use super::rail::TrackKind;
 use super::roads::Tile;
 use super::stations::StationId;
 use crate::world::World;
@@ -19,6 +20,9 @@ pub struct TileUse {
     /// Index into `Sim::industries`.
     pub industry: Option<usize>,
     pub station: Option<StationId>,
+    /// Track and its kind. Heavy rail shares a tile with road only at a
+    /// level crossing; tram track will share any road tile.
+    pub rail: Option<TrackKind>,
 }
 
 impl TileUse {
@@ -47,14 +51,17 @@ impl Sim {
             industry: grid(&self.industry_grid),
             // Stops stand only on roads, so only road tiles need the search.
             station: road.then(|| self.station_at(t).map(|s| s.id)).flatten(),
+            rail: self.rail.get(t).map(|k| k.kind),
         }
     }
 
-    /// Dry land no steeper than `max_slope` with no building on it.
+    /// Dry land no steeper than `max_slope` with no building or track on it.
     pub fn site_free(&self, world: &World, t: Tile, max_slope: f32) -> bool {
+        let here = self.tile_use(t);
         !world.tile_is_wet(t.0, t.1)
             && world.tile_slope(t.0, t.1) <= max_slope
-            && !self.tile_use(t).building()
+            && !here.building()
+            && here.rail.is_none()
     }
 }
 
