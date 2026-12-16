@@ -296,6 +296,7 @@ mod tests {
 mod golden {
     use super::*;
     use crate::sim::TICKS_PER_DAY;
+    use crate::sim::vehicles::VehicleKind;
 
     /// A version 5 save written by the build before the Wave 0 refactor: a
     /// generated world with a rival's buses, the player's bus and food truck,
@@ -310,6 +311,9 @@ mod golden {
         assert_eq!(s.companies.len(), 2);
         assert_eq!(s.vehicles.len(), 9);
         assert_eq!(s.vehicles.iter().filter(|v| v.freight.is_some()).count(), 1);
+        // Vehicles had no kind then: loading derives it.
+        let trucks = s.vehicles.iter().filter(|v| v.kind() == VehicleKind::Truck);
+        assert_eq!(trucks.count(), 1);
         assert!(s.routes.len() >= 4);
         assert!(s.news.len() >= 10);
         let money: Vec<_> = s.companies.iter().map(|c| c.money).collect();

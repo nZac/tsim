@@ -3,13 +3,9 @@
 //! industry (or town depot) that takes them.
 
 use super::Sim;
-use super::company::Category;
-use super::economy::Money;
 use super::industry::{Cargo, IndustryKind};
 use super::roads::Tile;
-use super::stations::{StationId, StationKind};
-use super::vehicles::{Carries, Load, State};
-use std::collections::HashMap;
+use super::stations::StationId;
 
 /// Tonnes of cargo waiting at a stop beyond which it starts to spoil or be
 /// sold elsewhere.
@@ -86,9 +82,9 @@ impl Sim {
             .iter()
             .enumerate()
             .filter(|(_, s)| {
-                s.kind == StationKind::Truck
+                s.kind.gathers_cargo()
                     && served.contains(&s.id)
-                    && self.industries[i].near(s.tile, self.catchment_reach())
+                    && self.station_reaches(s, &self.industries[i])
             })
             .map(|(k, s)| (k, s.rating as u32))
             .collect();
@@ -112,11 +108,7 @@ impl Sim {
 
     /// Daily for truck stops: cargo piling up beyond patience goes elsewhere.
     pub(super) fn spoil_cargo(&mut self) {
-        for s in self
-            .stations
-            .iter_mut()
-            .filter(|s| s.kind == StationKind::Truck)
-        {
+        for s in self.stations.iter_mut().filter(|s| s.kind.gathers_cargo()) {
             let total: u32 = s.cargo.iter().sum();
             if total > CARGO_PATIENCE {
                 for c in &mut s.cargo {
@@ -127,7 +119,7 @@ impl Sim {
     }
 
     /// Cargo arriving near tile `t`: the nearest industry that takes it gets it.
-    fn deliver(&mut self, t: Tile, c: Cargo, tonnes: u32) {
+    pub(super) fn deliver(&mut self, t: Tile, c: Cargo, tonnes: u32) {
         let d2 = |p: [f32; 2]| (p[0] - t.0 as f32).powi(2) + (p[1] - t.1 as f32).powi(2);
         let Some(k) = self
             .industries
@@ -151,91 +143,16 @@ impl Sim {
             _ => {}
         }
     }
-
-    /// A truck at a stop: cargo from elsewhere is delivered and paid for if
-    /// something here takes it; then it loads what is waiting.
-    pub(super) fn arrive_truck(&mut self, i: usize) {
-        let today = self.day();
-        let (owner, sid, c) = {
-            let v = &self.vehicles[i];
-            (v.owner, v.target(), v.freight.expect("a truck"))
-        };
-        let Some(st) = self.station(sid) else {
-            let v = &mut self.vehicles[i];
-            v.next = (v.next + 1) % v.route.len();
-            v.state = State::Loading(0);
-            return;
-        };
-        let here = st.tile;
-        let mut income: Money = 0;
-        let mut delivered = 0;
-        if self.accepts_cargo(here, c) {
-            let metres: HashMap<StationId, u32> = self
-                .stations
-                .iter()
-                .map(|s| (s.id, self.distance_m(s.tile, here)))
-                .collect();
-            let mut cargo = std::mem::take(&mut self.vehicles[i].cargo);
-            cargo.retain(|l| {
-                if l.from == sid {
-                    return true;
-                }
-                let dist = metres.get(&l.from).copied().unwrap_or(0);
-                income +=
-                    self.delivery_pay(Carries::Cargo(c), dist, today - l.day) * l.count as Money;
-                delivered += l.count;
-                false
-            });
-            let v = &mut self.vehicles[i];
-            v.cargo = cargo;
-            v.profit_this_year += income;
-        }
-        if delivered > 0 {
-            self.deliver(here, c, delivered);
-        }
-        let room = {
-            let v = &self.vehicles[i];
-            v.capacity - v.passengers()
-        };
-        let st = self.station_mut(sid).expect("exists");
-        st.delivered_month += delivered;
-        let mut loaded = 0;
-        if st.owner == owner && st.kind == StationKind::Truck {
-            loaded = room.min(st.cargo[c.index()]);
-            st.cargo[c.index()] -= loaded;
-            st.boarded_month += loaded;
-            st.last_pickup = Some(today);
-        }
-        let v = &mut self.vehicles[i];
-        if loaded > 0 {
-            match v.cargo.iter_mut().find(|l| l.from == sid && l.day == today) {
-                Some(l) => l.count += loaded,
-                None => v.cargo.push(Load {
-                    from: sid,
-                    count: loaded,
-                    day: today,
-                }),
-            }
-        }
-        v.state = State::Loading(super::economy::BUS_DWELL);
-        if income > 0 {
-            self.company_mut(owner).book(Category::Income, income);
-            self.events.push(super::Event::Income {
-                company: owner,
-                tile: here,
-                amount: income,
-            });
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sim::command::Command;
-    use crate::sim::company::PLAYER;
+    use crate::sim::company::{Category, PLAYER};
     use crate::sim::roads::l_path;
     use crate::sim::routes::RouteSpec;
+    use crate::sim::stations::StationKind;
     use crate::world::World;
 
     /// A farm and a mine at one end of a road, a depot and a smelter at the

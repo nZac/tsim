@@ -158,6 +158,7 @@ impl Sim {
         self.rebuild_house_grid();
         self.rebuild_industry_grid();
         self.recount_population();
+        self.adopt_kinds();
         self.adopt_routes();
     }
 

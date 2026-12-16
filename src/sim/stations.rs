@@ -4,9 +4,10 @@
 
 use super::Sim;
 use super::company::CompanyId;
-use super::industry::Cargo;
+use super::industry::{Cargo, Industry};
 use super::roads::{Dir, Tile};
 use super::towns::TownId;
+use super::vehicles::Carries;
 use serde::{Deserialize, Serialize};
 
 pub type StationId = u32;
@@ -20,8 +21,15 @@ pub enum StationKind {
     Truck,
 }
 
-#[allow(dead_code)] // A0 contract for the Wave 0 tracks; drop once a caller lands.
 impl StationKind {
+    /// "BUS STOPS": for messages.
+    pub fn plural(self) -> &'static str {
+        match self {
+            StationKind::Bus => "BUS STOPS",
+            StationKind::Truck => "TRUCK STOPS",
+        }
+    }
+
     /// Whether houses in its catchment send passengers to it.
     pub fn gathers_passengers(self) -> bool {
         self == StationKind::Bus
@@ -63,10 +71,27 @@ pub struct Station {
 impl Station {
     /// Passengers, or tonnes of cargo, waiting.
     pub fn waiting_total(&self) -> u32 {
-        match self.kind {
-            StationKind::Bus => self.waiting,
-            StationKind::Truck => self.cargo.iter().sum(),
+        let mut n = 0;
+        if self.kind.gathers_passengers() {
+            n += self.waiting;
         }
+        if self.kind.gathers_cargo() {
+            n += self.cargo.iter().sum::<u32>();
+        }
+        n
+    }
+
+    /// Takes up to `room` of `what` from those waiting, if this kind of stop
+    /// gathers it; returns how many.
+    pub fn take(&mut self, what: Carries, room: u32) -> Option<u32> {
+        let pile = match what {
+            Carries::Passengers if self.kind.gathers_passengers() => &mut self.waiting,
+            Carries::Cargo(c) if self.kind.gathers_cargo() => &mut self.cargo[c.index()],
+            _ => return None,
+        };
+        let n = room.min(*pile);
+        *pile -= n;
+        Some(n)
     }
 }
 
@@ -129,6 +154,31 @@ impl Sim {
         self.catchment_population(s.tile) >= MIN_ACCEPT_POPULATION
     }
 
+    /// Whether a stop takes deliveries of `what`: passengers if it is near
+    /// enough people, cargo if an industry it reaches takes it.
+    pub fn station_accepts(&self, s: &Station, what: Carries) -> bool {
+        match what {
+            Carries::Passengers => self.accepts(s),
+            Carries::Cargo(c) => self
+                .industries
+                .iter()
+                .any(|i| i.kind.accepts().contains(&c) && self.station_reaches(s, i)),
+        }
+    }
+
+    /// Whether tile `t` is in a stop's catchment. Every catchment test goes
+    /// through here (or `station_reaches`), so a stop that covers more than
+    /// one tile changes only these two.
+    pub fn station_covers(&self, s: &Station, t: Tile) -> bool {
+        let r = self.catchment_reach();
+        (s.tile.0 as i64 - t.0 as i64).abs() <= r && (s.tile.1 as i64 - t.1 as i64).abs() <= r
+    }
+
+    /// Whether any tile of an industry is in a stop's catchment.
+    pub fn station_reaches(&self, s: &Station, ind: &Industry) -> bool {
+        ind.near(s.tile, self.catchment_reach())
+    }
+
     /// A name for a new stop: its town and which part of town it is in.
     pub(super) fn station_name(&self, t: Tile) -> (Option<TownId>, String) {
         let Some((id, d)) = self.nearest_town(t) else {
@@ -172,13 +222,13 @@ impl Sim {
             .iter()
             .map(|c| super::economy::ridership(c.opinion))
             .collect();
-        let reach = self.catchment_reach();
         for h in &self.houses {
             covering.clear();
             for (i, s) in self.stations.iter().enumerate() {
-                let near = (s.tile.0 as i64 - h.tile.0 as i64).abs() <= reach
-                    && (s.tile.1 as i64 - h.tile.1 as i64).abs() <= reach;
-                if near && served.contains(&s.id) && s.kind == StationKind::Bus {
+                if s.kind.gathers_passengers()
+                    && served.contains(&s.id)
+                    && self.station_covers(s, h.tile)
+                {
                     covering.push((i, s.rating as f32 / 100.0));
                 }
             }

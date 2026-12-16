@@ -125,16 +125,13 @@ impl Sim {
         stops: &[StationId],
         vehicles: impl IntoIterator<Item = &'a super::vehicles::Vehicle>,
     ) -> Result<(), String> {
-        let kind = self.stops_kind(stops);
+        let Some(kind) = self.stops_kind(stops) else {
+            return Ok(());
+        };
         for v in vehicles {
-            match (v.freight.is_some(), kind) {
-                (true, Some(StationKind::Bus)) => {
-                    return Err(format!("{} NEEDS TRUCK STOPS", v.name));
-                }
-                (false, Some(StationKind::Truck)) => {
-                    return Err(format!("{} NEEDS BUS STOPS", v.name));
-                }
-                _ => {}
+            let stop = v.kind().spec().stop;
+            if stop != kind {
+                return Err(format!("{} NEEDS {}", v.name, stop.plural()));
             }
         }
         Ok(())
@@ -248,27 +245,9 @@ impl Sim {
                 Some(h) => Ok(self.demolish_cost(h.population)),
                 None => Err(Refusal::at("NO HOUSE HERE", *tile)),
             },
-            Command::BuyBus { route } => {
-                let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
-                self.check_route(company, &stops).map_err(Refusal::new)?;
-                if self.stops_kind(&stops) != Some(StationKind::Bus) {
-                    return Err(Refusal::new("BUSES NEED BUS STOPS"));
-                }
-                Ok(self.price(Price::Vehicle(VehicleKind::Bus)))
-            }
+            Command::BuyBus { route } => self.quote_buy(company, VehicleKind::Bus, route, None),
             Command::BuyTruck { route, cargo } => {
-                let stops = self.spec_stops(company, route).map_err(Refusal::new)?;
-                self.check_route(company, &stops).map_err(Refusal::new)?;
-                if self.stops_kind(&stops) != Some(StationKind::Truck) {
-                    return Err(Refusal::new("TRUCKS NEED TRUCK STOPS"));
-                }
-                if !self.route_cargoes(&stops).contains(cargo) {
-                    return Err(Refusal::new(format!(
-                        "NO STOP ON THIS ROUTE BOTH GETS AND TAKES {}",
-                        cargo.name()
-                    )));
-                }
-                Ok(self.price(Price::Vehicle(VehicleKind::Truck)))
+                self.quote_buy(company, VehicleKind::Truck, route, Some(*cargo))
             }
             Command::SellBus { vehicle } => match self.vehicle(*vehicle) {
                 Some(v) if v.owner == company => {
@@ -391,31 +370,9 @@ impl Sim {
                     );
                 }
             }
-            Command::BuyBus { .. } | Command::BuyTruck { .. } => {
-                let (route, freight) = match cmd {
-                    Command::BuyTruck { route, cargo } => (route, Some(*cargo)),
-                    Command::BuyBus { route } => (route, None),
-                    _ => unreachable!(),
-                };
-                let line = self.resolve_route(company, route);
-                let opens = self.vehicles_on(line).next().is_none();
-                self.spawn_vehicle(company, line, freight);
-                if opens {
-                    let stops = self.route(line).expect("resolved").stops.clone();
-                    let tile = self.station(stops[0]).map(|s| s.tile);
-                    let what = freight.map_or("A BUS", |c| c.name());
-                    let text = format!(
-                        "{} OPENS {} ROUTE: {}",
-                        self.company(company).name,
-                        if freight.is_some() {
-                            format!("A {what}")
-                        } else {
-                            what.to_string()
-                        },
-                        self.route_summary(&stops)
-                    );
-                    self.post(super::news::NewsKind::Company, text, Some(company), tile);
-                }
+            Command::BuyBus { route } => self.apply_buy(company, VehicleKind::Bus, route, None),
+            Command::BuyTruck { route, cargo } => {
+                self.apply_buy(company, VehicleKind::Truck, route, Some(*cargo))
             }
             Command::SellBus { vehicle } => {
                 self.vehicles.retain(|v| v.id != *vehicle);
