@@ -56,7 +56,9 @@ impl Layout {
             h,
             ui,
             text: ui as f32 * settings.text_scale(),
-            radius: (ui as f32 * 10.0 * settings.button_scale()).round().max(4.0) as i32,
+            radius: (ui as f32 * 10.0 * settings.button_scale())
+                .round()
+                .max(4.0) as i32,
             margin: ui as i32 * 5,
         }
     }

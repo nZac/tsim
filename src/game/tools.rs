@@ -556,17 +556,11 @@ impl Session {
         }
         let route = std::mem::take(&mut self.tools.route);
         let first = self.sim.station(route[0]).map(|s| s.tile);
-        match self.sim.apply(
-            &self.world,
-            PLAYER,
-            &SimCommand::BuyBus {
-                route: RouteSpec::Stops(route),
-            },
-        ) {
-            Ok(cost) => {
-                if let Some(t) = first {
-                    self.popups.push(Popup::money(t, -cost));
-                }
+        let cmd = SimCommand::BuyBus {
+            route: RouteSpec::Stops(route),
+        };
+        match self.act_player(cmd, first) {
+            Ok(_) => {
                 let id = self.sim.vehicles.last().map(|v| v.id);
                 self.selected = id.map(Selection::Vehicle);
                 None
@@ -577,8 +571,18 @@ impl Session {
 
     /// Carries out a command for the player and reports the result.
     pub(super) fn act(&mut self, cmd: SimCommand) -> Result<Money, Refusal> {
+        self.act_player(cmd, self.hover)
+    }
+
+    /// Carries out a command for the player. What it cost (or refunded) floats
+    /// up from `at`, if given.
+    pub(super) fn act_player(
+        &mut self,
+        cmd: SimCommand,
+        at: Option<Tile>,
+    ) -> Result<Money, Refusal> {
         let r = self.sim.apply(&self.world, PLAYER, &cmd);
-        if let (Ok(cost), Some(t)) = (&r, self.hover)
+        if let (Ok(cost), Some(t)) = (&r, at)
             && *cost != 0
         {
             self.popups.push(Popup::money(t, -*cost));

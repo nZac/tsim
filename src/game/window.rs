@@ -838,7 +838,7 @@ impl Session {
                 let t = tt?;
                 let cmd = t.save_command();
                 let new = t.route.is_none();
-                if let Err(r) = self.sim.apply(&self.world, PLAYER, &cmd) {
+                if let Err(r) = self.act_player(cmd, None) {
                     return Some(r.to_string());
                 }
                 if new {
@@ -850,16 +850,18 @@ impl Session {
                 return Some("ROUTE SAVED".into());
             }
             Click::BuyBus | Click::BuyTruck(_) => {
-                let route = RouteSpec::Id(tt?.route?);
+                let id = tt?.route?;
+                // New vehicles start at the route's first stop.
+                let first = self.sim.route(id).and_then(|r| r.stops.first().copied());
+                let at = first.and_then(|s| self.sim.station(s)).map(|s| s.tile);
+                let route = RouteSpec::Id(id);
                 let cmd = match c {
                     Click::BuyTruck(cargo) => SimCommand::BuyTruck { route, cargo },
                     _ => SimCommand::BuyBus { route },
                 };
-                match self.sim.apply(&self.world, PLAYER, &cmd) {
-                    Ok(cost) => {
-                        let v = self.sim.vehicles.last()?;
-                        let (name, tile) = (v.name.clone(), self.sim.vehicle_tile(v));
-                        self.popups.push(Popup::money(tile, -cost));
+                match self.act_player(cmd, at) {
+                    Ok(_) => {
+                        let name = self.sim.vehicles.last()?.name.clone();
                         return Some(format!("{name} BOUGHT"));
                     }
                     Err(r) => return Some(r.to_string()),
@@ -868,7 +870,7 @@ impl Session {
             Click::DeleteRoute => {
                 let route = tt?.route?;
                 let cmd = SimCommand::DeleteRoute { route };
-                if let Err(r) = self.sim.apply(&self.world, PLAYER, &cmd) {
+                if let Err(r) = self.act_player(cmd, None) {
                     return Some(r.to_string());
                 }
                 self.window = Some(Window::Timetable(Timetable::new_route(None)));

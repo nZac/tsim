@@ -275,11 +275,8 @@ impl Session {
                         route: RouteSpec::Id(route),
                     },
                 };
-                match self.sim.apply(&self.world, PLAYER, &cmd) {
-                    Ok(cost) => {
-                        if let Some(t) = at {
-                            self.popups.push(Popup::money(t, -cost));
-                        }
+                match self.act_player(cmd, at) {
+                    Ok(_) => {
                         let new = self.sim.vehicles.last().map(|v| v.id);
                         self.selected = new.map(Selection::Vehicle);
                         None
@@ -289,14 +286,8 @@ impl Session {
             }
             (Action::SellBus, Selection::Vehicle(id)) => {
                 let at = self.sim.vehicle(id).map(|v| self.sim.vehicle_tile(v));
-                match self
-                    .sim
-                    .apply(&self.world, PLAYER, &SimCommand::SellBus { vehicle: id })
-                {
-                    Ok(cost) => {
-                        if let Some(t) = at {
-                            self.popups.push(Popup::money(t, -cost));
-                        }
+                match self.act_player(SimCommand::SellBus { vehicle: id }, at) {
+                    Ok(_) => {
                         self.selected = None;
                         None
                     }
@@ -314,7 +305,7 @@ impl Session {
             }
             (Action::RemoveStop, Selection::Station(id)) => {
                 let cmd = SimCommand::RemoveStation { station: id };
-                match self.sim.apply(&self.world, PLAYER, &cmd) {
+                match self.act_player(cmd, None) {
                     Ok(_) => {
                         self.selected = None;
                         None
