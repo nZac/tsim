@@ -4,17 +4,24 @@
 //! World axes: X and Z are the ground plane (tile coordinates), Y is up.
 //! `x`/`y` below are the ground point as (X, Z).
 //!
-//! Distances here are in tiles (render units, see `render::units`): a finer
-//! grid means retuning `BASE_DISTANCE` and the zoom limits.
+//! The zoom is in metres, not tiles: `distance_m` is `BASE_DISTANCE_M / zoom`
+//! at any grid, so a saved zoom shows the same stretch of land whatever the
+//! world's scale. `distance` gives it in tiles (render units, see
+//! `render::units`) for the maths.
 
 use crate::render::math::{self, Mat4};
+use crate::world::Scale;
 use std::f32::consts::FRAC_PI_2;
 
 pub const FOV_Y: f32 = 0.785; // ~45 degrees
-/// Eye-to-target distance at zoom 1, in tiles.
-pub const BASE_DISTANCE: f32 = 24.0;
+/// Eye-to-target distance at zoom 1, in metres.
+pub const BASE_DISTANCE_M: f32 = 288.0;
+/// Out to about 14 km, enough to see all of the biggest world.
 pub const MIN_ZOOM: f32 = 0.02;
-pub const MAX_ZOOM: f32 = 4.0;
+/// In to 36 m, close enough to see a bus's windows.
+pub const MAX_ZOOM: f32 = 8.0;
+/// Where a new game starts: about 600 m out, a whole town in view.
+pub const DEFAULT_ZOOM: f32 = 0.5;
 pub const MIN_PITCH: f32 = 0.15;
 pub const MAX_PITCH: f32 = 1.45;
 pub const DEFAULT_PITCH: f32 = 0.6;
@@ -33,10 +40,13 @@ pub struct Camera {
     pub angle: f32,
     /// Angle above the ground plane in radians.
     pub pitch: f32,
+    /// The world's metres per tile, turning the zoom into a distance in tiles.
+    pub scale: Scale,
 }
 
 impl Camera {
-    pub fn centered(size: u32) -> Self {
+    /// Looking at the middle of a world of `size` tiles at `scale`.
+    pub fn centered(size: u32, scale: Scale) -> Self {
         let c = size as f32 / 2.0;
         Self {
             x: c,
@@ -46,6 +56,7 @@ impl Camera {
             rot_steps: 0,
             angle: 0.0,
             pitch: DEFAULT_PITCH,
+            scale,
         }
     }
 
@@ -53,8 +64,14 @@ impl Camera {
         self.rot_steps as f32 * FRAC_PI_2
     }
 
+    /// Eye-to-target distance in tiles.
     pub fn distance(&self) -> f32 {
-        BASE_DISTANCE / self.zoom
+        self.scale.tiles(self.distance_m())
+    }
+
+    /// Eye-to-target distance in metres.
+    pub fn distance_m(&self) -> f32 {
+        BASE_DISTANCE_M / self.zoom
     }
 
     pub fn rotate(&mut self, steps: i32) {
@@ -131,11 +148,13 @@ impl Camera {
         let view = math::look_at(self.eye(), [self.x, self.focus_y, self.y], [0.0, 1.0, 0.0]);
         // Scale the clip planes with distance so depth precision holds from close-up to world view.
         let d = self.distance();
-        let proj = math::perspective(FOV_Y, aspect, (d * 0.02).max(0.1), d * 2.0 + 3000.0);
+        let far = d * 2.0 + self.scale.tiles(36_000.0);
+        let near = (d * 0.02).max(self.scale.tiles(1.2));
+        let proj = math::perspective(FOV_Y, aspect, near, far);
         math::mul(&proj, &view)
     }
 
-    /// World metres-per-pixel at the look-at point, for turning mouse drags into pans.
+    /// Tiles per pixel at the look-at point, for turning mouse drags into pans.
     pub fn tiles_per_pixel(&self, view_height: f32) -> f32 {
         2.0 * self.distance() * (FOV_Y / 2.0).tan() / view_height.max(1.0)
     }
@@ -152,14 +171,14 @@ mod tests {
 
     #[test]
     fn look_at_point_is_screen_centre() {
-        let cam = Camera::centered(32);
+        let cam = Camera::centered(32, Scale::LEGACY);
         let (x, y) = ndc(&cam, 16.0, 16.0);
         assert!(x.abs() < 1e-4 && y.abs() < 1e-4);
     }
 
     #[test]
     fn quarter_turns_rotate_view_and_four_return() {
-        let mut cam = Camera::centered(32);
+        let mut cam = Camera::centered(32, Scale::LEGACY);
         let before = ndc(&cam, 20.0, 16.0);
         cam.rotate(1);
         cam.angle = cam.target_angle();
@@ -174,7 +193,7 @@ mod tests {
     #[test]
     fn pan_right_moves_view_right() {
         for steps in 0..4 {
-            let mut cam = Camera::centered(32);
+            let mut cam = Camera::centered(32, Scale::LEGACY);
             cam.rot_steps = steps;
             cam.angle = cam.target_angle();
             let p = (cam.x, cam.y);
@@ -186,7 +205,7 @@ mod tests {
 
     #[test]
     fn pan_down_moves_view_toward_viewer() {
-        let mut cam = Camera::centered(32);
+        let mut cam = Camera::centered(32, Scale::LEGACY);
         let p = (cam.x, cam.y);
         cam.pan_screen(0.0, 1.0);
         let (_, sy) = ndc(&cam, p.0, p.1);
@@ -198,7 +217,7 @@ mod tests {
 
     #[test]
     fn centre_ray_points_at_the_look_at_point() {
-        let mut cam = Camera::centered(32);
+        let mut cam = Camera::centered(32, Scale::LEGACY);
         cam.rot_steps = 1;
         cam.angle = cam.target_angle();
         let (o, d) = cam.ray(0.0, 0.0, 16.0 / 9.0);
@@ -211,7 +230,7 @@ mod tests {
     #[test]
     fn rays_agree_with_the_projection() {
         // Projecting a point on a ray should land back at the pixel the ray came from.
-        let cam = Camera::centered(32);
+        let cam = Camera::centered(32, Scale::LEGACY);
         let aspect = 16.0 / 9.0;
         for (nx, ny) in [(0.5, 0.3), (-0.7, -0.4), (0.9, 0.8)] {
             let (o, d) = cam.ray(nx, ny, aspect);
@@ -226,7 +245,7 @@ mod tests {
 
     #[test]
     fn higher_pitch_raises_the_eye() {
-        let mut cam = Camera::centered(32);
+        let mut cam = Camera::centered(32, Scale::LEGACY);
         let low = cam.eye()[1];
         cam.pitch_by(0.5);
         assert!(cam.eye()[1] > low);
@@ -234,12 +253,21 @@ mod tests {
 
     #[test]
     fn zoom_and_pitch_are_clamped() {
-        let mut cam = Camera::centered(32);
+        let mut cam = Camera::centered(32, Scale::LEGACY);
         for _ in 0..100 {
             cam.zoom_by(2.0);
             cam.pitch_by(1.0);
         }
         assert_eq!(cam.zoom, MAX_ZOOM);
         assert_eq!(cam.pitch, MAX_PITCH);
+    }
+
+    #[test]
+    fn a_zoom_is_the_same_distance_in_metres_at_any_scale() {
+        let old = Camera::centered(64, Scale::LEGACY);
+        let new = Camera::centered(128, Scale::NEW);
+        assert_eq!(old.distance_m(), new.distance_m());
+        assert_eq!(old.distance(), 24.0);
+        assert_eq!(new.distance(), 48.0);
     }
 }

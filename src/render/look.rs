@@ -3,8 +3,9 @@
 //! not paint, so they can go above 1 and are added and multiplied like light.
 //! Tune them here.
 //!
-//! Lengths are in tiles (render units, see `render::units`), either directly or
-//! as multiples of the camera distance, which is itself in tiles.
+//! Lengths are multiples of the camera distance or fixed metres (`_M`),
+//! turned into tiles (render units, see `render::units`) with the camera's
+//! scale.
 
 use crate::render::camera::Camera;
 use crate::render::math::{self, Mat4, normalize};
@@ -33,19 +34,27 @@ pub const CLEAR: [f32; 3] = HORIZON;
 
 /// Fog starts this many camera distances from the eye...
 pub const FOG_START: f32 = 0.7;
-/// ...and is mostly (63%) haze this many camera distances further on, plus `FOG_EXTRA` tiles.
+/// ...and is mostly (63%) haze this many camera distances further on, plus `FOG_EXTRA_M`.
 pub const FOG_RANGE: f32 = 1.5;
-pub const FOG_EXTRA: f32 = 30.0;
+pub const FOG_EXTRA_M: f32 = 360.0;
+
+/// How far from the eye, in tiles, the fog has all but hidden the ground
+/// (99.9% haze, the same colour as the sky behind): nothing further needs
+/// drawing.
+pub fn fog_end(camera: &Camera) -> f32 {
+    let d = camera.distance();
+    d * FOG_START + 2.6 * (d * FOG_RANGE + camera.scale.tiles(FOG_EXTRA_M))
+}
 
 /// Shadow map resolution (texels per side).
 pub const SHADOW_SIZE: u32 = 2048;
 /// The shadow map covers this many camera distances around the look-at point,
-/// plus `SHADOW_EXTRA` tiles. Smaller is sharper; too small and shadows end
+/// plus `SHADOW_EXTRA_M`. Smaller is sharper; too small and shadows end
 /// visibly at the edges of a wide view.
 pub const SHADOW_REACH: f32 = 1.6;
-pub const SHADOW_EXTRA: f32 = 8.0;
-/// Room above and below the terrain in the sun's view, for tall buildings, in tiles.
-const SHADOW_DEPTH: f32 = 80.0;
+pub const SHADOW_EXTRA_M: f32 = 96.0;
+/// Room above and below the terrain in the sun's view, for tall buildings, in metres.
+const SHADOW_DEPTH_M: f32 = 960.0;
 
 /// Unit vector pointing from the ground towards the sun.
 pub fn sun_dir() -> [f32; 3] {
@@ -78,7 +87,8 @@ pub struct Globals {
     pub light_view_proj: Mat4,
     /// Shadow strength 0..1 (x) and the size of one shadow-map texel in tiles (y).
     pub shadow: [f32; 4],
-    /// Seconds since the renderer started (x), for animating the water.
+    /// Seconds since the renderer started (x), for animating the water, and
+    /// metres per tile (y), for sizing its waves.
     pub time: [f32; 4],
 }
 
@@ -95,7 +105,8 @@ fn v4(v: [f32; 3], w: f32) -> [f32; 4] {
 /// is moved only in whole texels: if it slid smoothly with the camera, each
 /// shadow edge would land on different texels from frame to frame and shimmer.
 pub fn sun_view_proj(camera: &Camera, world_size: f32) -> (Mat4, f32) {
-    let radius = (camera.distance() * SHADOW_REACH + SHADOW_EXTRA).min(world_size * 0.75);
+    let tiles = |metres: f32| camera.scale.tiles(metres);
+    let radius = (camera.distance() * SHADOW_REACH + tiles(SHADOW_EXTRA_M)).min(world_size * 0.75);
     let texel = 2.0 * radius / SHADOW_SIZE as f32;
     // A fixed view (looking at the world's origin), so only the box moves.
     let s = sun_dir();
@@ -104,7 +115,7 @@ pub fn sun_view_proj(camera: &Camera, world_size: f32) -> (Mat4, f32) {
     let p = |row: usize| (0..3).map(|k| view[k][row] * target[k]).sum::<f32>() + view[3][row];
     let snap = |v: f32| (v / texel).round() * texel;
     let (cx, cy, cz) = (snap(p(0)), snap(p(1)), p(2));
-    let depth = radius + SHADOW_DEPTH;
+    let depth = radius + tiles(SHADOW_DEPTH_M);
     let proj = math::orthographic(
         cx - radius,
         cx + radius,
@@ -135,10 +146,15 @@ impl Globals {
             horizon: v4(HORIZON, 0.0),
             // Scaled by the camera distance, so close-ups stay clear and wide
             // views get a sense of depth.
-            fog: [d * FOG_START, 1.0 / (d * FOG_RANGE + FOG_EXTRA), 0.0, 0.0],
+            fog: [
+                d * FOG_START,
+                1.0 / (d * FOG_RANGE + camera.scale.tiles(FOG_EXTRA_M)),
+                0.0,
+                0.0,
+            ],
             light_view_proj,
             shadow: [shadows, texel, 0.0, 0.0],
-            time: [time, 0.0, 0.0, 0.0],
+            time: [time, camera.scale.metres_per_tile, 0.0, 0.0],
         }
     }
 }
@@ -163,7 +179,7 @@ mod tests {
 
     #[test]
     fn the_shadow_box_holds_the_view_and_snaps_to_texels() {
-        let mut cam = Camera::centered(128);
+        let mut cam = Camera::centered(128, crate::world::Scale::LEGACY);
         let (m, texel) = sun_view_proj(&cam, 128.0);
         // The look-at point lands inside the box, near its middle and depth.
         let c = math::project(&m, [cam.x, cam.focus_y, cam.y]);
