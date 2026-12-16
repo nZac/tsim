@@ -159,6 +159,7 @@ impl Game {
                     Key::Comma => s.clock.slower(),
                     Key::Period => s.clock.faster(),
                     Key::C => s.finance_open = !s.finance_open,
+                    Key::L => s.news_open = !s.news_open,
                     _ => {}
                 },
             },
@@ -265,6 +266,9 @@ impl Game {
         if inside(l.toolbar_rect(), x, y) {
             return true;
         }
+        if self.news_at(s, &l, x, y).is_some() {
+            return true;
+        }
         if s.help_open {
             let (rx, ry, rw, rh) = l.help_rect();
             return x >= rx as f32
@@ -309,6 +313,15 @@ impl Game {
                 }
             }
             return;
+        }
+        if let Screen::Play(s) = &self.screen {
+            let l = Layout::new(self.view_w, self.view_h, &self.settings);
+            if let Some(Some(tile)) = self.news_at(s, &l, x, y)
+                && let Screen::Play(s) = &mut self.screen
+            {
+                s.jump_to(tile);
+                return;
+            }
         }
         if self.over_ui(x, y) {
             return;

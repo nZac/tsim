@@ -4,7 +4,7 @@ use super::*;
 use crate::sim::clock::SPEEDS;
 
 /// Keyboard and mouse shortcuts listed by the help tooltip.
-pub(super) const SHORTCUTS: [(&str, &str); 16] = [
+pub(super) const SHORTCUTS: [(&str, &str); 17] = [
     ("WASD/ARROWS", "MOVE"),
     ("Q / E", "ROTATE"),
     ("R / F", "TILT"),
@@ -14,6 +14,7 @@ pub(super) const SHORTCUTS: [(&str, &str); 16] = [
     ("1 - 5", "TOOLS"),
     ("ENTER", "BUY BUS (ROUTE)"),
     ("N / DEL", "ADD BUS / SELL"),
+    ("L", "NEWS"),
     ("RIGHT-CLICK", "CANCEL / PAN"),
     ("SPACE", "PAUSE TIME"),
     ("C", "FINANCES"),
@@ -358,6 +359,10 @@ impl Game {
         }
         if s.finance_open {
             self.draw_finances(canvas, s, l, panel_alpha);
+        }
+        if !preview {
+            self.draw_news(canvas, s, l, panel_alpha);
+            self.draw_bankrupt(canvas, s, l);
         }
         if debug_open {
             self.draw_drawer(canvas, s, l, panel_alpha);

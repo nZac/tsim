@@ -414,3 +414,28 @@ fn bus_tool_builds_a_route_and_the_inspector_acts_on_the_bus() {
     g.draw(&mut canvas);
     assert!(g.frame().unwrap().dynamic.unwrap().vertices.len() > 8);
 }
+
+#[test]
+fn news_shows_on_the_ticker_and_the_panel_jumps_to_it() {
+    let mut g = flat_game();
+    let s = play(&mut g);
+    s.sim.post(
+        crate::sim::news::NewsKind::Town,
+        "SOMEWHERE PASSES 500 PEOPLE".into(),
+        None,
+        Some((30, 40)),
+    );
+    g.update(0.1);
+    let s = play(&mut g);
+    assert_eq!(s.ticker().unwrap().text, "SOMEWHERE PASSES 500 PEOPLE");
+    tap(&mut g, Key::L);
+    assert!(play(&mut g).news_open);
+    // Clicking the first row points the camera at the place.
+    let l = Layout::new(g.view_w, g.view_h, &g.settings);
+    let (x, y, _, _) = l.news_rect(true);
+    g.mouse_move((x + l.t(60)) as f32, (y + l.t(30)) as f32);
+    g.mouse_button(true);
+    g.mouse_button(false);
+    let s = play(&mut g);
+    assert_eq!((s.camera.x, s.camera.y), (30.5, 40.5));
+}

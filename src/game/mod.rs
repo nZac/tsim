@@ -17,6 +17,7 @@ use std::collections::HashSet;
 
 mod input;
 mod inspector;
+mod news;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -60,6 +61,8 @@ pub enum Key {
     N,
     /// Sell / remove the selected thing.
     Delete,
+    /// The news panel.
+    L,
 }
 
 impl Key {
@@ -78,6 +81,7 @@ impl Key {
             "minus" | "-" => Key::Minus,
             "n" => Key::N,
             "delete" => Key::Delete,
+            "l" => Key::L,
             n if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() => {
                 Key::Tool((n.as_bytes()[0] - b'0') as usize)
             }
@@ -117,6 +121,11 @@ struct Session {
     /// The camera follows this vehicle.
     follow: Option<crate::sim::vehicles::VehicleId>,
     preview_cache: std::cell::RefCell<Option<(u64, Option<Preview>)>>,
+    news_open: bool,
+    /// The newest news item already shown, and the one on the ticker (with
+    /// seconds left).
+    news_seen: u32,
+    ticker: Option<(u32, f32)>,
 }
 
 /// Something picked with the Inspect tool.
@@ -166,6 +175,9 @@ impl Session {
             hover_point: None,
             follow: None,
             preview_cache: std::cell::RefCell::new(None),
+            news_open: false,
+            news_seen: 0,
+            ticker: None,
         }
     }
 }
@@ -486,7 +498,7 @@ impl Game {
             s.popups.retain(|p| p.age < POPUP_SECONDS);
             if s.paused.is_none() {
                 for _ in 0..s.clock.advance(dt) {
-                    s.sim.step();
+                    s.sim.step(&s.world);
                 }
                 let h = |a: Key, b: Key| {
                     (self.held.contains(&a) || self.held.contains(&b)) as i32 as f32
@@ -532,6 +544,7 @@ impl Game {
                     None => s.follow = None,
                 }
             }
+            s.update_news(dt);
             // Money earned floats up from the stop.
             for e in s.sim.events.drain(..) {
                 match e {
@@ -607,6 +620,9 @@ impl Game {
                 s.sim.version,
                 s.sim.day(),
                 s.follow,
+                s.news_open,
+                s.ticker.map(|t| t.0),
+                s.sim.news.last().map(|n| n.id),
             )
                 .hash(&mut h);
             if let Some(Selection::Vehicle(id)) = s.selected

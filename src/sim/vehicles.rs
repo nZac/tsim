@@ -344,6 +344,7 @@ impl Sim {
         let st = self.station_mut(sid).expect("exists");
         st.delivered_month += delivered;
         let mut boarded = 0;
+        let first_visit = st.owner == owner && st.last_pickup.is_none();
         if st.owner == owner {
             boarded = room.min(st.waiting);
             st.waiting -= boarded;
@@ -353,6 +354,18 @@ impl Sim {
         let town = st.town;
         if let Some(t) = town {
             self.towns[t as usize].boarded_month += boarded;
+            // The company's first bus into this town makes the news.
+            let before = self.stations.iter().any(|o| {
+                o.owner == owner && o.town == Some(t) && o.id != sid && o.last_pickup.is_some()
+            });
+            if first_visit && !before {
+                let text = format!(
+                    "FIRST {} BUS ARRIVES IN {}",
+                    self.company(owner).name,
+                    self.towns[t as usize].name
+                );
+                self.post(super::news::NewsKind::Town, text, Some(owner), Some(here));
+            }
         }
         let v = &mut self.vehicles[i];
         if boarded > 0 {
@@ -486,7 +499,7 @@ mod tests {
         let before = s.company(PLAYER).money;
         // 26 tiles at 0.25 a tick is ~104 ticks; give it a few days.
         for _ in 0..24 * 6 {
-            s.step();
+            s.step(&w);
         }
         let v = &s.vehicles[0];
         assert!(v.pos[0] > 30.0 || v.next == 0, "moved: {:?}", v.pos);
@@ -542,7 +555,7 @@ mod tests {
         )
         .unwrap();
         for _ in 0..24 * 3 {
-            s.step();
+            s.step(&w);
         }
         assert!(matches!(s.vehicles[0].state, State::Lost(_)));
         s.apply(
@@ -554,7 +567,7 @@ mod tests {
         )
         .unwrap();
         for _ in 0..24 * 6 {
-            s.step();
+            s.step(&w);
         }
         assert!(
             s.station(b).unwrap().last_pickup.is_some(),

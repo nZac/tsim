@@ -256,7 +256,24 @@ impl Sim {
                 self.stations.retain(|s| s.id != *station);
             }
             Command::BuyBus { route } => {
+                let new_route = !self
+                    .vehicles
+                    .iter()
+                    .any(|v| v.owner == company && v.route == *route);
                 self.spawn_bus(company, route.clone());
+                if new_route {
+                    let names: Vec<String> = route
+                        .iter()
+                        .filter_map(|&id| self.station(id).map(|s| s.name.clone()))
+                        .collect();
+                    let tile = self.station(route[0]).map(|s| s.tile);
+                    let text = format!(
+                        "{} OPENS A BUS ROUTE: {}",
+                        self.company(company).name,
+                        names.join(" - ")
+                    );
+                    self.post(super::news::NewsKind::Company, text, Some(company), tile);
+                }
             }
             Command::SellBus { vehicle } => {
                 self.vehicles.retain(|v| v.id != *vehicle);

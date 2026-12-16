@@ -9,6 +9,8 @@ pub mod clock;
 pub mod command;
 pub mod company;
 pub mod economy;
+mod growth;
+pub mod news;
 pub mod planner;
 pub mod rng;
 pub mod roads;
@@ -31,6 +33,10 @@ use crate::world::World;
 static VERSIONS: AtomicU64 = AtomicU64::new(1);
 
 /// A number never handed out before, so renderers can tell any two states apart.
+fn first_id() -> u32 {
+    1
+}
+
 fn next_version() -> u64 {
     VERSIONS.fetch_add(1, Ordering::Relaxed)
 }
@@ -45,6 +51,9 @@ pub enum Event {
         amount: economy::Money,
     },
 }
+
+/// Month-ends in the red, in a row, before a company goes bankrupt.
+pub const BANKRUPT_AFTER_MONTHS: u8 = 3;
 
 /// One tick is one game hour.
 pub const TICKS_PER_DAY: u64 = 24;
@@ -65,8 +74,12 @@ pub struct Sim {
     house_grid: Vec<u32>,
     pub stations: Vec<Station>,
     pub next_station_id: StationId,
+    #[serde(default)]
     pub vehicles: Vec<Vehicle>,
+    #[serde(default = "first_id")]
     pub next_vehicle_id: VehicleId,
+    #[serde(default)]
+    pub news: Vec<news::News>,
     /// Things that just happened, for the UI to show (drained by it; not saved).
     #[serde(skip)]
     pub events: Vec<Event>,
@@ -96,6 +109,7 @@ impl Sim {
             vehicles: Vec::new(),
             next_vehicle_id: 1,
             events: Vec::new(),
+            news: Vec::new(),
             rng: Rng::new(world.seed),
             version: next_version(),
         };
@@ -136,20 +150,21 @@ impl Sim {
     }
 
     /// Advances the world by one tick.
-    pub fn step(&mut self) {
+    pub fn step(&mut self, world: &World) {
         self.tick += 1;
         self.vehicles_tick();
         if self.tick.is_multiple_of(TICKS_PER_DAY) {
-            self.new_day();
+            self.new_day(world);
         }
     }
 
-    fn new_day(&mut self) {
+    fn new_day(&mut self, world: &World) {
         self.station_day();
         self.vehicles_day();
         let date = self.date();
         if date.day == 1 {
             self.end_month();
+            self.grow_towns(world);
             if date.month == 1 {
                 self.end_year();
             }
@@ -170,12 +185,69 @@ impl Sim {
         for c in &mut self.companies {
             c.ledger.end_month();
         }
+        self.check_solvency();
+    }
+
+    /// A company in the red at three month-ends running goes bankrupt: its buses
+    /// are sold for scrap and its stops closed. Rivals then drop out; the player
+    /// can only watch.
+    fn check_solvency(&mut self) {
+        for i in 0..self.companies.len() {
+            let c = &mut self.companies[i];
+            if c.bankrupt {
+                continue;
+            }
+            if c.money >= 0 {
+                c.red_months = 0;
+                continue;
+            }
+            c.red_months += 1;
+            let (id, name, months) = (c.id, c.name.clone(), c.red_months);
+            if months >= BANKRUPT_AFTER_MONTHS {
+                self.companies[i].bankrupt = true;
+                self.vehicles.retain(|v| v.owner != id);
+                self.stations.retain(|s| s.owner != id);
+                self.changed();
+                self.post(
+                    news::NewsKind::Warning,
+                    format!("{name} HAS GONE BANKRUPT"),
+                    Some(id),
+                    None,
+                );
+            } else {
+                let left = BANKRUPT_AFTER_MONTHS - months;
+                let text = format!(
+                    "{name} IS IN THE RED. {left} MONTH{} TO PAY OFF THE DEBT",
+                    if left == 1 { "" } else { "S" }
+                );
+                self.post(news::NewsKind::Warning, text, Some(id), None);
+            }
+        }
     }
 
     fn end_year(&mut self) {
         self.vehicles_year();
         for c in &mut self.companies {
             c.ledger.end_year();
+        }
+        let year = self.date().year - 1;
+        let reports: Vec<_> = self
+            .companies
+            .iter()
+            .filter(|c| !c.bankrupt)
+            .map(|c| {
+                let profit: economy::Money = c.ledger.last_year.iter().sum();
+                let verb = if profit >= 0 { "MADE" } else { "LOST" };
+                let text = format!(
+                    "{year}: {} {verb} {}",
+                    c.name,
+                    economy::fmt_money(profit.abs())
+                );
+                (c.id, text)
+            })
+            .collect();
+        for (id, text) in reports {
+            self.post(news::NewsKind::Report, text, Some(id), None);
         }
     }
 }
@@ -186,20 +258,40 @@ mod tests {
 
     #[test]
     fn month_and_year_ends_roll_the_books() {
-        let mut sim = Sim::new(&World::flat(1, 1, 0), 1);
+        let w = World::flat(1, 1, 0);
+        let mut sim = Sim::new(&w, 1);
         assert_eq!(sim.companies.len(), 2);
         assert!(!sim.companies[0].ai && sim.companies[1].ai);
         sim.company_mut(0)
             .book(company::Category::Construction, -1000);
         for _ in 0..31 * TICKS_PER_DAY {
-            sim.step();
+            sim.step(&w);
         }
         assert_eq!(sim.date().month, 2);
         assert_eq!(sim.company(0).ledger.months, vec![-1000]);
         for _ in 0..334 * TICKS_PER_DAY {
-            sim.step();
+            sim.step(&w);
         }
         assert_eq!(sim.date().year, 1951);
         assert_eq!(sim.company(0).ledger.last_year[3], -1000);
+    }
+
+    #[test]
+    fn three_months_in_the_red_is_bankruptcy() {
+        let w = World::flat(1, 1, 0);
+        let mut sim = Sim::new(&w, 1);
+        sim.company_mut(1).money = -5;
+        for _ in 0..92 * TICKS_PER_DAY {
+            sim.step(&w);
+        }
+        assert!(sim.company(1).bankrupt);
+        assert!(!sim.company(0).bankrupt);
+        assert!(
+            sim.news
+                .iter()
+                .any(|n| n.text.ends_with("HAS GONE BANKRUPT"))
+        );
+        let r = sim.quote(&w, 1, &command::Command::BuildStation { tile: (1, 1) });
+        assert_eq!(r.unwrap_err().reason, "BANKRUPT");
     }
 }
