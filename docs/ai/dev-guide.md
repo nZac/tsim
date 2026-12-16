@@ -37,11 +37,11 @@ draws the 3D scene, then alpha-blends the canvas over it.
 | `ui/gfx.rs`   | `Canvas`: ARGB pixel buffer, rect and text drawing for the UI.     |
 | `ui/font.rs`  | Text via `fontdue`: embedded Noto Sans (`assets/fonts`, SIL OFL), glyphs cached per size. |
 | `save.rs`     | `key=value` save files (version 5; the sim is one `sim=<json>` line; `grid=` metres per tile), atomic write. The camera is a plain `CameraState`; `game/saved_camera.rs` clamps it into a render `Camera`. |
-| `sim/`        | The game simulation, with no rendering or windowing: `mod.rs` (`Sim`, ticks, day/month/year ends, bankruptcy), `clock.rs` (speed and tick accumulator), `calendar.rs`, `economy.rs` (base prices, the `Prices` table, `Sim::price`, `Sim::delivery_pay`), `company.rs` (money and books), `command.rs` (the `Command` list and the shared quote/apply checks), `grid.rs` (`Tile`, `Dir`, `step`, `l_path`), `path.rs` (`Graph` trait and the one `astar`), `tile_use.rs` (what is on a tile), `roads.rs`, `towns.rs` (generation), `growth.rs`, `stations.rs` (stops, catchment, passengers), `freight.rs` (cargo at stops, deliveries), `vehicles.rs` (`VehicleKind`/`VehicleSpec`, driving, `call_at`), `routes.rs`, `planner.rs` (road planning), `compat.rs` (save-tolerant arrays), `testdata/` (golden save), `rival.rs` (built-in AI), `news.rs`, `rng.rs`. |
+| `sim/`        | The game simulation, with no rendering or windowing: `mod.rs` (`Sim`, ticks, day/month/year ends, bankruptcy), `clock.rs` (speed and tick accumulator), `calendar.rs`, `economy.rs` (base prices, the `Prices` table, `Sim::price`, `Sim::delivery_pay`), `company.rs` (money and books), `command.rs` (the `Command` list and the shared quote/apply checks), `grid.rs` (`Tile`, `Dir`, `step`, `l_path`), `path.rs` (`Graph` trait and the one `astar`), `tile_use.rs` (what is on a tile), `roads.rs`, `towns.rs` (generation, zones and tiers, demolition), `growth.rs` (tiers, redevelopment, street grid), `authority.rs` (town councils), `stations.rs` (stops, catchment, passengers), `freight.rs` (cargo at stops, deliveries), `vehicles.rs` (`VehicleKind`/`VehicleSpec`, driving, `call_at`), `routes.rs`, `planner.rs` (road planning), `compat.rs` (save-tolerant arrays), `testdata/` (golden save), `rival.rs` (built-in AI), `news.rs`, `rng.rs`. |
 | `agent.rs`    | The agent protocol: JSON requests (observe, map, quote, do, plan_road, wait...) handled against a `Sim` for one company. |
 | `headless.rs`, `agent_server.rs` | `--headless` (stdin/stdout, time moves on `wait`) and `--agent-port` (TCP, served between frames by `game::AgentLink`). |
 | `game/tools/`, `game/inspect/`, `game/windows/`, `game/news.rs` | Building tools, one file per tool (`TOOLS`); the inspector, one file per kind of selection; the Timetable and Assets windows, one file each (`WINDOWS`), built as `Sheet`s; the news ticker, panel and bankruptcy banner. |
-| `render/models/` | One file per model: `road`, `stop`, `house`, `industry`, `bus`, `truck`, `preview` (tile tints); `vehicles.rs` builds every vehicle each frame, picking the model by `VehicleKind`. `mod.rs` holds `MeshBuf` and shape helpers (`cuboid`, `wall`, `drape`, `oriented_box`). |
+| `render/models/` | One file per model: `road`, `stop`, `house` (homes), `shop`, `office`, `works` (industry lots; shared plot helpers in `building.rs`), `industry`, `bus`, `truck`, `preview` (tile tints); `vehicles.rs` builds every vehicle each frame, picking the model by `VehicleKind`. `mod.rs` holds `MeshBuf` and shape helpers (`cuboid`, `wall`, `drape`, `oriented_box`). |
 | `render/layers.rs` | `LAYERS`, the registry of static layers (one GPU buffer each, rebuilt when the layer's version changes). |
 | `render/units.rs` | World-to-render units: `m(scale, metres)` turns metres into tiles with `World::scale()`. |
 | `render/structures.rs` | Re-exports `MeshBuf` for code still on the old path. |
@@ -199,12 +199,54 @@ rebuilds a layer only when that value (or the world) changes. Vehicles are rebui
 every frame from the sim (`models::vehicles::build`, using `Frame::alpha` and
 `Frame::selected_vehicle`).
 
+**Towns: zones and tiers.** A town's buildings are `Sim::houses` (`House`,
+one per lot) with a `Zone` (homes, shops, offices, industry) and a tier
+(`Zone::tiers()`: cottage, terrace, apartment block; shop, high street;
+office, office tower; workshop, works) with a capacity per 12 m lot, scaled
+by lot area (`Sim::lot_capacity`). Homes hold `population`, the rest `jobs`;
+`House::people()` (both) makes and attracts passengers (`station_day`,
+`catchment_population`). `Sim::town_stats(id)` counts a town up; its
+`demand()` is jobs short of a share of residents per zone (offices only from
+`OFFICE_TOWN` people) and homes always a little; `pick_zone` takes the most
+wanted zone allowed at that distance (`zones_allowed`: core, middle,
+outskirts). Monthly growth (`growth.rs`) fills buildings to capacity, then
+raises tiers where `tier_needs` (centre, population, `Town::service`) are
+met, redevelops central homes as shops/offices when wanted, builds new lots
+on free tiles beside streets but never on the town's grid lines
+(`Sim::on_street_grid`, kept for streets), and when full calls
+`extend_streets`: one street up to a block long, dead end or grid branch,
+nearest the centre first, only on tiles whose `TileUse` is entirely empty
+(so company road, stops and any new layer such as rail are never touched),
+joining only plain town streets. Freight helps growth up to
+`TownStats::freight_wanted` (per resident and per shop job). Town radii and
+block sizes are laid out in metres via `Scale`. Older saves load homes at
+tier 0; `adopt_buildings` (in `after_load`) fits tiers to their residents.
+
+**Town councils (`authority.rs`).** `Sim::authority` holds a rating 0..1000
+(start 500) per town per company (`Sim::rating`), shown as an `Attitude`.
+Every company, rivals included, is rated by the same rules: construction
+noise (`Act::BuildRoad`/`BuildStop`/`BuildRail` points), demolition (points
+by people, plus `Sim::demolition_fine` in the quote below `FINE_FREE`,
+priced by `Price::DemolitionFine`), and monthly (`authority_month`) served
+stops and riders up, stops unserved for `ABANDONED_DAYS` down, and a drift
+back to neutral. Below `PERMIT_DEMOLISH` demolition is refused, below
+`PERMIT_BUILD` all construction inside town limits (`Sim::town_at`);
+crossing either line posts news. Builders call
+`Sim::authority_check(company, tile, Permit::Build | Permit::Demolish) ->
+Result<(), Refusal>` in their quote and `Sim::authority_record(company,
+tile, Act)` after applying. Commands do this in one place:
+`Sim::command_permit` (start of `quote`) and `Sim::command_acts` (taken
+before `apply` changes anything, recorded after); a new command adds an arm
+to each.
+
 **Events and news.** `Sim::events` are transient (fare popups; drained by the
 UI, not saved). `Sim::news` is the saved feed the ticker, panel and agents read.
 
 **Dev flags** for screenshots and debugging: `--new-world [--seed --size
 --water --flat --rivals]`, `--cmd '<json Command>'` and `--connect
-X1,Z1,X2,Z2` (applied in order, as the player), `--look X,Z,ZOOM`,
+X1,Z1,X2,Z2` (applied in order, as the player), `--days N` (runs the
+clock N days, e.g. to see towns grow), `--town ID` (selects a town for the
+inspector), `--look X,Z,ZOOM`,
 `--follow BUS_ID`, `--press c,space,...`, `--list-towns`, and `--screenshot
 PATH` (draws 30 frames, saves the last as a PNG and quits; compare rendering
 changes with it).
@@ -259,6 +301,13 @@ changes with it).
   `save::golden` loads `sim/testdata/v5_save.sav` (written before Wave 0),
   runs a month and pins the money: never regenerate the fixture; update the
   pinned numbers only when a change means to alter prices or rules.
+- **A new builder** (rail track, stations): in its quote call
+  `Sim::authority_check(company, tile, Permit::Build)` for each new tile
+  inside a town, and after applying `Sim::authority_record(company, tile,
+  Act::BuildRail { tiles: 1 })` (or add an arm to `command_permit` /
+  `command_acts` in `authority.rs` for a `Command` variant). Add a
+  `TileUse` field for the new layer so towns never build streets or
+  buildings over it.
 - **A new action**: a `Command` variant (`sim/command.rs`), a line in its
   `quote`, `apply`, `category` and `layer` matches, a `quote_*`/`apply_*` pair
   in its subsystem, a tool or inspector button that sends it, and a line in
