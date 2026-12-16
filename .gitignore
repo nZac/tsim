@@ -1,2 +1,3 @@
 target/
 *.sav
+!src/sim/testdata/*.sav
