@@ -12,6 +12,7 @@ pub mod building;
 pub mod bus;
 pub mod house;
 pub mod industry;
+pub mod monorail;
 pub mod office;
 pub mod platform;
 pub mod preview;

@@ -44,6 +44,31 @@ pub const RAIL_REMOVE_PER_KM: Money = 12_000;
 /// Yearly upkeep of track, per kilometre, charged monthly.
 pub const RAIL_UPKEEP_PER_KM: Money = 2_500;
 
+/// Monorail guideway per kilometre: an elevated beam on pillars, dearer than
+/// ground-level heavy rail (Seattle's 1962 line cost several times it).
+pub const MONO_PER_KM: Money = 400_000;
+/// Slope extra, percent of a level tile per unit of height difference: pillars
+/// just get taller, so less than heavy rail's earthworks.
+pub const MONO_SLOPE_PCT: Money = 30;
+/// Taking the beam and pillars down, per kilometre.
+pub const MONO_REMOVE_PER_KM: Money = 40_000;
+/// Yearly upkeep per kilometre, charged monthly: a concrete beam needs
+/// little (no ballast, no sleepers).
+pub const MONO_UPKEEP_PER_KM: Money = 1_500;
+/// A monorail station's building, once per station.
+pub const MONO_STATION: Money = 60_000;
+/// Elevated platform per kilometre, and taking it down.
+pub const MONO_PLATFORM_PER_KM: Money = 900_000;
+pub const MONO_PLATFORM_REMOVE_PER_KM: Money = 90_000;
+/// A monorail's driving car (the "locomotive"), and its yearly running cost:
+/// electric and driver-only.
+pub const MONO_POWER_PRICE: Money = 150_000;
+pub const MONO_POWER_RUNNING: Money = 24_000;
+/// A monorail passenger car.
+pub const MONO_CAR_PRICE: Money = 60_000;
+pub const MONO_CAR_RUNNING: Money = 2_500;
+pub const MONO_CAR_CAPACITY: u32 = 80;
+
 /// Placing a block signal, a path signal, and removing either.
 pub const SIGNAL_BLOCK: Money = 1_500;
 pub const SIGNAL_PATH: Money = 3_000;
@@ -250,6 +275,25 @@ pub struct Prices {
     pub rail_remove_per_km: Money,
     #[serde(skip)]
     pub rail_upkeep_per_km: Money,
+    /// Monorail: the same items as rail, plus its driving car.
+    #[serde(skip)]
+    pub mono_per_km: Money,
+    #[serde(skip)]
+    pub mono_slope_pct: Money,
+    #[serde(skip)]
+    pub mono_remove_per_km: Money,
+    #[serde(skip)]
+    pub mono_upkeep_per_km: Money,
+    #[serde(skip)]
+    pub mono_station: Money,
+    #[serde(skip)]
+    pub mono_platform_per_km: Money,
+    #[serde(skip)]
+    pub mono_platform_remove_per_km: Money,
+    #[serde(skip)]
+    pub mono_power: Money,
+    #[serde(skip)]
+    pub mono_power_running: Money,
     #[serde(skip)]
     pub signal_block: Money,
     #[serde(skip)]
@@ -295,6 +339,15 @@ impl Default for Prices {
             rail_slope_pct: RAIL_SLOPE_PCT,
             rail_remove_per_km: RAIL_REMOVE_PER_KM,
             rail_upkeep_per_km: RAIL_UPKEEP_PER_KM,
+            mono_per_km: MONO_PER_KM,
+            mono_slope_pct: MONO_SLOPE_PCT,
+            mono_remove_per_km: MONO_REMOVE_PER_KM,
+            mono_upkeep_per_km: MONO_UPKEEP_PER_KM,
+            mono_station: MONO_STATION,
+            mono_platform_per_km: MONO_PLATFORM_PER_KM,
+            mono_platform_remove_per_km: MONO_PLATFORM_REMOVE_PER_KM,
+            mono_power: MONO_POWER_PRICE,
+            mono_power_running: MONO_POWER_RUNNING,
             signal_block: SIGNAL_BLOCK,
             signal_path: SIGNAL_PATH,
             signal_remove: SIGNAL_REMOVE,
@@ -351,6 +404,19 @@ pub enum Price {
     RailRemove,
     /// Yearly, per track tile.
     RailUpkeep,
+    /// Monorail guideway: per kilometre, slope extra, removing a tile, yearly
+    /// per tile.
+    MonoTrack,
+    MonoSlope,
+    MonoRemove,
+    MonoUpkeep,
+    /// A monorail station's building, and its platform per tile (and removal).
+    MonoStation,
+    MonoPlatform,
+    MonoPlatformRemove,
+    /// A monorail's driving car, and its yearly running cost.
+    MonoPower,
+    MonoPowerRunning,
     /// Placing a signal of this kind, and taking one away.
     Signal(super::rail::SignalKind),
     SignalRemove,
@@ -395,6 +461,15 @@ impl super::Sim {
             Price::RailSlope => self.per_tile(t.rail_per_km) * t.rail_slope_pct / 100,
             Price::RailRemove => self.per_tile(t.rail_remove_per_km),
             Price::RailUpkeep => self.per_tile(t.rail_upkeep_per_km),
+            Price::MonoTrack => t.mono_per_km,
+            Price::MonoSlope => self.per_tile(t.mono_per_km) * t.mono_slope_pct / 100,
+            Price::MonoRemove => self.per_tile(t.mono_remove_per_km),
+            Price::MonoUpkeep => self.per_tile(t.mono_upkeep_per_km),
+            Price::MonoStation => t.mono_station,
+            Price::MonoPlatform => self.per_tile(t.mono_platform_per_km),
+            Price::MonoPlatformRemove => self.per_tile(t.mono_platform_remove_per_km),
+            Price::MonoPower => t.mono_power,
+            Price::MonoPowerRunning => t.mono_power_running,
             Price::Signal(super::rail::SignalKind::Block) => t.signal_block,
             Price::Signal(super::rail::SignalKind::Path) => t.signal_path,
             Price::SignalRemove => t.signal_remove,
@@ -519,8 +594,24 @@ mod tests {
             (Price::Running(VehicleKind::Truck), TRUCK_RUNNING),
             (Price::Vehicle(VehicleKind::Train), LOCO_PRICE),
             (Price::Running(VehicleKind::Train), LOCO_RUNNING),
-            (Price::Car(crate::sim::rail::train::CarClass::Coach), COACH_PRICE),
-            (Price::Car(crate::sim::rail::train::CarClass::Wagon), WAGON_PRICE),
+            (
+                Price::Car(crate::sim::rail::train::CarClass::Coach),
+                COACH_PRICE,
+            ),
+            (
+                Price::Car(crate::sim::rail::train::CarClass::Wagon),
+                WAGON_PRICE,
+            ),
+            (
+                Price::Car(crate::sim::rail::train::CarClass::Monorail),
+                MONO_CAR_PRICE,
+            ),
+            (Price::MonoTrack, MONO_PER_KM),
+            (Price::MonoRemove, 480),
+            (Price::MonoUpkeep, 18),
+            (Price::MonoPlatform, 10_800),
+            (Price::MonoStation, MONO_STATION),
+            (Price::MonoPower, MONO_POWER_PRICE),
             (Price::HouseDemolish, HOUSE_DEMOLISH),
             (Price::HouseDemolishPerResident, HOUSE_DEMOLISH_PER_RESIDENT),
             (Price::RailTrack, RAIL_PER_KM),

@@ -92,7 +92,7 @@ valleys and contours. Wave 2's slope speed limits can read `rail::grade`.
   are free. Cost: each new link is half its centre-to-centre length on each of
   its two tiles, at `Price::RailTrack` per kilometre, plus `Price::RailSlope` times
   the tile slope for each tile getting its first track. `kind` defaults to
-  heavy; others are refused ("NOT AVAILABLE YET").
+  heavy; `monorail` is built (see "Monorail"); tram is still refused ("NOT AVAILABLE YET").
 - `RemoveTrack { tiles }`: the company's own track on those tiles, at
   `Price::RailRemove` per tile. Neighbours lose the links to it; a neighbour
   left with no links loses its track.
@@ -475,6 +475,66 @@ station), timetables.
   the track, a head with red and green lamps facing oncoming trains, a white cap
   for block and a blue cap for path.
 - The rail station tool and the train use `Icon::Train` (`traffic-light.svg` for signals).
+
+## Monorail (Wave 3 `monorail`)
+
+`TrackKind::Monorail` is built with `BuildTrack { path, kind: "monorail" }` and
+lifted with `RemoveTrack` (the kind is read from the tile). Code:
+`src/sim/rail/monorail.rs` (limits, tests), kind arms in `rail/build.rs`,
+`stations.rs`, `rail/train.rs`, `rail/trains.rs`; drawing in
+`render/models/monorail.rs`; tool in `game/tools/rail.rs`.
+
+- **Elevated guideway.** `TrackKind::elevated()` is true for monorail. It takes
+  a tile for its pillar only, so on a tile with a road it skips the level
+  crossing rule: the beam may run along, across, bend or branch over any road
+  shape, and the road stays usable (`check_links`, `track_tile_cost_of`).
+  `road_over_track` and `road_tile_cost` let roads be built (and planned) under
+  a beam: the price is a plain road tile. Water, buildings, stops, platforms and
+  another company's track still block it. The layer holds one kind per tile, so a
+  monorail cannot pass over heavy rail (nor heavy track over a monorail):
+  `RAIL IN THE WAY` / `MONORAIL IN THE WAY`. Kinds never join, so each is a
+  separate network.
+- **Limits (documented, per kind).** Steepest link `MONO_MAX_GRADE` 0.40
+  (heavy 0.25), steepest tile `MONO_MAX_TILE_SLOPE` 1.0 (heavy 0.75). Curves:
+  the piece set is shared (a 90 degree turn in one tile is still not a piece, so
+  `TOO SHARP A TURN` is the same), but a monorail rounds the 45 degree pieces at
+  `MONO_CURVE_KMH` 70 (heavy 45) and loses less speed on grades (`CLIMB_LOSS`
+  1.0 vs 2.0): "sharper" curves in effect, not in geometry.
+- **Prices** (1950 dollars, `Price::Mono*`, table in `economy.md`): $400,000 / km
+  to lay (heavy $120,000), slope extra 30%, $40,000 / km to lift, upkeep
+  $1,500 / km / yr (heavy $2,500). `Sim::track_upkeep(company)` sums by kind.
+  Council permits and ratings are as for heavy track (`Act::BuildRail`).
+- **Stations.** A monorail station is a `StationKind::Rail` station whose
+  platforms stand on monorail track: same `BuildRailStation` command and tool
+  (the preview says `MONORAIL STATION`), same platform rules (plain straight
+  track, no road under it). A station is all one kind (`A STATION IS ALL RAIL OR
+  ALL MONORAIL`); `Sim::station_track(id)` gives it. Priced with
+  `Price::MonoStation` / `MonoPlatform` / `MonoPlatformRemove`. Drawn as a raised deck
+  at beam height with its canopy (`models::platform`, `lift`).
+- **Trains.** `VehicleKind::Train` with `CarKind::Monorail` cars:
+  `Command::BuyTrain` with `cars` equal to `train::monorail_preset()` (a driving
+  car and `MONO_CARS` = 3 cars, 15 m each, 80 passengers each, passengers only; any
+  other set is refused). `Train::track()` is the kind; `Train::dynamics` gives
+  acceleration 1.5 / braking 1.4 m/s^2 (heavy 1.0 / 1.2), top speed 110 km/h.
+  A monorail only runs on monorail stations and a diesel train only on rail ones
+  (`X IS NOT A MONORAIL STATION`); mixed routes have no track connection anyway.
+  Price: `Price::MonoPower` + 3 `Price::Car(CarClass::Monorail)`, running
+  `MonoPowerRunning` + 3 `CarRunning(Monorail)`.
+- **Signals and reservation: reused unchanged.** Signals, blocks and
+  reservations are by tile and link, so they work on monorail track (placed with
+  the same tools; the post is drawn as a mast from the ground), and the trains'
+  reservation, replanning and wreck logic is shared.
+- **Rendering.** `models::monorail` (layer `monorail`): a pillar with a cap at
+  every tile centre, a concrete beam (1.6 m wide) 6 m (`ELEV_M`) above the
+  ground along the track pieces. Trains (`train::monorail_car`, straddling the
+  beam with a cab on the driving car) and platforms stand at `monorail::lift`.
+- **UI.** Rail menu: `MONORAIL` tool (after the signals; drag or click point to
+  point as for track, straight and diagonal runs only, no planned detours). In
+  the timetable, a route of monorail stations buys the fixed set (`BUY A
+  MONORAIL`, no add or remove car buttons); the inspector lists its cars.
+- **Not done.** Monorail over heavy rail or water (one kind per tile; no
+  bridges); 90 degree single-tile turns; a monorail-specific planner; a distinct
+  rating cost for elevated track; monorail freight.
 
 ## How Wave 2 attaches
 

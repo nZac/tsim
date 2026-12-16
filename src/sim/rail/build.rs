@@ -56,7 +56,7 @@ impl Sim {
         if here.station.is_some() {
             return Err(Refusal::at("STOP IN THE WAY", t));
         }
-        if world.tile_slope(t.0, t.1) > MAX_TILE_SLOPE {
+        if world.tile_slope(t.0, t.1) > kind.max_tile_slope() {
             return Err(Refusal::at("TOO STEEP", t));
         }
         Ok(())
@@ -71,18 +71,33 @@ impl Sim {
         company: CompanyId,
         t: Tile,
     ) -> Result<Money, Refusal> {
-        self.track_site(world, company, TrackKind::Heavy, t)?;
+        self.track_tile_cost_of(world, company, TrackKind::Heavy, t)
+    }
+
+    /// `track_tile_cost` for track of `kind`.
+    pub fn track_tile_cost_of(
+        &self,
+        world: &World,
+        company: CompanyId,
+        kind: TrackKind,
+        t: Tile,
+    ) -> Result<Money, Refusal> {
+        self.track_site(world, company, kind, t)?;
         if self.rail.has(t) {
             return Ok(0);
         }
-        if self.roads.has(t) && !crossable_road(self.roads.links(t)) {
+        if !kind.elevated() && self.roads.has(t) && !crossable_road(self.roads.links(t)) {
             return Err(Refusal::at("ROAD IN THE WAY", t));
         }
-        Ok(self.slope_cost(world, t))
+        Ok(self.slope_cost(world, kind, t))
     }
 
-    fn slope_cost(&self, world: &World, t: Tile) -> Money {
-        (world.tile_slope(t.0, t.1) * self.price(Price::RailSlope) as f32).round() as Money
+    fn slope_cost(&self, world: &World, kind: TrackKind, t: Tile) -> Money {
+        let p = match kind {
+            TrackKind::Monorail => Price::MonoSlope,
+            _ => Price::RailSlope,
+        };
+        (world.tile_slope(t.0, t.1) * self.price(p) as f32).round() as Money
     }
 
     /// The links a path would add, per tile (only links not already there).
@@ -104,14 +119,15 @@ impl Sim {
     /// Whether a tile's finished links fit with what else is on it: links
     /// that make sense together, and on a road only a level crossing (one
     /// straight track at right angles to a straight road).
-    fn check_links(&self, t: Tile, links: u8) -> Result<(), Refusal> {
+    fn check_links(&self, t: Tile, links: u8, kind: TrackKind) -> Result<(), Refusal> {
         if !links_valid(links) {
             return Err(Refusal::at("TOO SHARP A TURN", t));
         }
         if self.rail_station_at(t).is_some() {
             return Err(Refusal::at("STATION IN THE WAY", t));
         }
-        if self.roads.has(t) {
+        // Elevated track stands over any road; pillars are all it takes.
+        if self.roads.has(t) && !kind.elevated() {
             let road = self.roads.links(t);
             let ok = match crossing_axis(road) {
                 Some(AXIS_NS) => links == Dir8::E.bit() | Dir8::W.bit(),
@@ -165,7 +181,7 @@ impl Sim {
         for (&t, &bits) in &added {
             for d in Dir8::in_bits(bits) {
                 let n = step8(t, d, self.size).expect("a neighbour on the path");
-                if grade(world, t, d) > MAX_GRADE {
+                if grade(world, t, d) > kind.max_grade() {
                     return Err(Refusal::at("TOO STEEP", n));
                 }
                 if let Some((c, cd)) = crossing_diagonal(t, d)
@@ -185,16 +201,19 @@ impl Sim {
                 }
             }
         }
-        let per_km = self.price(Price::RailTrack);
+        let per_km = self.price(match kind {
+            TrackKind::Monorail => Price::MonoTrack,
+            _ => Price::RailTrack,
+        });
         let mut cost = 0;
         for (&t, &bits) in &added {
             let links = self.rail.links(t) | bits;
-            self.check_links(t, links)?;
+            self.check_links(t, links, kind)?;
             // Each link is half its centre-to-centre length on this tile.
             let tiles: f32 = Dir8::in_bits(bits).map(|d| d.length() / 2.0).sum();
             cost += (self.scale.metres(tiles) * per_km as f32 / 1000.0).round() as Money;
             if !self.rail.has(t) {
-                cost += self.slope_cost(world, t);
+                cost += self.slope_cost(world, kind, t);
             }
         }
         Ok(cost)
@@ -218,6 +237,7 @@ impl Sim {
         tiles: &[Tile],
     ) -> Result<Money, Refusal> {
         let mut count = 0;
+        let mut cost = 0;
         let mut refusal = None;
         let mut seen = std::collections::BTreeSet::new();
         for &t in tiles {
@@ -230,7 +250,15 @@ impl Sim {
                 return Err(Refusal::at("TRAIN IN THE WAY", t));
             }
             match self.rail.owner(t) {
-                Some(id) if id == company => count += seen.insert(t) as Money,
+                Some(id) if id == company => {
+                    if seen.insert(t) {
+                        count += 1;
+                        cost += self.price(match self.rail.get(t).map(|k| k.kind) {
+                            Some(TrackKind::Monorail) => Price::MonoRemove,
+                            _ => Price::RailRemove,
+                        });
+                    }
+                }
                 Some(id) => {
                     let name = &self.company(id).name;
                     refusal = Some(Refusal::at(format!("OWNED BY {name}"), t));
@@ -241,7 +269,20 @@ impl Sim {
         if count == 0 {
             return Err(refusal.unwrap_or_else(|| Refusal::new("NO TRACK HERE")));
         }
-        Ok(self.price(Price::RailRemove) * count)
+        Ok(cost)
+    }
+
+    /// A company's yearly track upkeep (all kinds).
+    pub(in crate::sim) fn track_upkeep(&self, id: CompanyId) -> Money {
+        let (heavy, mono) =
+            self.rail
+                .tiles()
+                .filter(|(_, k)| k.owner == id)
+                .fold((0, 0), |(h, m), (_, k)| match k.kind {
+                    TrackKind::Monorail => (h, m + 1),
+                    _ => (h + 1, m),
+                });
+        heavy * self.price(Price::RailUpkeep) + mono * self.price(Price::MonoUpkeep)
     }
 
     pub(in crate::sim) fn apply_remove_track(&mut self, company: CompanyId, tiles: &[Tile]) {
@@ -265,6 +306,15 @@ impl Sim {
         if self.rail_station_at(t).is_some() {
             return Err(Refusal::at("STATION IN THE WAY", t));
         }
+        // A road under a monorail is just a road: the beam is overhead.
+        let under = self.rail.get(t).is_some_and(|k| k.kind.elevated());
+        if under {
+            return Ok(if self.roads.has(t) {
+                0
+            } else {
+                self.road_tile_cost_flat(world, t)
+            });
+        }
         let mut road = self.roads.links(t);
         for j in [i.wrapping_sub(1), i + 1] {
             if let Some(d) = path.get(j).and_then(|&n| Dir::between(t, n)) {
@@ -283,8 +333,12 @@ impl Sim {
         if self.roads.has(t) {
             return Ok(0);
         }
-        Ok(self.price(Price::RoadTile)
-            + (world.tile_slope(t.0, t.1) * self.price(Price::RoadSlope) as f32).round() as Money)
+        Ok(self.road_tile_cost_flat(world, t))
+    }
+
+    fn road_tile_cost_flat(&self, world: &World, t: Tile) -> Money {
+        self.price(Price::RoadTile)
+            + (world.tile_slope(t.0, t.1) * self.price(Price::RoadSlope) as f32).round() as Money
     }
 }
 

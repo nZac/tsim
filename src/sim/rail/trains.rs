@@ -9,8 +9,8 @@
 
 use super::graph::{TrackGraph, TrackNode};
 use super::signals::SignalKind;
-use super::train::{CarKind, Fit, MAX_CARS, Train, TrainGraph};
-use super::{Dir8, RailState, grade};
+use super::train::{CarKind, Fit, MAX_CARS, MONO_CARS, Train, TrainGraph, monorail_preset};
+use super::{Dir8, RailState, TrackKind, grade};
 use crate::sim::command::Refusal;
 use crate::sim::company::{Category, CompanyId};
 use crate::sim::economy::*;
@@ -64,11 +64,25 @@ pub struct TrainView {
 impl Sim {
     /// What a locomotive with these cars costs today.
     pub fn train_price(&self, cars: &[CarKind]) -> Money {
-        self.price(Price::Vehicle(VehicleKind::Train))
+        self.power_price(cars, false)
             + cars
                 .iter()
                 .map(|c| self.price(Price::Car(c.class())))
                 .sum::<Money>()
+    }
+
+    /// The locomotive (a monorail's driving car) of a train with these cars,
+    /// new, or its yearly running cost.
+    fn power_price(&self, cars: &[CarKind], running: bool) -> Money {
+        let mono = cars
+            .first()
+            .is_some_and(|c| c.track() == TrackKind::Monorail);
+        self.price(match (mono, running) {
+            (true, false) => Price::MonoPower,
+            (true, true) => Price::MonoPowerRunning,
+            (false, false) => Price::Vehicle(VehicleKind::Train),
+            (false, true) => Price::Running(VehicleKind::Train),
+        })
     }
 
     /// What a vehicle is worth new today (a train: locomotive and cars).
@@ -76,11 +90,12 @@ impl Sim {
         let base = self.price(Price::Vehicle(v.kind()));
         match &v.train {
             Some(t) => {
-                base + t
-                    .cars
-                    .iter()
-                    .map(|c| self.price(Price::Car(c.kind.class())))
-                    .sum::<Money>()
+                let kinds: Vec<CarKind> = t.cars.iter().map(|c| c.kind).collect();
+                self.power_price(&kinds, false)
+                    + t.cars
+                        .iter()
+                        .map(|c| self.price(Price::Car(c.kind.class())))
+                        .sum::<Money>()
             }
             None => base,
         }
@@ -91,11 +106,12 @@ impl Sim {
         let base = self.price(Price::Running(v.kind()));
         match &v.train {
             Some(t) => {
-                base + t
-                    .cars
-                    .iter()
-                    .map(|c| self.price(Price::CarRunning(c.kind.class())))
-                    .sum::<Money>()
+                let kinds: Vec<CarKind> = t.cars.iter().map(|c| c.kind).collect();
+                self.power_price(&kinds, true)
+                    + t.cars
+                        .iter()
+                        .map(|c| self.price(Price::CarRunning(c.kind.class())))
+                        .sum::<Money>()
             }
             None => base,
         }
@@ -109,9 +125,11 @@ impl Sim {
         self.platform_stops(id, length_m + self.scale.metres(1.0))
     }
 
-    /// Whether a train of `length_m` fits a platform of `id`.
-    fn train_fits_at(&self, id: StationId, length_m: f32) -> bool {
-        self.train_fits(id, length_m + self.scale.metres(1.0))
+    /// Whether a train of `length_m` running on `track` fits a platform of
+    /// `id` (a monorail only stops at monorail stations).
+    fn train_fits_at(&self, id: StationId, length_m: f32, track: TrackKind) -> bool {
+        self.station_track(id) == Some(track)
+            && self.train_fits(id, length_m + self.scale.metres(1.0))
     }
 
     /// Whether a train can run from station `a` to station `b`: some stop of
@@ -155,7 +173,7 @@ impl Sim {
     pub(in crate::sim) fn train_fits_stops(&self, stops: &[StationId], train: &Train) -> bool {
         stops
             .iter()
-            .all(|&s| self.train_fits_at(s, train.length_m()))
+            .all(|&s| self.train_fits_at(s, train.length_m(), train.track()))
     }
 
     // ---- buying ----
@@ -168,7 +186,17 @@ impl Sim {
         route: &RouteSpec,
         cars: &[CarKind],
     ) -> Result<Money, Refusal> {
-        if cars.is_empty() || cars.len() > MAX_CARS {
+        let train = Train::new(cars);
+        if train.track() == TrackKind::Monorail {
+            if cars != monorail_preset().as_slice() {
+                return Err(Refusal::new(format!(
+                    "A MONORAIL IS ITS DRIVING CAR AND {MONO_CARS} MONORAIL CARS"
+                )));
+            }
+        } else if cars.is_empty()
+            || cars.len() > MAX_CARS
+            || cars.iter().any(|c| c.track() != TrackKind::Heavy)
+        {
             return Err(Refusal::new(format!(
                 "A TRAIN TAKES 1 TO {MAX_CARS} CARS BEHIND ITS LOCOMOTIVE"
             )));
@@ -188,10 +216,15 @@ impl Sim {
                 )));
             }
         }
-        let train = Train::new(cars);
         for &s in &stops {
-            if !self.train_fits_at(s, train.length_m()) {
-                let name = self.station(s).map_or("?", |s| s.name.as_str());
+            let name = self.station(s).map_or("?", |s| s.name.as_str());
+            if self.station_track(s) != Some(train.track()) {
+                return Err(Refusal::new(format!(
+                    "{name} IS NOT A {} STATION",
+                    train.track().name()
+                )));
+            }
+            if !self.train_fits_at(s, train.length_m(), train.track()) {
                 return Err(Refusal::new(format!(
                     "NO PLATFORM AT {name} FITS THIS TRAIN"
                 )));
@@ -264,7 +297,14 @@ impl Sim {
         self.vehicles.push(Vehicle {
             id,
             owner,
-            name: format!("{} {number}", spec.name),
+            name: format!(
+                "{} {number}",
+                if train.track() == TrackKind::Monorail {
+                    "MONORAIL"
+                } else {
+                    spec.name
+                }
+            ),
             kind: VehicleKind::Train,
             line,
             route,

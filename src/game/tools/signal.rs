@@ -127,7 +127,7 @@ fn ghost(s: &Session, hover: Tile, kind: SignalKind) -> MeshBuf {
         Some(node)
             if s.preview().is_some_and(|p| p.ok) && s.sim.rail.signal(node) != Some(kind) =>
         {
-            signal::ghost(&s.world, node, kind)
+            signal::ghost(&s.world, &s.sim, node, kind)
         }
         _ => MeshBuf::default(),
     }

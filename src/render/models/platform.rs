@@ -19,14 +19,19 @@ const POST: u32 = 0x555555;
 pub fn build(world: &World, sim: &Sim, buf: &mut MeshBuf) {
     for st in sim.stations.iter().filter(|s| s.is_rail()) {
         let color = sim.company(st.owner).color;
+        // Monorail platforms stand on the beam's level.
+        let lift = match sim.station_track(st.id) {
+            Some(k) if k.elevated() => super::monorail::lift(world.scale()),
+            _ => 0.0,
+        };
         for p in &st.platforms {
-            platform(buf, world, p, color);
+            platform(buf, world, p, color, lift);
         }
     }
 }
 
 /// One platform: both sides of its run.
-fn platform(buf: &mut MeshBuf, world: &World, p: &Platform, roof: u32) {
+fn platform(buf: &mut MeshBuf, world: &World, p: &Platform, roof: u32, lift: f32) {
     let m = |metres: f32| units::m(world.scale(), metres);
     let (near, far) = (m(1.9), m(4.0));
     let ew = p.dir == Dir8::E;
@@ -59,21 +64,14 @@ fn platform(buf: &mut MeshBuf, world: &World, p: &Platform, roof: u32) {
             };
             let (x0, z0, x1, z1) = rect(t, across, (0.0, 1.0));
             let (cx, cz) = ((x0 + x1) / 2.0, (z0 + z1) / 2.0);
-            let g = world.mesh_height(cx, cz);
+            let g = world.mesh_height(cx, cz) + lift;
             let low = [(x0, z0), (x1, z0), (x0, z1), (x1, z1)]
                 .iter()
-                .map(|&(x, z)| world.mesh_height(x, z))
+                .map(|&(x, z)| world.mesh_height(x, z) + lift)
                 .fold(g, f32::min);
-            buf.cuboid(
-                x0,
-                z0,
-                x1,
-                z1,
-                low - m(0.4),
-                g + m(0.9),
-                SLAB_WALL,
-                SLAB_TOP,
-            );
+            // A raised deck is a slab, not a mound.
+            let thick = if lift > 0.0 { m(1.0) } else { m(0.4) };
+            buf.cuboid(x0, z0, x1, z1, low - thick, g + m(0.9), SLAB_WALL, SLAB_TOP);
             // The yellow edge along the track side.
             let edge = if side < 0.0 {
                 (-near - m(0.45), -near)
@@ -95,7 +93,7 @@ fn platform(buf: &mut MeshBuf, world: &World, p: &Platform, roof: u32) {
                 (near + m(0.2), far - m(0.3))
             };
             let (x0, z0, x1, z1) = rect(t, across, (0.0, 1.0));
-            let g = world.mesh_height((x0 + x1) / 2.0, (z0 + z1) / 2.0);
+            let g = world.mesh_height((x0 + x1) / 2.0, (z0 + z1) / 2.0) + lift;
             buf.cuboid(x0, z0, x1, z1, g + m(3.6), g + m(3.9), roof, roof);
             if (i - a) % 2 == 0 {
                 let c = if side < 0.0 { across.0 } else { across.1 } - side * m(0.2);
