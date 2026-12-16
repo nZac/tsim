@@ -20,11 +20,50 @@ const OVERLAY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 /// One terrain chunk on the GPU, plus its optional water quad.
 struct Chunk {
     vertex: wgpu::Buffer,
+    /// The full-detail surface, then the walls of a border chunk.
     index: wgpu::Buffer,
     index_count: u32,
     water: Option<wgpu::Buffer>,
     min: [f32; 3],
     max: [f32; 3],
+}
+
+impl Chunk {
+    /// Distance from `eye` to the nearest point of the chunk's box, in tiles.
+    fn distance(&self, eye: [f32; 3]) -> f32 {
+        let d: f32 = (0..3)
+            .map(|k| {
+                (self.min[k] - eye[k])
+                    .max(eye[k] - self.max[k])
+                    .max(0.0)
+                    .powi(2)
+            })
+            .sum();
+        d.sqrt()
+    }
+
+    /// The level of detail to draw this chunk at, seen from `eye`.
+    fn lod(&self, eye: [f32; 3]) -> usize {
+        mesh::lod_for(self.distance(eye))
+    }
+}
+
+/// Draws a terrain chunk's surface and skirts at the detail its distance from
+/// `eye` calls for, then its walls (if it is on the world's border).
+fn draw_chunk(
+    pass: &mut wgpu::RenderPass,
+    c: &Chunk,
+    lods: &[(wgpu::Buffer, u32, u32)],
+    eye: [f32; 3],
+) {
+    let (index, _, count) = &lods[c.lod(eye)];
+    pass.set_vertex_buffer(0, c.vertex.slice(..));
+    pass.set_index_buffer(index.slice(..), wgpu::IndexFormat::Uint32);
+    pass.draw_indexed(0..*count, 0, 0..1);
+    if c.index_count > mesh::SURFACE_INDICES {
+        pass.set_index_buffer(c.index.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(mesh::SURFACE_INDICES..c.index_count, 0, 0..1);
+    }
 }
 
 struct SceneBuffers {
@@ -144,8 +183,10 @@ pub struct Gpu {
     hl_fill_index: wgpu::Buffer,
     hl_line_vertex: wgpu::Buffer,
     hl_line_index: wgpu::Buffer,
-    /// Indices for a chunk's water grid (shared by every chunk).
-    water_index: wgpu::Buffer,
+    /// Indices for each level of detail of a chunk's surface and skirts
+    /// (shared by every chunk), with how many are surface (also used for
+    /// water) and how many in all.
+    lod_index: Vec<(wgpu::Buffer, u32, u32)>,
     globals: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
     /// Renders the shadow map from the sun.
@@ -454,11 +495,17 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
-        let water_index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("water indices"),
-            contents: bytemuck::cast_slice(&mesh::grid_indices()),
-            usage: wgpu::BufferUsages::INDEX,
-        });
+        let lod_index = (0..mesh::LOD_STRIDES.len())
+            .map(|level| {
+                let (indices, surface) = mesh::lod_indices(level);
+                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("terrain lod indices"),
+                    contents: bytemuck::cast_slice(&indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                });
+                (buffer, surface, indices.len() as u32)
+            })
+            .collect();
         let vertex_size = std::mem::size_of::<Vertex>() as wgpu::BufferAddress;
         let dynamic_vertices = |label, count: u64| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -588,7 +635,7 @@ impl Gpu {
             hl_fill_index,
             hl_line_vertex,
             hl_line_index,
-            water_index,
+            lod_index,
             globals,
             globals_bind_group,
             shadow_pipeline,
@@ -642,40 +689,37 @@ impl Gpu {
         }
         let n = mesh::chunks_per_side(world);
         let mut chunks = Vec::with_capacity((n * n) as usize);
-        for cz in 0..n {
-            for cx in 0..n {
-                let m = mesh::build_chunk(world, cx, cz);
-                let buffer = |label, contents: &[u8], usage| {
-                    self.device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some(label),
-                            contents,
-                            usage,
-                        })
-                };
-                chunks.push(Chunk {
-                    vertex: buffer(
-                        "chunk vertices",
-                        bytemuck::cast_slice(&m.vertices),
+        for m in mesh::build_chunks(world) {
+            let buffer = |label, contents: &[u8], usage| {
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some(label),
+                        contents,
+                        usage,
+                    })
+            };
+            chunks.push(Chunk {
+                vertex: buffer(
+                    "chunk vertices",
+                    bytemuck::cast_slice(&m.vertices),
+                    wgpu::BufferUsages::VERTEX,
+                ),
+                index: buffer(
+                    "chunk indices",
+                    bytemuck::cast_slice(&m.indices),
+                    wgpu::BufferUsages::INDEX,
+                ),
+                index_count: m.indices.len() as u32,
+                water: m.water.map(|w| {
+                    buffer(
+                        "water vertices",
+                        bytemuck::cast_slice(&w),
                         wgpu::BufferUsages::VERTEX,
-                    ),
-                    index: buffer(
-                        "chunk indices",
-                        bytemuck::cast_slice(&m.indices),
-                        wgpu::BufferUsages::INDEX,
-                    ),
-                    index_count: m.indices.len() as u32,
-                    water: m.water.map(|w| {
-                        buffer(
-                            "water vertices",
-                            bytemuck::cast_slice(&w),
-                            wgpu::BufferUsages::VERTEX,
-                        )
-                    }),
-                    min: m.min,
-                    max: m.max,
-                });
-            }
+                    )
+                }),
+                min: m.min,
+                max: m.max,
+            });
         }
         self.scene = Some(SceneBuffers {
             world_id: world.id,
@@ -697,9 +741,14 @@ impl Gpu {
 
         let mut frustum = None;
         let mut sun_frustum = None;
+        // Where terrain detail is measured from, and how far the fog lets us see.
+        let mut eye = [0.0; 3];
+        let mut fog_end = f32::INFINITY;
         let mut highlight = false;
         if let Some(f) = &frame {
             let (world, camera) = (f.world, f.camera);
+            eye = camera.eye();
+            fog_end = look::fog_end(camera);
             self.upload_scene(world);
             for (layer, gpu) in LAYERS.iter().zip(&mut self.layers) {
                 let key = (world.id, (layer.version)(f.sim));
@@ -821,9 +870,7 @@ impl Gpu {
                     .iter()
                     .filter(|c| math::aabb_in_frustum(&planes, c.min, c.max))
                 {
-                    pass.set_vertex_buffer(0, c.vertex.slice(..));
-                    pass.set_index_buffer(c.index.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..c.index_count, 0, 0..1);
+                    draw_chunk(&mut pass, c, &self.lod_index, eye);
                 }
                 self.draw_layers(Pass::Solid, &mut pass);
                 self.dynamic.draw(&mut pass);
@@ -870,6 +917,7 @@ impl Gpu {
                     .chunks
                     .iter()
                     .filter(|c| math::aabb_in_frustum(&planes, c.min, c.max))
+                    .filter(|c| c.distance(eye) < fog_end)
                     .collect();
                 pass.set_bind_group(0, &self.globals_bind_group, &[]);
                 pass.set_bind_group(1, &self.shadow_bind_group, &[]);
@@ -877,9 +925,7 @@ impl Gpu {
                 pass.draw(0..3, 0..1);
                 pass.set_pipeline(&self.terrain_pipeline);
                 for c in &visible {
-                    pass.set_vertex_buffer(0, c.vertex.slice(..));
-                    pass.set_index_buffer(c.index.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..c.index_count, 0, 0..1);
+                    draw_chunk(&mut pass, c, &self.lod_index, eye);
                 }
                 pass.set_pipeline(&self.scene_pipeline);
                 self.dynamic.draw(&mut pass);
@@ -889,11 +935,12 @@ impl Gpu {
                 // Water last: it blends over the opaque terrain.
                 pass.set_pipeline(&self.water_pipeline);
                 pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                pass.set_index_buffer(self.water_index.slice(..), wgpu::IndexFormat::Uint32);
                 for c in &visible {
                     if let Some(w) = &c.water {
+                        let (index, surface, _) = &self.lod_index[c.lod(eye)];
+                        pass.set_index_buffer(index.slice(..), wgpu::IndexFormat::Uint32);
                         pass.set_vertex_buffer(0, w.slice(..));
-                        pass.draw_indexed(0..mesh::CHUNK * mesh::CHUNK * 6, 0, 0..1);
+                        pass.draw_indexed(0..*surface, 0, 0..1);
                     }
                 }
                 pass.set_pipeline(&self.ghost_pipeline);

@@ -1,13 +1,22 @@
 //! Builds terrain and water geometry. The world is cut into square chunks so
 //! each can be culled when off screen and rebuilt on its own later.
 
-use crate::world::{RELIEF, World};
+use crate::world::World;
 use bytemuck::{Pod, Zeroable};
 
 /// Tiles per chunk side. World sizes are multiples of this.
 pub const CHUNK: u32 = 32;
-/// Height of the bottom of the world's side walls, below the lowest terrain (0).
-pub const BASE_Y: f32 = -3.0;
+/// Depth of the bottom of the world's side walls below the lowest terrain (0), in metres.
+const BASE_DEPTH_M: f32 = 36.0;
+/// Reach of the baked ambient occlusion's horizon test, in metres.
+const AO_REACH_M: f32 = 36.0;
+/// Size of the colour patches that vary the grass and shift the bands, in metres.
+const PATCH_M: f32 = 132.0;
+
+/// Height of the bottom of the world's side walls, in tiles.
+pub fn base_y(world: &World) -> f32 {
+    -world.scale().tiles(BASE_DEPTH_M)
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -21,11 +30,14 @@ pub struct Vertex {
 }
 
 pub struct ChunkMesh {
+    /// The grid of corners, the skirts (see `lod_indices`), then any walls.
     pub vertices: Vec<Vertex>,
+    /// The surface at full detail (`SURFACE_INDICES` of them), then any walls.
     pub indices: Vec<u32>,
     /// A flat grid at sea level (indexed by `grid_indices`), present only if some
-    /// terrain here is underwater. Its vertices carry the water's depth there in
-    /// `color[0]` instead of a colour: the water shader colours it by depth.
+    /// terrain here is underwater. Its vertices carry the water's depth there,
+    /// in metres, in `color[0]` instead of a colour: the water shader colours
+    /// it by depth.
     pub water: Option<Vec<Vertex>>,
     /// Bounding box, for culling.
     pub min: [f32; 3],
@@ -91,6 +103,7 @@ fn add_walls(world: &World, cx: u32, cz: u32, vertices: &mut Vec<Vertex>, indice
     let n = chunks_per_side(world);
     let size = world.size as i64;
     let sea = world.sea_level;
+    let base = base_y(world);
     // (outward normal, fixed coordinate, whether the edge runs along z, is this chunk on it)
     let edges = [
         ([-1.0, 0.0, 0.0], 0, true, cx == 0),
@@ -121,10 +134,10 @@ fn add_walls(world: &World, cx: u32, cz: u32, vertices: &mut Vec<Vertex>, indice
                 vertices,
                 indices,
                 &[
-                    vertex(pa, BASE_Y, bottom),
+                    vertex(pa, base, bottom),
                     vertex(pa, h0, top),
                     vertex(pb, h1, top),
-                    vertex(pb, BASE_Y, bottom),
+                    vertex(pb, base, bottom),
                 ],
             );
 
@@ -204,9 +217,9 @@ fn terrain_color(world: &World, x: i64, z: i64, h: f32, n: [f32; 3]) -> [f32; 3]
         let c = gradient(&[(0.0, 0xB5AC84), (0.15, 0x7C9A8E), (1.0, 0x1F3D56)], depth);
         return lerp3(c, [0.0; 3], (speckle - 0.5) * 0.08);
     }
-    let patch =
-        crate::world::value_noise(world.seed ^ PATCH_SEED, x as f32 / 11.0, z as f32 / 11.0);
-    let rel = (h - sea) / (RELIEF - sea).max(f32::EPSILON);
+    let k = world.scale().metres_per_tile / PATCH_M;
+    let patch = crate::world::value_noise(world.seed ^ PATCH_SEED, x as f32 * k, z as f32 * k);
+    let rel = (h - sea) / (world.relief() - sea).max(f32::EPSILON);
     let mut c = gradient(
         &[
             (0.0, 0xD9C99A),  // sand
@@ -247,11 +260,13 @@ fn terrain_color(world: &World, x: i64, z: i64, h: f32, n: [f32; 3]) -> [f32; 3]
 /// How open the sky is above corner `(x, z)` at height `h`, 0..1.
 ///
 /// A cheap horizon test: in each of 8 directions, find the steepest rise
-/// within `AO_REACH` tiles. The sine of that angle is how much of that side's
+/// within `AO_REACH_M` metres, sampled at three distances whatever the grid.
+/// The sine of that angle is how much of that side's
 /// sky the ground around it hides. Flat or convex ground scores 1; a valley
 /// floor or the foot of a cliff scores less. Baked once per corner.
 pub fn terrain_ao(world: &World, x: i64, z: i64, h: f32) -> f32 {
-    const AO_REACH: i64 = 3;
+    // Three samples out to the reach, so a finer grid costs no more.
+    let stride = (world.scale().tiles(AO_REACH_M) / 3.0).round().max(1.0) as i64;
     const DIRS: [(i64, i64); 8] = [
         (1, 0),
         (1, 1),
@@ -267,7 +282,7 @@ pub fn terrain_ao(world: &World, x: i64, z: i64, h: f32) -> f32 {
     for (dx, dz) in DIRS {
         let step = ((dx * dx + dz * dz) as f32).sqrt();
         let mut steepest: f32 = 0.0;
-        for r in 1..=AO_REACH {
+        for r in (1..=3).map(|k| k * stride) {
             let (px, pz) = (x + dx * r, z + dz * r);
             if px < 0 || pz < 0 || px > n || pz > n {
                 break;
@@ -289,6 +304,72 @@ fn normal(world: &World, x: i64, z: i64) -> [f32; 3] {
     [-dx / l, 1.0 / l, -dz / l]
 }
 
+/// Indices of a chunk's full-detail surface; walls follow them.
+pub const SURFACE_INDICES: u32 = CHUNK * CHUNK * 6;
+
+/// Strides of the levels of detail: level `k` draws every `LOD_STRIDES[k]`th
+/// corner, so far-off chunks cost a quarter, a sixteenth... of their triangles.
+pub const LOD_STRIDES: [u32; 4] = [1, 2, 4, 8];
+/// Each step down in detail starts this many tiles further from the eye.
+const LOD_STEP_TILES: f32 = 160.0;
+/// Index of the first skirt vertex: skirts follow the grid of corners.
+const SKIRT_BASE: u32 = (CHUNK + 1) * (CHUNK + 1);
+
+/// The level of detail (index into `LOD_STRIDES`) for a chunk whose nearest
+/// point is `distance` tiles from the eye.
+pub fn lod_for(distance: f32) -> usize {
+    let level = (distance / LOD_STEP_TILES).max(1.0).log2().floor() as usize;
+    level.min(LOD_STRIDES.len() - 1)
+}
+
+/// Indices for a chunk's surface at a level of detail, as `(indices,
+/// surface)`: the first `surface` indices are the grid of corners at the
+/// level's stride (also used for water), the rest the skirts, walls hanging
+/// from the chunk's edges that hide the cracks where neighbours of
+/// different detail meet.
+pub fn lod_indices(level: usize) -> (Vec<u32>, u32) {
+    let s = LOD_STRIDES[level];
+    let side = CHUNK + 1;
+    let corner = |i: u32, j: u32| j * side + i;
+    let mut indices = Vec::new();
+    for j in (0..CHUNK).step_by(s as usize) {
+        for i in (0..CHUNK).step_by(s as usize) {
+            let (a, b, c, d) = (
+                corner(i, j),
+                corner(i + s, j),
+                corner(i, j + s),
+                corner(i + s, j + s),
+            );
+            indices.extend([a, c, b, b, c, d]);
+        }
+    }
+    let surface = indices.len() as u32;
+    // Skirt vertex `SKIRT_BASE + e * side + k` hangs below edge `e`'s `k`th corner.
+    for e in 0..4u32 {
+        for k in (0..CHUNK).step_by(s as usize) {
+            let (top0, top1) = skirt_edge_corner(e, k, s);
+            let (bot0, bot1) = (SKIRT_BASE + e * side + k, SKIRT_BASE + e * side + k + s);
+            // Both windings, so the skirt shows from either side.
+            indices.extend([top0, bot0, top1, top1, bot0, bot1]);
+            indices.extend([top0, top1, bot0, top1, bot1, bot0]);
+        }
+    }
+    (indices, surface)
+}
+
+/// The corners at positions `k` and `k + s` along chunk edge `e` (north,
+/// south, west, east).
+fn skirt_edge_corner(e: u32, k: u32, s: u32) -> (u32, u32) {
+    let side = CHUNK + 1;
+    let at = |k: u32| match e {
+        0 => k,
+        1 => CHUNK * side + k,
+        2 => k * side,
+        _ => k * side + CHUNK,
+    };
+    (at(k), at(k + s))
+}
+
 /// Triangles for a chunk's (CHUNK + 1)^2 grid of corners, row by row. Each
 /// tile's two triangles share the diagonal from its (x+1, z) to its (x, z+1) corner.
 pub fn grid_indices() -> Vec<u32> {
@@ -302,6 +383,33 @@ pub fn grid_indices() -> Vec<u32> {
         }
     }
     indices
+}
+
+/// Every chunk of the world, row by row (`cz * n + cx`), built on all cores:
+/// a 2XL world on the 6 m grid has 4096 of them.
+pub fn build_chunks(world: &World) -> Vec<ChunkMesh> {
+    let n = chunks_per_side(world);
+    let all: Vec<(u32, u32)> = (0..n)
+        .flat_map(|cz| (0..n).map(move |cx| (cx, cz)))
+        .collect();
+    let threads = std::thread::available_parallelism().map_or(1, |t| t.get());
+    let per = all.len().div_ceil(threads).max(1);
+    std::thread::scope(|s| {
+        let parts: Vec<_> = all
+            .chunks(per)
+            .map(|part| {
+                s.spawn(move || {
+                    part.iter()
+                        .map(|&(cx, cz)| build_chunk(world, cx, cz))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|p| p.join().expect("chunk builder panicked"))
+            .collect()
+    })
 }
 
 pub fn build_chunk(world: &World, cx: u32, cz: u32) -> ChunkMesh {
@@ -326,6 +434,21 @@ pub fn build_chunk(world: &World, cx: u32, cz: u32) -> ChunkMesh {
         }
     }
 
+    // Skirts: a copy of each edge's corners, dropped below the chunk's lowest
+    // point (see `lod_indices`), in the order `skirt_edge_corner` walks them.
+    let skirt_y = lo - 1.0;
+    for e in 0..4u32 {
+        for k in 0..side {
+            let (top, _) = skirt_edge_corner(e, k, 0);
+            let v = vertices[top as usize];
+            vertices.push(Vertex {
+                pos: [v.pos[0], skirt_y, v.pos[2]],
+                ..v
+            });
+        }
+    }
+    debug_assert_eq!(vertices.len() as u32, SKIRT_BASE + 4 * side);
+
     let mut indices = grid_indices();
 
     // Chunks on the world's border also get side walls (appended after the surface).
@@ -344,7 +467,11 @@ pub fn build_chunk(world: &World, cx: u32, cz: u32) -> ChunkMesh {
                 w.push(Vertex {
                     pos: [x as f32, sea, z as f32],
                     normal: [0.0, 1.0, 0.0],
-                    color: [(sea - world.corner(x, z)).max(0.0), 0.0, 0.0],
+                    color: [
+                        world.scale().metres((sea - world.corner(x, z)).max(0.0)),
+                        0.0,
+                        0.0,
+                    ],
                     ao: 1.0,
                 });
             }
@@ -359,7 +486,11 @@ pub fn build_chunk(world: &World, cx: u32, cz: u32) -> ChunkMesh {
         water,
         min: [
             x0 as f32,
-            if on_border { BASE_Y } else { lo.min(sea) },
+            if on_border {
+                base_y(world)
+            } else {
+                skirt_y.min(sea)
+            },
             z0 as f32,
         ],
         max: [(x0 + CHUNK as i64) as f32, top, (z0 + CHUNK as i64) as f32],
@@ -495,8 +626,9 @@ mod tests {
             for v in &water {
                 assert_eq!(v.pos[1], w.sea_level);
                 let ground = w.corner(v.pos[0] as i64, v.pos[2] as i64);
-                assert_eq!(v.color[0], (w.sea_level - ground).max(0.0));
-                shore |= v.color[0] > 0.0 && v.color[0] < 0.5;
+                let metres = w.scale().metres((w.sea_level - ground).max(0.0));
+                assert_eq!(v.color[0], metres);
+                shore |= v.color[0] > 0.0 && v.color[0] < 6.0;
             }
         }
         assert!(shore, "some water should be shallow");
@@ -522,12 +654,34 @@ mod tests {
     }
 
     #[test]
+    fn every_level_of_detail_covers_the_chunk_and_hangs_skirts() {
+        let w = world();
+        let m = build_chunk(&w, 1, 1);
+        for (level, &s) in LOD_STRIDES.iter().enumerate() {
+            let (indices, surface) = lod_indices(level);
+            assert_eq!(surface, SURFACE_INDICES / (s * s), "stride {s}");
+            assert!(indices.iter().all(|&i| (i as usize) < m.vertices.len()));
+            // Skirts reach from the edge down below every corner of the chunk.
+            let skirt = &indices[surface as usize..];
+            assert!(skirt.iter().any(|&i| i >= SKIRT_BASE));
+            let low = m.vertices[..SKIRT_BASE as usize]
+                .iter()
+                .map(|v| v.pos[1])
+                .fold(f32::INFINITY, f32::min);
+            assert!(m.vertices[SKIRT_BASE as usize..].iter().all(|v| v.pos[1] < low));
+        }
+        assert_eq!(lod_for(0.0), 0);
+        assert_eq!(lod_for(400.0), 1);
+        assert_eq!(lod_for(1e6), LOD_STRIDES.len() - 1);
+    }
+
+    #[test]
     fn chunk_is_well_formed() {
         let w = world();
         let m = build_chunk(&w, 1, 1); // interior: surface only
         let side = (CHUNK + 1) as usize;
-        assert_eq!(m.vertices.len(), side * side);
-        assert_eq!(m.indices.len(), (CHUNK * CHUNK * 6) as usize);
+        assert_eq!(m.vertices.len(), side * side + 4 * side, "corners and skirts");
+        assert_eq!(m.indices.len(), SURFACE_INDICES as usize);
         assert!(m.indices.iter().all(|&i| (i as usize) < m.vertices.len()));
         assert!(
             m.vertices
@@ -539,7 +693,7 @@ mod tests {
     #[test]
     fn border_chunks_get_side_walls_down_to_the_base() {
         let w = world();
-        let surface = ((CHUNK + 1) * (CHUNK + 1)) as usize;
+        let surface = (SKIRT_BASE + 4 * (CHUNK + 1)) as usize;
         let size = w.size as f32;
         let n = chunks_per_side(&w);
         for (cx, cz) in [(0, 0), (n - 1, 1), (1, n - 1), (n - 1, n - 1)] {
@@ -553,8 +707,8 @@ mod tests {
                     .iter()
                     .all(|v| [0.0, size].contains(&v.pos[0]) || [0.0, size].contains(&v.pos[2]))
             );
-            assert!(walls.iter().any(|v| v.pos[1] == BASE_Y));
-            assert!(m.min[1] <= BASE_Y, "bounding box includes the walls");
+            assert!(walls.iter().any(|v| v.pos[1] == base_y(&w)));
+            assert!(m.min[1] <= base_y(&w), "bounding box includes the walls");
             assert!(
                 m.vertices
                     .iter()
@@ -572,9 +726,7 @@ mod tests {
             for cx in 0..n {
                 let m = build_chunk(&w, cx, cz);
                 for v in m.vertices.iter().skip(surface) {
-                    assert!(
-                        v.pos[1] >= BASE_Y && v.pos[1] <= crate::world::RELIEF.max(w.sea_level)
-                    );
+                    assert!(v.pos[1] >= base_y(&w) && v.pos[1] <= w.relief().max(w.sea_level));
                 }
             }
         }
