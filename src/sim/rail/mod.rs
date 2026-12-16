@@ -18,6 +18,7 @@
 mod build;
 pub mod graph;
 mod plan;
+pub(in crate::sim) mod rival;
 pub mod signals;
 pub mod train;
 mod trains;

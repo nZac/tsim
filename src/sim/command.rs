@@ -14,11 +14,11 @@
 use super::company::{Category, CompanyId};
 use super::economy::{Money, fmt_money};
 use super::industry::Cargo;
+use super::rail::CarKind;
 use super::rail::{Dir8, SignalKind, TrackKind};
 use super::roads::Tile;
 use super::routes::{RouteId, RouteSpec};
 use super::stations::{PlatformSpec, StationId, StationKind};
-use super::rail::CarKind;
 use super::vehicles::{VehicleId, VehicleKind};
 use super::{Layer, Sim};
 use crate::world::World;

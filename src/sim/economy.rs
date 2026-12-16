@@ -519,8 +519,14 @@ mod tests {
             (Price::Running(VehicleKind::Truck), TRUCK_RUNNING),
             (Price::Vehicle(VehicleKind::Train), LOCO_PRICE),
             (Price::Running(VehicleKind::Train), LOCO_RUNNING),
-            (Price::Car(crate::sim::rail::train::CarClass::Coach), COACH_PRICE),
-            (Price::Car(crate::sim::rail::train::CarClass::Wagon), WAGON_PRICE),
+            (
+                Price::Car(crate::sim::rail::train::CarClass::Coach),
+                COACH_PRICE,
+            ),
+            (
+                Price::Car(crate::sim::rail::train::CarClass::Wagon),
+                WAGON_PRICE,
+            ),
             (Price::HouseDemolish, HOUSE_DEMOLISH),
             (Price::HouseDemolishPerResident, HOUSE_DEMOLISH_PER_RESIDENT),
             (Price::RailTrack, RAIL_PER_KM),

@@ -503,3 +503,36 @@ station), timetables.
 - Grade limits and prices need tuning with real trains (economy track).
 - Town street growth avoids track (`site_free`); the cities track should keep
   using `site_free`/`tile_use` when it rewrites growth.
+
+## Rival rail (Wave 3 `rail-rivals`)
+
+Built-in rivals (`src/sim/rival.rs`, siting and building in
+`src/sim/rail/rival.rs`) run heavy rail alongside their buses. Everything
+goes through `Command`s, so the rival pays from its own cash, needs the town
+permits, and `track_site` keeps its track off anyone else's tiles (a rival's
+network never joins the player's).
+
+- **When.** After `RAIL_FROM_DAY` (150) days, on one turn in `RAIL_EVERY` (3),
+  with even odds from the sim RNG, and only if cash covers the reserve plus a
+  train, stations and a minimum of track (all from `Prices`). Otherwise the
+  turn falls through to the road/bus link as before.
+- **Which pair.** Towns 360 to 1800 m apart scored by the smaller population
+  and distance, or an industry that makes a cargo and one that takes it. One
+  of the best three is picked at random. Every pair tried is recorded in
+  `Company::tried` (rail keys have bit 15 set, freight bit 14, so no new
+  state and no save change), so a refused plan is never retried.
+- **Terminal.** Each end is a two-platform station (see the diagram in
+  `rail/rival.rs`): a switch splits the entry line into two parallel
+  platform tracks that end in dead-end stubs. Sites are open, level ground
+  near the town or industry, facing the other end, scored by people covered
+  (towns) or nearness (industries). Platform length fits the train.
+- **Line.** `plan_track` between the two entries; the prelim line must clear
+  both terminals and leave each at an angle that joins. The terminals are
+  built first and the line is planned again against their real links, then
+  stations, then `BuyTrain` (two coaches, or three wagons of the cargo).
+- **Running it.** A busy rail station gets a second train on the route
+  (`MAX_TRAINS_PER_ROUTE`); losing trains are sold with the buses.
+- **No signals** are placed: two platforms per terminal and at most two
+  trains per route keep deadlock unlikely, not impossible (see the open item
+  in `parallel-plan.md`). A failed build after the terminals stand leaves
+  the track behind (the rival is out that money).
