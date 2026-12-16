@@ -256,9 +256,7 @@ impl Game {
         for (label, value) in &i.rows {
             canvas.text_f(x + pad, ry, label, l.text, DIM);
             let vw = font::text_width(value, l.text) as i32;
-            let color = if value.starts_with('-') {
-                NEGATIVE
-            } else if value.starts_with("NO ROAD") {
+            let color = if value.starts_with('-') || value.starts_with("NO ROAD") {
                 NEGATIVE
             } else if value.starts_with('>') {
                 ACCENT

@@ -33,7 +33,7 @@ impl Sim {
                 continue;
             }
             // Staggered so rivals don't all move on the same day.
-            if (day + i as u64 * 3) % TURN_DAYS != 0 {
+            if !(day + i as u64 * 3).is_multiple_of(TURN_DAYS) {
                 continue;
             }
             let id = i as CompanyId;

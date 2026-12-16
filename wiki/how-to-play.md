@@ -1,8 +1,8 @@
 # How to Play
 
-Version 2 ("Metal") generates a 3D world of land and sea from a seed. You choose
-its size and how much of it is water, then fly around it, rotate and tilt the
-camera, save, and come back later.
+A bus company game. A seeded 3D world of land and sea is dotted with towns;
+you build roads, stops and bus routes to carry their people, earn fares, and
+compete with rival companies.
 
 ## Start
 
@@ -10,14 +10,11 @@ camera, save, and come back later.
 cargo run --release              # windowed
 cargo run --release -- --fullscreen
 cargo run --release -- --new-world   # skip the menus
-cargo run --release -- --new-world --seed C0FFEE --size 1 --water 1
+cargo run --release -- --new-world --seed C0FFEE --size 1 --water 1 --rivals 3
 ```
 
 `--size` and `--water` take a step from 0 to 4 (see the tables below). `--seed`
-is hex.
-
-```
-```
+is hex. `--rivals` is 0 to 3.
 
 ## Menus
 
@@ -37,35 +34,103 @@ Move with Up/Down and change values with Left/Right.
 | Size     | S (64x64), M (128), L (256), XL (512), 2XL (1024) tiles       |
 | Water    | 5 steps: 10%, 30%, 50%, 70%, 90% of the world is under water  |
 | Seed     | Type hex digits (Backspace deletes), or Enter for a random one |
+| Rivals   | None to 3 rival bus companies (default 2)                     |
 
 The same seed, size and water setting always produce exactly the same world, so
 you can share a world by sharing those three values. The world's ID is separate:
 every new world gets its own ID, so saves never overwrite each other.
 
-## In a world
+## Playing
 
-| Input                       | Action                    |
-|-----------------------------|---------------------------|
-| W A S D / arrow keys        | Move the camera           |
-| Left-mouse drag             | Pan the camera            |
-| R / F                       | Tilt the camera up / down |
-| Q / E                       | Rotate the world 90°      |
-| `+` / `-` / mouse wheel     | Zoom                      |
-| F5                          | Save                      |
-| F11                         | Toggle fullscreen         |
-| Esc                         | Pause menu                |
+You run **PLAYER TRANSIT**, a bus company with $1,000,000. Towns are full of
+people who want to travel. Build stops in them, link them with roads, run
+buses between the stops, and earn a fare for every passenger you carry. Rival
+companies are doing the same.
 
-Move the mouse over the world and the tile under it is outlined, with its
-coordinates in the HUD: `TILE x, z`, whether it is land or water, and its
-elevation above (or depth below) the sea level. Tile coordinates run from 0 at
-the north-west corner to the world size minus 1. Water tiles are outlined on the
-water surface.
+Time runs on its own: at 1x one game day passes each second. The date and the
+speed buttons are top right.
 
-The HUD also shows the world's ID, seed, size and water share, and the FPS
-counter is in the top right.
+### A first route
+
+1. Pick two towns that are close together (town labels show their population).
+2. **Road tool (2)**: drag from one town's streets to the other's, or click
+   point to point; right-click ends the road. Green tiles are new road, blue
+   tiles reuse existing road, and red tiles can't be built (water, buildings, too
+   steep). The price shows by the cursor before you build.
+3. **Stop tool (3)**: click a straight piece of road near each town's centre.
+   The blue square is the catchment: everyone living in it may use the stop.
+   The cursor tip says how many people it covers.
+4. **New Bus tool (4)**: click your stops in the order the bus should visit
+   them, then press **Enter** (or click the first stop again). The route shows
+   in yellow.
+5. Watch the money float up as passengers arrive. Click the bus to see its load
+   and profit; press **N** to add another bus on the same route when stops have
+   many people waiting.
+
+### How passengers and money work
+
+- A stop gathers passengers every day from the houses in its catchment, but
+  only while one of your buses calls there. Where stops overlap (yours or a
+  rival's), they share the people by rating.
+- A stop's **rating** rises when buses call often and falls when passengers
+  wait too long. Waiting passengers give up after a while.
+- Passengers pay when they get off at a different stop: more for longer trips,
+  less if the trip took too long.
+- **Costs**: building roads and stops, buying buses, a daily running cost per
+  bus, and yearly upkeep for your roads and stops. Selling a bus refunds 60%.
+- **Towns grow** every month, much faster where many people ride your buses.
+- **Bankruptcy**: end three months in a row with negative cash and the company
+  goes bankrupt.
+
+### Rivals
+
+New worlds start with rival companies (choose none to 3 on the New World
+screen). They build their own roads, stops and buses, and may set up next to
+your stops to take your passengers. Their stops and buses are in their colours;
+the finance panel (**C**) lists every company's cash and fleet. An outside
+program, such as Claude, can also play a rival: see
+`docs/ai/agent-protocol.md`.
+
+### Getting information
+
+- **Inspect (1)**: click a town, stop or bus for details in the panel on the
+  right. Bus panels have **Follow** (the camera rides along), **Add bus [N]**
+  and **Sell [Del]**. Stop panels have **New route** and **Remove [Del]**.
+- Stop labels show how many passengers are waiting.
+- **Finances (C, or click your cash)**: income and costs this year and last,
+  profit by month, and the company standings.
+- **News (L)**: first buses into towns, new routes, towns growing past
+  milestones, money warnings and yearly results. The newest item shows bottom
+  left for a few seconds; click a news item to go there.
+
+## Keys
+
+| Input                       | Action                                    |
+|-----------------------------|-------------------------------------------|
+| 1 – 5                       | Tools: Inspect, Road, Stop, New Bus, Bulldoze |
+| Left click / drag           | Use the tool (Inspect: select / pan)      |
+| Right click                 | Cancel: end a road, back out of a tool    |
+| Right drag                  | Pan the camera                            |
+| Enter                       | Buy the bus for the route being picked    |
+| N / Delete                  | Add a bus to the selected route / sell or remove the selection |
+| Space                       | Pause / resume                            |
+| , / .                       | Slower / faster (1x, 2x, 4x, 8x)          |
+| C                           | Finances                                  |
+| L                           | News                                      |
+| W A S D / arrow keys        | Move the camera                           |
+| R / F                       | Tilt the camera up / down                 |
+| Q / E                       | Rotate the world 90°                      |
+| `+` / `-` / mouse wheel     | Zoom                                      |
+| F5                          | Save                                      |
+| F11                         | Toggle fullscreen                         |
+| Esc                         | Back out one step; then the pause menu    |
+
+The **?** button bottom left lists the shortcuts; the bug button bottom right
+shows debug details about the tile under the mouse.
 
 The pause menu offers Resume, Save, Main Menu and Quit. Saving writes
-`world-<ID>.sav`, overwriting the previous save of the same world.
+`world-<ID>.sav`, overwriting the previous save of the same world; the
+companies, roads, towns, stops and buses are all saved.
 
 ## Where saves live
 

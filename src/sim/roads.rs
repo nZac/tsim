@@ -90,10 +90,6 @@ impl Roads {
         (t.1 * self.size + t.0) as usize
     }
 
-    pub fn size(&self) -> u32 {
-        self.size
-    }
-
     pub fn has(&self, t: Tile) -> bool {
         self.bits[self.idx(t)] & PRESENT != 0
     }

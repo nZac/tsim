@@ -84,3 +84,13 @@ Yes, the engine should tick independently of rendering. The simulation lives in
 - Esc backs out one level: route in progress, then tool, then panel, then menu.
 - Information is where you look: town labels in the world, a station's waiting
   passengers on its label, the date and money always on top.
+
+## Status
+
+All ten steps are built and committed in order on the `3d` branch: time and
+clock, companies and money, roads, towns, stops and passengers, buses, town
+growth with news and bankruptcy, the agent protocol, built-in rivals, docs.
+
+Next candidates: loans, more vehicle types, depots and servicing, ratings that
+reward bus age and speed, route editing in the UI (SetRoute exists in the sim),
+an agent-driven rival launched from the menu, and a balance pass on prices.

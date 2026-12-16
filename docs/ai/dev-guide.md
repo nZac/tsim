@@ -35,7 +35,12 @@ draws the 3D scene, then alpha-blends the canvas over it.
 | `ui/icons.rs` | Lucide SVGs (`assets/icons`, ISC) rasterized with `resvg` at the needed size, cached as tintable masks. |
 | `ui/gfx.rs`   | `Canvas`: ARGB pixel buffer, rect and text drawing for the UI.     |
 | `ui/font.rs`  | Text via `fontdue`: embedded Noto Sans (`assets/fonts`, SIL OFL), glyphs cached per size. |
-| `save.rs`     | `key=value` save files (version 3; reads 1 and 2), atomic write.   |
+| `save.rs`     | `key=value` save files (version 5; the sim is one `sim=<json>` line), atomic write. |
+| `sim/`        | The game simulation, with no rendering or windowing: `mod.rs` (`Sim`, ticks, day/month/year ends, bankruptcy), `clock.rs` (speed and tick accumulator), `calendar.rs`, `economy.rs` (every price), `company.rs` (money and books), `command.rs` (every action, with `quote` and `apply`), `roads.rs`, `towns.rs` (generation), `growth.rs`, `stations.rs` (stops and passengers), `vehicles.rs` (buses, pathfinding, fares), `planner.rs` (road planning), `rival.rs` (built-in AI), `news.rs`, `rng.rs`. |
+| `agent.rs`    | The agent protocol: JSON requests (observe, map, quote, do, plan_road, wait...) handled against a `Sim` for one company. |
+| `headless.rs`, `agent_server.rs` | `--headless` (stdin/stdout, time moves on `wait`) and `--agent-port` (TCP, served between frames by `game::AgentLink`). |
+| `game/tools.rs`, `game/inspector.rs`, `game/news.rs` | Building tools and their previews; the inspector panel and its buttons; the news ticker, panel and bankruptcy banner. |
+| `render/structures.rs` | Meshes for roads (decals), houses, stop shelters, buses, and tile overlays. |
 
 ## Key ideas
 
@@ -83,6 +88,42 @@ for manual runs.
 **Saves.** Plain text, versioned. Written to a temp file and renamed so a
 crash cannot corrupt an existing save.
 
+## The simulation
+
+**Ticks, not frames.** `Sim::step(&world)` advances one tick, which is one game
+hour. `Clock::advance(dt)` turns real seconds into whole ticks at the current
+speed (24 ticks a second at 1x, so a day a second), capped so a slow frame
+can't snowball. Rendering interpolates buses between their last two tick
+positions with `Clock::alpha`. The sim never reads the wall clock or the
+frame rate, so the same commands on the same world give the same game.
+
+**Every change is a `Command`.** The player's tools, the built-in rivals and
+outside agents all go through `Sim::quote` (price or refusal, no change) and
+`Sim::apply` (checks, charges, then changes). Previews in the UI are quotes.
+A refusal carries a reason and often a tile. Add a new action by adding a
+`Command` variant with its `quote` and `apply` arms.
+
+**Deterministic.** Randomness comes from the sim's own seeded `Rng`, which is
+saved. Towns are generated from the world seed, so the same seed gives the same
+towns.
+
+**Rhythm.** Every tick buses move. Every day stops gather passengers and
+ratings drift, buses pay running costs, rivals whose turn it is act. Every
+month figures roll over, upkeep is charged, towns grow and solvency is
+checked. Every year the books roll over and results make the news.
+
+**Render invalidation.** `Sim::changed()` bumps a global version counter; the
+GPU side rebuilds road and building meshes only when it changes. Buses are
+rebuilt every frame (`Frame::dynamic`).
+
+**Events and news.** `Sim::events` are transient (fare popups; drained by the
+UI, not saved). `Sim::news` is the saved feed the ticker, panel and agents read.
+
+**Dev flags** for screenshots and debugging: `--new-world [--seed --size
+--water --flat --rivals]`, `--cmd '<json Command>'` and `--connect
+X1,Z1,X2,Z2` (applied in order, as the player), `--look X,Z,ZOOM`,
+`--follow BUS_ID`, `--press c,space,...`, `--list-towns`.
+
 ## Adding things
 
 - **A new setting**: add a `Field` to `FIELDS` and a matching struct field and
@@ -90,8 +131,12 @@ crash cannot corrupt an existing save.
   pick it up; read it where needed (`Settings::frac`).
 - **A new screen**: add a `Screen` variant in `game/mod.rs`, handle it in
   `key_down` and `draw`.
-- **A new save field**: bump `VERSION` in `save.rs` and handle the old one in
-  `decode`.
+- **A new save field**: in `Sim` and what it holds, add `#[serde(default)]` so
+  older saves still load; for the file format itself bump `VERSION` in
+  `save.rs` and handle the old one in `decode`.
+- **A new action**: a `Command` variant (`sim/command.rs`), a tool or inspector
+  button that sends it, and a line in `docs/ai/agent-protocol.md`.
+- **A new price**: a constant in `sim/economy.rs`; add it to `agent::prices`.
 - **Rendering new things**: add geometry in `render/mesh.rs`; UI goes through the
   `Canvas` primitives.
 - **A new world setting**: add it to `World::generate_with_id`, the new-world
