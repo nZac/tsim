@@ -52,11 +52,12 @@ Decision D5 slows vehicles by `TIME_SCALE` (16 000) so trips take game days.
 A game bus covers about 26 km a year; a real 1950 bus covered about 50 000.
 With real per-year running costs and real per-km fares the bus would earn a
 few dollars a year. So one passenger-km carried in the game stands for
-`TRAFFIC_FACTOR = TIME_SCALE / 6` (2 666) real ones. It is tied to
+`TRAFFIC_FACTOR = TIME_SCALE * 3 / 13` (3 692, a divisor of about 4.3) real ones. It is tied to
 `TIME_SCALE` so a vehicle's yearly takings stay the same if time compression
 is retuned: a busy bus takes in about $20k a year against $10k running, about
 what a 1950 bus earned. The divisor was tuned with the balance check below
-(4 made rivals double their money every year). The boarding fare and loading
+(4 made rivals double their money every year; 6, used right after the 6 m grid
+change, left them with $0.13-0.63M by 1958). The boarding fare and loading
 charges are not multiplied.
 
 ## Inflation
@@ -82,17 +83,21 @@ charges are not multiplied.
 rivals on four worlds for eight years and prints each one's cash, buses,
 yearly income and running costs.
 
-Results with the 1950 prices (three rivals each, $300,000 start; cash at 1
-January, buses):
+Re-tuned after the 6 m grid change. Only `TRAFFIC_FACTOR` moved (divisor 6 to
+about 4.3); no 1950 price was touched. On the 6 m grid the same trips are
+twice as many tiles but the networks are sparser per square km and rivals
+build slower, so fares per passenger-km had to rise to bring takings back.
+Divisors 5 and 4 were tried: 5 left a rival at $0.37M on the small world, 4
+pushed one to $2.5M. Cash at 1 January 1958, three rivals per world, $300,000
+start, none bankrupt:
 
-| World (seed, size) | 1951 | 1953 | 1955 | 1958 |
+| World (seed, size) | 1953 | 1955 | 1958 | Buses 1958 |
 |---|---|---|---|---|
-| c0ffee, 2 | $40–47K, 17–19 | $92–102K, 36–40 | $556–674K, 44–47 | $1.9–2.0M, 45–47 |
-| 7, 2 | $29–44K, 18–19 | $168–259K, 36–37 | $0.8–1.1M, 37 | $1.9–2.4M, 37 |
-| 42, 3 | $46–171K, 9–14 | $178–294K, 19–20 | $553–768K, 18–20 | $1.2–1.5M, 18–20 |
-| 99, 1 | $30–87K, 14–15 | $43–97K, 18–27 | $101–333K, 25–26 | $413–930K, 22–26 |
+| c0ffee, 2 | $100-221K | $328-587K | $1.0-1.5M | 26-27 |
+| 7, 2 | $96-115K | $466-631K | $1.4M | 30-35 |
+| 42, 3 | $269-307K | $700-819K | $1.5-1.9M | 26-29 |
+| 99, 1 | $135-240K | $269-394K | $0.52-0.68M | 7-9 |
 
-No rival went bankrupt. They spend the first two years building on thin
-cash, then a mature network clears about $9k–10k a year per bus (income
-about $20k a bus, running about $11k at mid-1950s prices).
-Under the old prices the same rivals had $2.5–4.2M by 1956.
+A mature network clears about $10k a bus a year (income about $22k a bus,
+running about $11k at mid-1950s prices).
+Under the old prices the same rivals had $2.5-4.2M by 1956.

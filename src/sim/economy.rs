@@ -124,7 +124,7 @@ pub const TRUCK_CAPACITY: u32 = 20;
 /// would earn nothing. Tied to `TIME_SCALE` so a vehicle's yearly takings
 /// stay put if time compression is retuned: a busy bus earns about what a
 /// 1950 bus did in a year.
-pub const TRAFFIC_FACTOR: i64 = TIME_SCALE as i64 / 6;
+pub const TRAFFIC_FACTOR: i64 = TIME_SCALE as i64 * 3 / 13;
 
 /// Passenger fare: a boarding fare in cents plus a rate per kilometre in
 /// mills (tenths of a cent): 1950 intercity coach fares were about 1.8 cents
@@ -575,17 +575,17 @@ mod tests {
         let sim = crate::sim::Sim::new(&w, 0);
         let fare = |m, d| sim.delivery_pay(Carries::Passengers, m, d);
         // 40 legacy tiles is 480 m: a 10c boarding fare plus 0.48 km at
-        // 1.1c a km times the traffic factor (2 666), $14.17.
+        // 1.1c a km times the traffic factor (3 692), $19.6.
         assert_eq!(fare(0, 0), 0);
-        assert_eq!(fare(480, 0), 14);
+        assert_eq!(fare(480, 0), 19);
         assert!(fare(480, 30) < fare(480, 5));
-        assert!(fare(480, 1000) >= 14 * FARE_MIN_PCT / 100);
-        // A tonne of food: $1.50 plus 3c a tonne-km times 2 666 ($80 a km).
-        assert_eq!(sim.delivery_pay(Carries::Cargo(Cargo::Food), 120, 0), 11);
-        assert_eq!(sim.rate_cents(Carries::Cargo(Cargo::Food)), (150, 7_998));
+        assert!(fare(480, 1000) >= 19 * FARE_MIN_PCT / 100);
+        // A tonne of food: $1.50 plus 3c a tonne-km times 3 692 ($111 a km).
+        assert_eq!(sim.delivery_pay(Carries::Cargo(Cargo::Food), 120, 0), 14);
+        assert_eq!(sim.rate_cents(Carries::Cargo(Cargo::Food)), (150, 11_076));
         // The factor follows time compression, so yearly takings don't move
         // when it is retuned.
-        assert_eq!(TRAFFIC_FACTOR, crate::world::TIME_SCALE as i64 / 6);
+        assert_eq!(TRAFFIC_FACTOR, crate::world::TIME_SCALE as i64 * 3 / 13);
         assert_eq!(
             sim.rate_cents(Carries::Passengers),
             (FARE_BASE_CENTS, FARE_MILLS_PER_KM * TRAFFIC_FACTOR / 10)
