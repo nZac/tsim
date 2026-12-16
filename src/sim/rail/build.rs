@@ -108,6 +108,9 @@ impl Sim {
         if !links_valid(links) {
             return Err(Refusal::at("TOO SHARP A TURN", t));
         }
+        if self.rail_station_at(t).is_some() {
+            return Err(Refusal::at("STATION IN THE WAY", t));
+        }
         if self.roads.has(t) {
             let road = self.roads.links(t);
             let ok = match crossing_axis(road) {
@@ -218,6 +221,11 @@ impl Sim {
         let mut refusal = None;
         let mut seen = std::collections::BTreeSet::new();
         for &t in tiles {
+            if let Some(at) = self.station_lock_near(t)
+                && self.rail.owner(t) == Some(company)
+            {
+                return Err(Refusal::at("STATION IN THE WAY", at));
+            }
             match self.rail.owner(t) {
                 Some(id) if id == company => count += seen.insert(t) as Money,
                 Some(id) => {
@@ -251,6 +259,9 @@ impl Sim {
         i: usize,
     ) -> Result<Money, Refusal> {
         let t = path[i];
+        if self.rail_station_at(t).is_some() {
+            return Err(Refusal::at("STATION IN THE WAY", t));
+        }
         let mut road = self.roads.links(t);
         for j in [i.wrapping_sub(1), i + 1] {
             if let Some(d) = path.get(j).and_then(|&n| Dir::between(t, n)) {

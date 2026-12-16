@@ -26,6 +26,8 @@ company pays goes through `Sim::price`, `Sim::delivery_pay`,
 | Rail, slope extra | | 50% of a level tile / height unit | $720 | Per tile getting its first track; cut and fill |
 | Rail removal | | $12,000 / km | $144 / tile | Lifting rail and sleepers |
 | Rail upkeep | | $2,500 / km / yr | $30 / tile / yr | Track gangs, ballast and sleeper renewal; roughly twice a road's |
+| Rail station | | $25,000 building + $400,000 / km of platform | $2,400 / platform tile | Booking hall, shelters, signage, then edge, surfacing and canopy by length |
+| Platform removal | | $40,000 / km | $240 / tile | Taking up the platform; the station also pays `Stop removal` |
 | Bus stop | $5,000 | $1,500 | | Sign, shelter and a paved bay |
 | Truck stop | $6,000 | $5,000 | | A paved loading yard with a small dock |
 | Stop removal | $1,000 | $400 | | |

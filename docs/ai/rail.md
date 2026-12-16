@@ -216,6 +216,106 @@ replaces it), `RemoveSignal { tile, heading }`; prices `Price::Signal(kind)`
 and `Price::SignalRemove` ($1,500 block, $3,000 path, $300 to remove).
 Not built yet: a signal tool and rendering.
 
+## Stations (Wave 2 `rail-stations`)
+
+Code: `src/sim/stations.rs` (platforms, building, catchment, loading API),
+`src/sim/freight.rs` (cargo reach), `src/render/models/platform.rs`,
+`src/game/tools/rail_station.rs`.
+
+A rail station is an ordinary `Station` (same `Sim::stations`, ids, ratings,
+routes and `call_at` path) with `kind: StationKind::Rail`, which gathers and
+takes **both** passengers and cargo, and `platforms: Vec<Platform>`
+(`#[serde(default)]`, so old saves load). `Station::tile` is the middle tile
+of the first platform (the anchor for distances and names).
+
+```rust
+pub struct Platform { pub start: Tile, pub dir: Dir8 /* E or S */, pub len: u32 }
+pub struct PlatformSpec { pub from: Tile, pub to: Tile }        // in the command
+pub struct PlatformStop { pub platform: usize, pub node: (Tile, Dir8), pub tiles: Vec<Tile> }
+```
+
+- **Platform rules.** A platform is a straight run of whole tiles (north-south
+  or east-west) on the company's own heavy track where every tile is plain
+  straight (`RailState::straight`: exactly two opposite links, so no switch,
+  curve, dead end, diamond or diagonal) and has no road (never a level
+  crossing). Length 2 tiles (at least 12 m) to 400 m; at most 8 platforms.
+  A station is a set of **parallel** runs on lines at most 24 m apart that
+  overlap along the line (`MAX_SPREAD_M`, `MAX_PLATFORM_M`, ...).
+- **Commands.** `BuildRailStation { runs: [{from, to}, ...], station: null }`
+  makes a station: `Price::Stop(Rail)` once plus `Price::RailPlatform` per
+  tile (per-km base `RAIL_PLATFORM_PER_KM`, $400,000, so $2,400 a 6 m tile in
+  1950; building $25,000). With `station: <id>` it adds platforms to that
+  rail station (platform price only). `RemoveStation` removes a rail station
+  too (`StopRemove` plus `Price::RailPlatformRemove` per tile), refused while
+  vehicles call there. Council permits: a build permit at each run's first
+  tile, and a `BuildStop` act (rating cost) for a new station.
+  Refusals: `PLATFORMS RUN IN STRAIGHT LINES`, `PLATFORM TOO SHORT/LONG`,
+  `PLATFORMS GO ON YOUR OWN TRACK`, `PLATFORMS NEED PLAIN STRAIGHT TRACK`,
+  `NO STATIONS ON LEVEL CROSSINGS`, `ALREADY A STATION HERE`, `PLATFORMS
+  MUST BE PARALLEL / TOO FAR APART / MUST OVERLAP ALONG THE LINE`, `TOO MANY
+  PLATFORMS`, `NOT YOUR STATION`, `NOT A RAIL STATION`.
+- **Locked tiles.** `TileUse::rail_station` says a platform stands on a tile
+  (`Sim::rail_station_at`, `Sim::platform_at`). `check_links` refuses new
+  links on a platform tile (`STATION IN THE WAY`: no branches, no turnouts),
+  `quote_remove_track` refuses lifting a platform tile or any tile linked to
+  one (`Sim::station_lock_near`), `road_over_track` refuses a road across a
+  platform. Track beside a platform that adds no link to it is free as ever.
+  Remove the station (bulldozer, or `RemoveStation`) to edit the track under it.
+  Bankruptcy removes a company's stations, releasing the tiles.
+- **Catchment.** `station_covers` and `station_reaches` (the only catchment
+  tests) take the union of a square `catchment_reach()` (36 m) around every
+  platform tile, so a long platform reaches along its whole length.
+  `Sim::station_population(&Station)`, `Sim::platforms_population(&[Platform])`,
+  `Sim::platforms_catchment(&[Platform])` (previews). `catchment_population`,
+  `accepts_cargo` and `supplies_cargo` are by tile, but look up the station
+  on that tile, so they give the whole station's answer.
+- **Gathering and loading.** The daily passenger and cargo gathering in
+  `station_day` / `hand_out_cargo` already work per station kind, so rail
+  stations gather from houses and industry as soon as a vehicle's route
+  includes them (rating, shares with other stops, patience, spoilage all as for
+  bus and truck stops). A vehicle calling at one goes through `Sim::call_at`
+  unchanged (it uses `Station::tile` for distance and `station_reaches` for
+  delivery). For a train with passenger and freight wagons, which `call_at`'s one
+  `carries()` can't express, use the entry points below.
+
+### API for trains
+
+```rust
+// Where can a train of length_m metres stop? Each platform at least that long,
+// in both directions. `node` is a TrackGraph node (front tile, heading) to
+// route to; `tiles` are the tiles it covers, front first.
+Sim::platform_stops(&self, id: StationId, length_m: f32) -> Vec<PlatformStop>
+Sim::train_fits(&self, id: StationId, length_m: f32) -> bool
+Sim::platform_at(&self, t: Tile) -> Option<(StationId, usize)>   // tile -> (station, platform index)
+Sim::rail_station_at(&self, t: Tile) -> Option<&Station>
+Platform::{tile(i), tiles(), end(), contains(t), headings(), stop_tile(heading)}
+Station::{is_rail(), tiles(), platforms}
+
+// Loading and unloading, per wagon kind (call once per carries()):
+// takes up to `room` of `what` from the owner's station; counts boardings and
+// marks it served. Returns how many. The caller records its own `Load`.
+Sim::station_load(&mut self, id, owner: CompanyId, what: Carries, room: u32) -> u32
+// `count` of `what` loaded at station `from` `days` ago arrive at `id`.
+// If the station takes it: returns the pay (`delivery_pay`) and feeds the
+// industry/depot; else 0 (keep the load). The caller books the income.
+Sim::station_unload(&mut self, id, what: Carries, from: StationId, count: u32, days: u64) -> Money
+```
+
+Platform lengths are tiles, so metres via `Sim::scale` (a 6 m tile platform of
+66 tiles takes a 396 m train). Whether a platform is occupied, and which end a
+train enters, is the trains' business (signals' reservation); the station only
+says where it may stop. Trains reverse only where the train code allows it
+(`TrackGraph` has no reverse edge); `platform_stops` offers both headings.
+Drawing: `models::platform` (a layer, slab, yellow edge and a canopy in the
+owner's colour over the middle two thirds).
+
+### Tool
+
+`RAIL STATION` (rail group, `3 3`): drag along your own straight track; the
+squares show who it serves. A run parallel to and near one of your stations
+joins it (the title says `PLATFORM FOR <name>`); the bulldozer removes a
+station by a click on any platform tile.
+
 ## How Wave 2 attaches
 
 - **Signals** sit on a link of a tile: `(Tile, Dir8)` facing a heading, i.e.
@@ -224,10 +324,8 @@ Not built yet: a signal tool and rendering.
   set of tiles reachable between signals by walking `exits`. Junction tiles
   (more than one piece) belong to one block. Removing track must remove
   signals on it (`RailState::remove` is the one place).
-- **Platforms** are runs of plain straight tiles (`RailState::straight(t)`
-  gives the axis) in one line; a station is a set of parallel runs. Stations
-  can keep their own tile set and refuse track edits under them through
-  `TileUse` (add a `rail_station` field) and a check in `check_links`.
+- **Platforms** (done, see "Stations"): runs of plain straight tiles in one
+  line; a station is a set of parallel runs; track edits under them are refused.
 - **Trains** are `VehicleKind::Train` in `Sim::vehicles`; their position is a
   `TrackNode` plus progress along the piece. Piece geometry for drawing
   trains is `piece_spine` in `models/rail.rs` (make it public); for speed

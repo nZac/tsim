@@ -120,6 +120,12 @@ pub static LAYERS: &[Layer] = &[
         build: models::rail::build,
     },
     Layer {
+        name: "platforms",
+        pass: Pass::Solid,
+        version: stops,
+        build: models::platform::build,
+    },
+    Layer {
         name: "stops",
         pass: Pass::Solid,
         version: stops,
