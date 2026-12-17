@@ -1065,3 +1065,46 @@ fn tram_track_is_laid_along_roads_and_a_tram_bought_from_the_timetable() {
     let mut canvas = Canvas::new(1280, 720);
     g.draw(&mut canvas);
 }
+
+#[test]
+fn the_industries_window_lists_industry_and_a_click_jumps_to_it() {
+    use crate::sim::industry::IndustryKind;
+    let mut g = flat_game();
+    g.set_view(1280.0, 720.0);
+    let s = play(&mut g);
+    s.sim.industries.clear();
+    s.sim.after_load();
+    s.sim.add_industry(IndustryKind::Farm, (30, 40));
+    let id = s.sim.industries[0].id;
+    tap(&mut g, Key::I);
+    assert!(matches!(
+        play(&mut g).window,
+        Some(Window::Industries { .. })
+    ));
+    let mut canvas = Canvas::new(1280, 720);
+    g.draw(&mut canvas);
+    let l = Layout::new(1280.0, 720.0, &Settings::default());
+    let sheet = play(&mut g).sheet(&l).unwrap();
+    let (x, y) = (sheet.rect.0..sheet.rect.0 + sheet.rect.2)
+        .step_by(4)
+        .flat_map(|x| {
+            (sheet.rect.1..sheet.rect.1 + sheet.rect.3)
+                .step_by(4)
+                .map(move |y| (x, y))
+        })
+        .find(|&(x, y)| sheet.click_at(x as f32, y as f32) == Some(Click::Industry(id)))
+        .expect("the farm's row");
+    g.mouse_move(x as f32, y as f32);
+    g.mouse_button(true);
+    g.mouse_button(false);
+    let s = play(&mut g);
+    assert_eq!(s.selected, Some(Selection::Industry(id)));
+    assert!(s.window.is_none());
+    assert!(
+        (s.camera.x - 33.0).abs() < 4.0,
+        "the camera went to the farm"
+    );
+    // The inspector shows the service status.
+    let rows = s.inspector().unwrap().rows;
+    assert!(rows.iter().any(|(k, v)| k == "STATUS" && v == "NOT SERVED"));
+}

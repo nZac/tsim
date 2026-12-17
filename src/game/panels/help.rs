@@ -3,7 +3,7 @@
 use super::*;
 
 /// Keyboard and mouse shortcuts listed by the help tooltip.
-pub(super) const SHORTCUTS: [(&str, &str); 19] = [
+pub(super) const SHORTCUTS: [(&str, &str); 20] = [
     ("WASD/ARROWS", "MOVE"),
     ("Q / E", "ROTATE"),
     ("R / F", "TILT"),
@@ -15,6 +15,7 @@ pub(super) const SHORTCUTS: [(&str, &str); 19] = [
     ("N / DEL", "ADD BUS / SELL"),
     ("T", "TIMETABLE (ROUTES)"),
     ("V", "ASSETS"),
+    ("I", "INDUSTRIES (SERVICE)"),
     ("L", "NEWS"),
     ("RIGHT-CLICK", "CANCEL / PAN"),
     ("SPACE", "PAUSE TIME"),

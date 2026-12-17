@@ -165,6 +165,16 @@ mines produce every day; smelters and factories make only what is delivered to
 them. Click an industry to see what it makes, how much last month, and how
 much of it was carried away.
 
+Press **I** (or the toolbar button) for the **Industries** window: one entry
+for every industry, with its town, what it makes and takes, output this month
+and last, stock waiting, and a status: **NOT SERVED** (no truck or train of
+yours carries its cargo), **PARTLY** (less than half of last month's output
+was carried, or nothing delivered yet), **SERVED**, or **NO OUTPUT** (a
+smelter or factory with no input). The line under each shows the truck stops
+of yours that reach it, how many routes and vehicles carry its cargo, and the
+tonnes moved. Unserved producers are listed first. Click an entry to select the
+industry and jump the camera to it.
+
 ### Trucking
 
 1. **Truck Stop (2 2 2)** in the road menu: click a straight road within 3
@@ -264,6 +274,7 @@ off for the new route's first stop, keeping what it carries.
 | , / .                       | Slower / faster (1x, 2x, 4x, 8x)          |
 | T                           | Timetable: make and edit routes, buy buses (Enter saves) |
 | V                           | Assets: all routes, vehicles and stops    |
+| I                           | Industries: every industry, what it makes and takes, and how you serve it (click a row to go to it) |
 | C                           | Finances                                  |
 | L                           | News                                      |
 | W A S D / arrow keys        | Move the camera                           |

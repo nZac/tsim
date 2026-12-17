@@ -310,7 +310,7 @@ impl Sim {
         clear_of_towns && spread
     }
 
-    pub(super) fn add_industry(&mut self, kind: IndustryKind, tile: Tile) -> IndustryId {
+    pub(crate) fn add_industry(&mut self, kind: IndustryKind, tile: Tile) -> IndustryId {
         let id = self.next_industry_id;
         self.next_industry_id += 1;
         let side = kind.size_at(self.scale);
