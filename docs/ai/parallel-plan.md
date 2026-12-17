@@ -36,6 +36,8 @@ depot building; cars draw as straight boxes on curves; no bridges or tunnels;
 monorail cannot pass over heavy rail and has no path planner; no signal block
 overlay.
 
+Next: sea and air travel, planned in `docs/ai/air-sea-plan.md` (not started).
+
 ## Wave 0: structure (gate; starts when current agents have merged)
 
 ### 0.1 Review (1 agent, read-only)
