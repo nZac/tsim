@@ -11,22 +11,30 @@ pub(super) struct NewWorldOpts {
     pub(super) water_step: usize,
     pub(super) seed: u64,
     pub(super) rivals: usize,
+    pub(super) difficulty: Difficulty,
 }
 
 impl NewWorldOpts {
     pub(super) fn new() -> Self {
         Self {
-            sel: 5, // Generate
+            sel: GENERATE_ROW,
             terrain: Terrain::Generated,
             size_step: DEFAULT_SIZE_STEP,
             water_step: DEFAULT_WATER_STEP,
             seed: world::random_seed(),
             rivals: DEFAULT_RIVALS,
+            difficulty: Difficulty::Normal,
         }
     }
 }
 
-pub(super) const NEW_WORLD_ROWS: usize = 7; // terrain, size, water, seed, rivals, generate, back
+/// Rows: terrain, size, water, seed, difficulty, rivals, generate, back.
+pub(super) const NEW_WORLD_ROWS: usize = 8;
+pub(super) const SEED_ROW: usize = 3;
+const DIFFICULTY_ROW: usize = 4;
+const RIVALS_ROW: usize = 5;
+const GENERATE_ROW: usize = 6;
+const BACK_ROW: usize = 7;
 
 pub(super) const MAIN_ITEMS: [&str; 5] = [
     "New World",
@@ -91,6 +99,7 @@ impl Game {
                     } else {
                         "SEED  -".to_string()
                     },
+                    format!("DIFFICULTY  {}", o.difficulty.label()),
                     match o.rivals {
                         0 => "RIVALS  NONE".to_string(),
                         n => format!("RIVALS  {n}"),
@@ -101,8 +110,8 @@ impl Game {
                 let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
                 menu(canvas, &refs, o.sel, canvas.height as i32 / 3, ui);
                 let hint = match o.sel {
-                    0..=2 | 4 => "LEFT/RIGHT CHANGE   UP/DOWN MOVE   ESC BACK",
-                    3 if generated => "TYPE HEX DIGITS   BACKSPACE DELETE   ENTER RANDOM",
+                    0..=2 | 4 | 5 => "LEFT/RIGHT CHANGE   UP/DOWN MOVE   ESC BACK",
+                    SEED_ROW if generated => "TYPE HEX DIGITS   BACKSPACE DELETE   ENTER RANDOM",
                     _ => "UP/DOWN MOVE   ENTER SELECT   ESC BACK",
                 };
                 canvas.text_centered(cx, canvas.height as i32 - line * 2, hint, ui, DIM);
@@ -259,7 +268,7 @@ pub(super) fn new_world_key(o: &mut NewWorldOpts, key: Key, out: &mut KeyOutcome
     nav(&mut o.sel, NEW_WORLD_ROWS, key);
     let generated = o.terrain == Terrain::Generated;
     match (key, o.sel) {
-        (Key::Escape, _) | (Key::Enter, 6) => out.next = Some(Screen::Main { sel: 0 }),
+        (Key::Escape, _) | (Key::Enter, BACK_ROW) => out.next = Some(Screen::Main { sel: 0 }),
         (Key::Left | Key::Right | Key::Enter, 0) => {
             o.terrain = match o.terrain {
                 Terrain::Generated => Terrain::Flat,
@@ -270,16 +279,20 @@ pub(super) fn new_world_key(o: &mut NewWorldOpts, key: Key, out: &mut KeyOutcome
         (Key::Right, 1) => o.size_step = (o.size_step + 1).min(SIZES.len() - 1),
         (Key::Left, 2) if generated => o.water_step = o.water_step.saturating_sub(1),
         (Key::Right, 2) if generated => o.water_step = (o.water_step + 1).min(WATER_PCTS.len() - 1),
-        (Key::Enter, 3) if generated => o.seed = world::random_seed(),
-        (Key::Backspace, 3) if generated => o.seed >>= 4,
-        (Key::Left, 4) => o.rivals = o.rivals.saturating_sub(1),
-        (Key::Right, 4) => o.rivals = (o.rivals + 1).min(MAX_RIVALS),
-        (Key::Enter, 5) => {
+        (Key::Enter, SEED_ROW) if generated => o.seed = world::random_seed(),
+        (Key::Backspace, SEED_ROW) if generated => o.seed >>= 4,
+        (Key::Left | Key::Right, DIFFICULTY_ROW) => {
+            o.difficulty = o.difficulty.step(if key == Key::Left { -1 } else { 1 });
+            o.rivals = o.difficulty.rules().rivals.min(MAX_RIVALS);
+        }
+        (Key::Left, RIVALS_ROW) => o.rivals = o.rivals.saturating_sub(1),
+        (Key::Right, RIVALS_ROW) => o.rivals = (o.rivals + 1).min(MAX_RIVALS),
+        (Key::Enter, GENERATE_ROW) => {
             let world = match o.terrain {
                 Terrain::Generated => World::generate(o.seed, o.size_step, o.water_step),
                 Terrain::Flat => World::flat_new(o.seed, o.size_step),
             };
-            out.next = Some(Screen::Play(Session::new(world, o.rivals)));
+            out.next = Some(Screen::Play(Session::new(world, o.rivals, o.difficulty)));
         }
         _ => {}
     }

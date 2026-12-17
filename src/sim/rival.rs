@@ -18,13 +18,12 @@ use super::towns::TownId;
 use super::vehicles::VehicleKind;
 use crate::world::World;
 
-/// Days between a rival's turns.
-const TURN_DAYS: u64 = 7;
-/// Money a rival keeps back before building anything new, in 1950 dollars.
+// How often a rival moves, its start delay, how crowded a stop must be for
+// another bus and the most buses on a route are the difficulty's
+// (`DifficultyRules`).
+/// Money a rival keeps back before building anything new, in 1950 dollars
+/// (times the difficulty's `rival_reserve_pct`).
 const RESERVE: Money = 60_000;
-/// Waiting passengers at a stop that call for another bus.
-const CROWDED: u32 = 70;
-const MAX_BUSES_PER_ROUTE: usize = 5;
 /// Towns closer than this, or further apart, are not linked (12 and 70
 /// legacy tiles, Manhattan).
 const MIN_LINK_M: u32 = 144;
@@ -43,16 +42,29 @@ const TRIED_RAIL: u16 = 0x8000;
 const TRIED_FREIGHT: u16 = 0x4000;
 
 impl Sim {
+    /// Cash a rival keeps back before building: the base reserve at today's
+    /// prices, scaled by the difficulty.
+    fn rival_reserve(&self) -> Money {
+        super::difficulty::scale(
+            self.prices.inflate(RESERVE),
+            self.difficulty.rules().rival_reserve_pct,
+        )
+    }
+
     /// Gives each built-in rival its turn when due.
     pub(super) fn rivals_day(&mut self, world: &World) {
         let day = self.day();
+        let rules = self.difficulty.rules();
+        if day < rules.rival_delay_days {
+            return;
+        }
         for i in 1..self.companies.len() {
             let c = &self.companies[i];
             if !c.ai || c.agent || c.bankrupt {
                 continue;
             }
             // Staggered so rivals don't all move on the same day.
-            if !(day + i as u64 * 3).is_multiple_of(TURN_DAYS) {
+            if !(day + i as u64 * 3).is_multiple_of(rules.rival_turn_days) {
                 continue;
             }
             let id = i as CompanyId;
@@ -73,10 +85,11 @@ impl Sim {
         for vehicle in losers {
             let _ = self.apply(world, me, &Command::SellBus { vehicle });
         }
+        let crowded_at = self.difficulty.rules().rival_crowded;
         let crowded: Vec<StationId> = self
             .stations
             .iter()
-            .filter(|s| s.owner == me && s.waiting > CROWDED && !s.is_rail())
+            .filter(|s| s.owner == me && s.waiting > crowded_at && !s.is_rail())
             .map(|s| s.id)
             .collect();
         self.rival_add_trains(world, me);
@@ -92,8 +105,8 @@ impl Sim {
             };
             let on_route = routes.iter().filter(|r| **r == route).count();
             let bus = self.price(Price::Vehicle(VehicleKind::Bus));
-            if on_route < MAX_BUSES_PER_ROUTE
-                && self.company(me).money > self.prices.inflate(RESERVE) / 2 + bus
+            if on_route < self.difficulty.rules().rival_max_buses
+                && self.company(me).money > self.rival_reserve() / 2 + bus
             {
                 let _ = self.apply(
                     world,
@@ -111,7 +124,9 @@ impl Sim {
         let busy: Vec<StationId> = self
             .stations
             .iter()
-            .filter(|s| s.owner == me && s.is_rail() && s.waiting > CROWDED)
+            .filter(|s| {
+                s.owner == me && s.is_rail() && s.waiting > self.difficulty.rules().rival_crowded
+            })
             .map(|s| s.id)
             .collect();
         for sid in busy {
@@ -129,8 +144,7 @@ impl Sim {
             };
             let on_route = trains.iter().filter(|(r, _)| *r == route).count();
             if on_route >= MAX_TRAINS_PER_ROUTE
-                || self.company(me).money
-                    < self.prices.inflate(RESERVE) / 2 + self.train_price(&cars)
+                || self.company(me).money < self.rival_reserve() / 2 + self.train_price(&cars)
             {
                 continue;
             }
@@ -150,10 +164,13 @@ impl Sim {
     /// build it. Pairs it has tried stay tried.
     fn rival_expand_rail(&mut self, world: &World, me: CompanyId) -> bool {
         let day = self.day();
-        if day < RAIL_FROM_DAY || !(day / TURN_DAYS + me as u64).is_multiple_of(RAIL_EVERY) {
+        if day < RAIL_FROM_DAY
+            || !(day / self.difficulty.rules().rival_turn_days + me as u64)
+                .is_multiple_of(RAIL_EVERY)
+        {
             return false;
         }
-        let reserve = self.prices.inflate(RESERVE);
+        let reserve = self.rival_reserve();
         let cars = Haul::Passengers.cars();
         // A cheap floor before any planning: a train, stations and some track.
         let floor = self.train_price(&cars)
@@ -226,7 +243,7 @@ impl Sim {
             return;
         }
         let money = self.company(me).money;
-        if money < self.prices.inflate(RESERVE) + self.link_cost() {
+        if money < self.rival_reserve() + self.link_cost() {
             return;
         }
         let served: Vec<TownId> = self
@@ -283,7 +300,7 @@ impl Sim {
             return false;
         };
         let money = self.company(me).money;
-        if road_cost + self.link_cost() > money - self.prices.inflate(RESERVE) / 2 {
+        if road_cost + self.link_cost() > money - self.rival_reserve() / 2 {
             return false;
         }
         // Stops first (so a failure costs little), then the road, then buses.
@@ -380,6 +397,7 @@ fn cargo_weight(_c: super::industry::Cargo) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sim::Difficulty;
     use crate::sim::TICKS_PER_DAY;
 
     #[test]
@@ -404,6 +422,83 @@ mod tests {
             sim.vehicles.iter().all(|v| v.owner != 0),
             "the player's company is left alone"
         );
+    }
+
+    /// What a player-style first line does: the best town pair, a road, two
+    /// stops and `buses` buses, then nothing more. Prints cash by quarter.
+    /// `cargo test --release first_line_report -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn first_line_report() {
+        for (seed, size) in [(0xC0FFEE, 2), (7, 2), (42, 3), (99, 1)] {
+            for (buses, diff) in [
+                (2usize, Difficulty::Normal),
+                (4, Difficulty::Easy),
+                (4, Difficulty::Normal),
+                (4, Difficulty::Hard),
+            ] {
+                let w = World::generate_with_id(1, seed, size, 1);
+                let mut sim = Sim::new_with(&w, 0, diff);
+                let mut best = None;
+                for a in &sim.towns {
+                    for b in &sim.towns {
+                        let m = sim.distance_m(a.center, b.center);
+                        if a.id < b.id && (MIN_LINK_M..=MAX_LINK_M).contains(&m) {
+                            let s = a.population.min(b.population) as f32 / (m as f32 + 240.0);
+                            if best.is_none_or(|(x, _, _)| s > x) {
+                                best = Some((s, a.id, b.id));
+                            }
+                        }
+                    }
+                }
+                let (_, a, b) = best.unwrap();
+                let start = sim.company(0).money;
+                if !sim.rival_link(&w, 0, a, b) {
+                    println!("seed {seed:x}: no link");
+                    continue;
+                }
+                let spent = start - sim.company(0).money;
+                let pops = |s: &Sim| {
+                    (
+                        s.towns[a as usize].population,
+                        s.towns[b as usize].population,
+                        s.towns.iter().map(|t| t.population).sum::<u32>(),
+                    )
+                };
+                let pop0 = pops(&sim);
+                let route: Vec<_> = sim.stations.iter().map(|s| s.id).collect();
+                for _ in 2..buses {
+                    let _ = sim.apply(
+                        &w,
+                        0,
+                        &Command::BuyBus {
+                            route: RouteSpec::Stops(route.clone()),
+                        },
+                    );
+                }
+                let spent_all = start - sim.company(0).money;
+                let mut row = Vec::new();
+                for q in 1..=12 {
+                    for _ in 0..91 * TICKS_PER_DAY {
+                        sim.step(&w);
+                    }
+                    row.push(fmt_money_short(sim.company(0).money));
+                    let _ = q;
+                }
+                let c = sim.company(0);
+                println!("pop {pop0:?} -> {:?}", pops(&sim));
+                println!(
+                    "seed {seed:x} {diff:?} {buses} buses: link ${spent} all ${spent_all}; last-year income {} running {}; cash by quarter: {}",
+                    fmt_money_short(
+                        c.ledger.last_year[crate::sim::company::Category::Income as usize]
+                    ),
+                    fmt_money_short(
+                        c.ledger.last_year[crate::sim::company::Category::Running as usize]
+                    ),
+                    row.join(" ")
+                );
+            }
+        }
     }
 
     #[test]
@@ -500,7 +595,7 @@ mod tests {
                     .filter(|k| k.0 & TRIED_RAIL != 0)
                     .count() as u64;
                 assert!(
-                    attempts <= days / TURN_DAYS / RAIL_EVERY + 1,
+                    attempts <= days / sim.difficulty.rules().rival_turn_days / RAIL_EVERY + 1,
                     "seed {seed}: {attempts}"
                 );
             }

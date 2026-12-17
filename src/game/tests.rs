@@ -104,6 +104,8 @@ fn new_world_screen_sets_options_and_seed() {
     assert!(g.scene().is_none(), "still choosing options");
     tap(&mut g, Key::Up); // rivals row (the cursor starts on Generate)
     tap(&mut g, Key::Left); // 2 -> 1
+    tap(&mut g, Key::Up); // difficulty row
+    tap(&mut g, Key::Left); // Normal -> Easy (which starts with one rival)
     tap(&mut g, Key::Up); // seed row
     for _ in 0..3 {
         tap(&mut g, Key::Backspace);
@@ -118,7 +120,7 @@ fn new_world_screen_sets_options_and_seed() {
     tap(&mut g, Key::Down);
     tap(&mut g, Key::Right);
     tap(&mut g, Key::Right); // water: 30 -> 50 -> 70
-    for _ in 0..3 {
+    for _ in 0..4 {
         tap(&mut g, Key::Down); // generate
     }
     tap(&mut g, Key::Enter);
@@ -127,6 +129,9 @@ fn new_world_screen_sets_options_and_seed() {
         2,
         "the player and one rival"
     );
+    let sim = &play(&mut g).sim;
+    assert_eq!(sim.difficulty, crate::sim::Difficulty::Easy);
+    assert_eq!(sim.company(PLAYER).money, sim.difficulty.rules().start_cash);
     let (world, _) = g.scene().expect("generated");
     assert_eq!(world.size_label(), "S");
     assert_eq!(world.size, 128, "0.8 km on the 6 m grid");
@@ -246,11 +251,11 @@ fn flat_terrain_has_no_water_and_no_relief() {
 fn new_world_screen_offers_flat_terrain() {
     let mut g = Game::new();
     tap(&mut g, Key::Enter); // New World -> options
-    for _ in 0..5 {
+    for _ in 0..6 {
         tap(&mut g, Key::Up); // terrain row
     }
     tap(&mut g, Key::Right); // Generated -> Flat
-    for _ in 0..5 {
+    for _ in 0..6 {
         tap(&mut g, Key::Down); // generate
     }
     tap(&mut g, Key::Enter);
@@ -289,7 +294,7 @@ fn time_runs_pauses_and_speeds_up() {
 /// A flat world with the mouse "over" a tile, for driving tools directly.
 fn flat_game() -> Game {
     let mut g = Game::new();
-    g.start_world(Terrain::Flat, 1, 0, 0, 0);
+    g.start_world(Terrain::Flat, 1, 0, 0, 0, crate::sim::Difficulty::Normal);
     g
 }
 

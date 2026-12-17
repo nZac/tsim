@@ -87,6 +87,58 @@ charges are not multiplied.
 - The finance panel shows the price level ("PRICES VS 1950 x1.08") and last
   year's rate.
 
+## Difficulty
+
+`Sim::difficulty` (`Easy`, `Normal`, `Hard`; saved, and old saves without it
+load as Normal) picks a row of the table in `src/sim/difficulty.rs`
+(`Difficulty::rules`). That table is the only place a setting changes
+anything; `Sim::price`, `Sim::delivery_pay`, `grow_towns`, `check_solvency`
+and the rival AI read it. Percentages scale the Normal baseline with integer
+maths (`difficulty::scale`), so Normal gives exactly the prices above. The
+rules apply to every company alike, rivals and agents included, so Easy
+makes rivals richer too; their start delay and caution offset that.
+
+| Setting | Easy | Normal | Hard |
+|---|---|---|---|
+| Starting cash (every company) | $500,000 | $300,000 | $200,000 |
+| Fares and freight pay | 115% | 100% | 90% |
+| Building, removing, buying vehicles, demolition | 80% | 100% | 115% |
+| Vehicle running costs | 85% | 100% | 110% |
+| Upkeep of roads, track and stops | 70% | 100% | 125% |
+| Served towns' growth (monthly building attempts) | 130% | 100% | 80% |
+| Month-ends in the red before bankruptcy | 6 | 4 | 3 |
+| Rivals idle for the first | 240 days | 60 days | 0 |
+| Rival turn every | 10 days | 7 days | 5 days |
+| Rival cash reserve | 150% | 100% | 60% |
+| Waiting passengers that make a rival add a bus | 90 | 60 | 45 |
+| Most buses a rival puts on a route | 4 | 6 | 8 |
+| Rivals in a new game (new-world screen default) | 1 | 2 | 3 |
+
+Choose it on the new-world screen (it also resets the rivals row to the
+difficulty's default), with `--difficulty easy|normal|hard` for
+`--new-world` and `--headless`. The finances panel title shows it; the
+agent protocol reports it in the headless hello and in `observe`.
+
+## Balance round (difficulty work)
+
+Measured with `first_line_report` (a player-style first line: best town pair,
+road, two stops, 2 or 4 buses, then nothing more) and `balance_report`.
+
+- A first line costs $57-64K (the road is half or more); each bus adds about
+  $13K a year net (about $23K takings less $10K running) and costs $16K, so a
+  bus pays back in about 14 months and a 4-bus line in about 1.8 years.
+  Prices and fares were already right, so none moved.
+- Served towns more than double in three years (500 to 1,000 people); unserved
+  ones grow about 30%. Growth was left alone.
+- Rivals never went bankrupt and hoarded: $0.5-1.5M idle by 1958 at 26-30
+  buses, with their route-building starved. Changed at Normal: add a bus at 60
+  waiting (was 70), up to 6 buses a route (was 5). By 1958 rivals run 30-40
+  buses (was 26-31) with $0.2-1.1M in hand (was $0.5-1.5M); none went bankrupt.
+- Rivals started on day 0 while a person is still reading the map; Normal now
+  gives them 60 days.
+- Three months in the red ended the game with no way back (there are no
+  loans); Normal now allows four.
+
 ## Balance check
 
 `cargo test --release balance_report -- --ignored --nocapture` runs three
@@ -111,3 +163,8 @@ start, none bankrupt:
 A mature network clears about $10k a bus a year (income about $22k a bus,
 running about $11k at mid-1950s prices).
 Under the old prices the same rivals had $2.5-4.2M by 1956.
+
+First-line check (`cargo test --release first_line_report -- --ignored
+--nocapture`): cash after each quarter for a 4-bus first line, seed c0ffee:
+Easy $428K rising to $628K after three years, Normal $205K to $343K, Hard
+$88K to $174K. All three stay solvent.

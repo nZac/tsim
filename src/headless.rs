@@ -2,11 +2,11 @@
 //! time only moves when it asks (`wait`). Good for testing agents and for
 //! letting one play a whole game quickly.
 //!
-//! `sim --headless [--seed HEX] [--size 0-4] [--water 0-4] [--flat] [--rivals N] [--as ID]`
+//! `sim --headless [--seed HEX] [--size 0-4] [--water 0-4] [--flat] [--rivals N] [--as ID] [--difficulty easy|normal|hard]`
 
 use crate::agent::{self, Outcome, Reply};
-use crate::sim::Sim;
 use crate::sim::company::CompanyId;
+use crate::sim::{Difficulty, Sim};
 use crate::world::World;
 use serde_json::json;
 use std::io::{BufRead, Write};
@@ -18,6 +18,7 @@ pub struct Options {
     pub flat: bool,
     pub rivals: usize,
     pub company: CompanyId,
+    pub difficulty: Difficulty,
 }
 
 pub fn run(o: Options) {
@@ -26,7 +27,7 @@ pub fn run(o: Options) {
     } else {
         World::generate_with_id(1, o.seed, o.size_step, o.water_step)
     };
-    let mut sim = Sim::new(&world, o.rivals.max(o.company as usize));
+    let mut sim = Sim::new_with(&world, o.rivals.max(o.company as usize), o.difficulty);
     sim.companies[o.company as usize].agent = true;
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
@@ -34,6 +35,7 @@ pub fn run(o: Options) {
         "hello": "transport sim agent protocol, headless",
         "company": o.company,
         "seed": format!("{:X}", o.seed),
+        "difficulty": o.difficulty.label(),
         "send": "{\"op\":\"help\"}",
     }));
     let _ = writeln!(out, "{}", hello.line());

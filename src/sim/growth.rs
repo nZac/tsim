@@ -84,7 +84,8 @@ impl Sim {
         // An unserved town grows a lot or so a month at best; a well-served
         // one up to a dozen.
         let tries = if served {
-            2 + (riders * 40.0).min(10.0) as u32 + (supplied * 30.0).min(4.0) as u32
+            let base = 2 + (riders * 40.0).min(10.0) as u32 + (supplied * 30.0).min(4.0) as u32;
+            (base as i64 * self.difficulty.rules().growth_pct + 50).div_euclid(100) as u32
         } else {
             rng.chance(0.6) as u32
         };
