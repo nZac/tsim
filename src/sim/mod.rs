@@ -19,6 +19,7 @@ pub mod news;
 pub mod path;
 pub mod planner;
 pub mod rail;
+pub mod report;
 mod rival;
 pub mod rng;
 pub mod roads;

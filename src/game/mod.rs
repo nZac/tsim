@@ -79,6 +79,8 @@ pub enum Key {
     T,
     /// The assets window.
     V,
+    /// The industries window.
+    I,
 }
 
 impl Key {
@@ -100,6 +102,7 @@ impl Key {
             "l" => Key::L,
             "t" => Key::T,
             "v" => Key::V,
+            "i" => Key::I,
             n if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() => {
                 Key::Tool((n.as_bytes()[0] - b'0') as usize)
             }

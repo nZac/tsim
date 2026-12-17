@@ -1,5 +1,5 @@
-//! Windows over the middle of the screen: Assets (everything the company owns)
-//! and the Timetable (make and edit routes, buy vehicles for them).
+//! Windows over the middle of the screen: Assets (everything the company owns),
+//! Industries (how each is served) and the Timetable (make and edit routes, buy vehicles for them).
 //!
 //! Each window is built as a `Sheet`, a flat list of things to draw, some of
 //! them clickable. Drawing and hit-testing both build the same sheet, so they
@@ -17,6 +17,7 @@ use crate::sim::stations::StationId;
 use crate::sim::vehicles::VehicleId;
 
 mod assets;
+mod industries;
 mod timetable;
 
 pub(super) use assets::pick_route;
@@ -26,10 +27,11 @@ pub(super) use timetable::Timetable;
 pub(super) enum WindowKind {
     Timetable,
     Assets,
+    Industries,
 }
 
 /// Every window, in toolbar order.
-pub(super) static WINDOWS: &[WindowDef] = &[timetable::WINDOW, assets::WINDOW];
+pub(super) static WINDOWS: &[WindowDef] = &[timetable::WINDOW, assets::WINDOW, industries::WINDOW];
 
 /// What a window is and does.
 pub(super) struct WindowDef {
@@ -99,6 +101,9 @@ pub(super) enum Window {
         moving: Option<VehicleId>,
     },
     Timetable(Timetable),
+    Industries {
+        scroll: usize,
+    },
 }
 
 impl Window {
@@ -106,6 +111,7 @@ impl Window {
         match self {
             Window::Assets { .. } => WindowKind::Assets,
             Window::Timetable(_) => WindowKind::Timetable,
+            Window::Industries { .. } => WindowKind::Industries,
         }
     }
 
@@ -113,6 +119,7 @@ impl Window {
         match self {
             Window::Assets { scroll, .. } => scroll,
             Window::Timetable(t) => &mut t.scroll,
+            Window::Industries { scroll } => scroll,
         }
     }
 }
@@ -127,6 +134,8 @@ pub(super) enum Click {
     /// Select a vehicle or stop and go to it.
     Vehicle(VehicleId),
     Stop(StationId),
+    /// Select an industry and go to it.
+    Industry(crate::sim::industry::IndustryId),
     AddStop(StationId),
     RemoveStop(usize),
     MoveUp(usize),
@@ -400,6 +409,17 @@ impl Session {
                 self.selected = Some(Selection::Station(id));
                 self.window = None;
                 if let Some(t) = tile {
+                    self.jump_to(t);
+                }
+            }
+            Click::Industry(id) => {
+                let centre = self.sim.industry(id).map(|i| {
+                    let c = i.center();
+                    (c[0] as u32, c[1] as u32)
+                });
+                self.selected = Some(Selection::Industry(id));
+                self.window = None;
+                if let Some(t) = centre {
                     self.jump_to(t);
                 }
             }
