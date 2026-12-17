@@ -10,6 +10,7 @@ pub mod clock;
 pub mod command;
 pub mod company;
 mod compat;
+pub mod difficulty;
 pub mod economy;
 pub mod freight;
 pub mod grid;
@@ -31,6 +32,7 @@ pub mod vehicles;
 
 pub use calendar::Date;
 use company::{Category, Company, CompanyId};
+pub use difficulty::Difficulty;
 use rng::Rng;
 use roads::{Roads, Tile};
 use serde::{Deserialize, Serialize};
@@ -113,9 +115,6 @@ pub enum Event {
     },
 }
 
-/// Month-ends in the red, in a row, before a company goes bankrupt.
-pub const BANKRUPT_AFTER_MONTHS: u8 = 3;
-
 /// One tick is one game hour.
 pub const TICKS_PER_DAY: u64 = 24;
 
@@ -167,6 +166,9 @@ pub struct Sim {
     /// What things cost (the inflation index; base values are game data).
     #[serde(default)]
     pub prices: economy::Prices,
+    /// How hard the game is; old saves have none and play as Normal.
+    #[serde(default)]
+    pub difficulty: Difficulty,
     /// Town councils' ratings of companies.
     #[serde(default)]
     pub authority: authority::Authority,
@@ -186,14 +188,24 @@ pub struct Sim {
 impl Sim {
     /// A new game: the player's company plus `rivals` AI companies.
     pub fn new(world: &World, rivals: usize) -> Self {
+        Self::new_with(world, rivals, Difficulty::default())
+    }
+
+    /// A new game at the given difficulty (it sets the starting cash).
+    pub fn new_with(world: &World, rivals: usize, difficulty: Difficulty) -> Self {
         let companies = (0..=rivals)
-            .map(|i| Company::new(i as CompanyId, i > 0))
+            .map(|i| {
+                let mut c = Company::new(i as CompanyId, i > 0);
+                c.money = difficulty.rules().start_cash;
+                c
+            })
             .collect();
         let cells = (world.size * world.size) as usize;
         let mut sim = Self {
             size: world.size,
             scale: world.scale(),
             companies,
+            difficulty,
             roads: Roads::new(world.size),
             house_grid: vec![0; cells],
             next_station_id: 1,
@@ -270,7 +282,9 @@ impl Sim {
     pub fn ensure_company(&mut self, id: CompanyId) -> &mut Company {
         while self.companies.len() <= id as usize {
             let next = self.companies.len() as CompanyId;
-            self.companies.push(Company::new(next, true));
+            let mut c = Company::new(next, true);
+            c.money = self.difficulty.rules().start_cash;
+            self.companies.push(c);
         }
         &mut self.companies[id as usize]
     }
@@ -342,7 +356,7 @@ impl Sim {
         }
     }
 
-    /// A company in the red at three month-ends running goes bankrupt: its buses
+    /// A company in the red at enough month-ends running (the difficulty says how many) goes bankrupt: its buses
     /// are sold for scrap and its stops closed. Rivals then drop out; the player
     /// can only watch.
     fn check_solvency(&mut self) {
@@ -357,7 +371,8 @@ impl Sim {
             }
             c.red_months += 1;
             let (id, name, months) = (c.id, c.name.clone(), c.red_months);
-            if months >= BANKRUPT_AFTER_MONTHS {
+            let limit = self.difficulty.rules().bankrupt_months;
+            if months >= limit {
                 self.companies[i].bankrupt = true;
                 let ids: Vec<_> = self
                     .vehicles
@@ -380,7 +395,7 @@ impl Sim {
                     None,
                 );
             } else {
-                let left = BANKRUPT_AFTER_MONTHS - months;
+                let left = limit - months;
                 let text = format!(
                     "{name} IS IN THE RED. {left} MONTH{} TO PAY OFF THE DEBT",
                     if left == 1 { "" } else { "S" }
@@ -443,11 +458,12 @@ mod tests {
     }
 
     #[test]
-    fn three_months_in_the_red_is_bankruptcy() {
+    fn months_in_the_red_make_bankruptcy() {
         let w = World::flat(1, 1, 0);
         let mut sim = Sim::new(&w, 1);
         sim.company_mut(1).money = -5;
-        for _ in 0..92 * TICKS_PER_DAY {
+        let months = sim.difficulty.rules().bankrupt_months as u64;
+        for _ in 0..(months * 31 + 1) * TICKS_PER_DAY {
             sim.step(&w);
         }
         assert!(sim.company(1).bankrupt);

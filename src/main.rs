@@ -231,6 +231,10 @@ fn main() {
             .position(|a| a == flag)
             .and_then(|i| args.get(i + 1))
     };
+    // `--difficulty easy|normal|hard` for `--new-world` and `--headless`.
+    let difficulty = value("--difficulty")
+        .and_then(|v| sim::Difficulty::parse(v))
+        .unwrap_or_default();
     if args.iter().any(|a| a == "--headless") {
         let num = |flag: &str, default: usize| {
             value(flag).and_then(|v| v.parse().ok()).unwrap_or(default)
@@ -244,6 +248,7 @@ fn main() {
             flat: args.iter().any(|a| a == "--flat"),
             rivals: num("--rivals", 1),
             company: num("--as", 1) as u8,
+            difficulty,
         });
         return;
     }
@@ -266,7 +271,8 @@ fn main() {
             seed,
             step("--size", world::DEFAULT_SIZE_STEP),
             step("--water", world::DEFAULT_WATER_STEP),
-            step("--rivals", game::DEFAULT_RIVALS),
+            step("--rivals", difficulty.rules().rivals),
+            difficulty,
         );
     }
     if args.iter().any(|a| a == "--list-towns") {

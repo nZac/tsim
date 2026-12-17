@@ -33,7 +33,8 @@ impl Game {
         let h = l.t(BODY_H);
         panel(canvas, l, l.finance_rect(s.sim.companies.len()), alpha);
         let pad = l.t(8);
-        canvas.text_f(x + pad, y + l.t(9), "FINANCES", l.text, ACCENT);
+        let title = format!("FINANCES  {}", s.sim.difficulty.label());
+        canvas.text_f(x + pad, y + l.t(9), &title, l.text, ACCENT);
         let hint = "C TO CLOSE";
         let hw = font::text_width(hint, l.text) as i32;
         canvas.text_f(x + w - pad - hw, y + l.t(9), hint, l.text, DIM);

@@ -348,7 +348,10 @@ changes with it).
   (`#[serde(skip)]`, set in `Default`) and a `Price` variant read in
   `Sim::price` (inflation is applied there); a line in `docs/ai/economy.md`;
   add it to `agent::prices`. Run `cargo test --release balance_report --
-  --ignored --nocapture` to see rivals' money over eight years.
+  --ignored --nocapture` to see rivals' money over eight years, and
+  `first_line_report` for what a player's first line earns. A number that
+  should change with difficulty goes in `sim/difficulty.rs`'s table, not at
+  the call site.
 - **A new vehicle kind**: a `VehicleKind` variant and its `VehicleSpec`;
   `call_at`, running costs, buying and selling follow from the spec.
 - **A new static model** (rail track, city buildings): write

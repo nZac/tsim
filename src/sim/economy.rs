@@ -8,6 +8,7 @@
 //! `Sim::scale` and applies the inflation index; sim code never reads a price
 //! constant directly. Sources and reasoning: `docs/ai/economy.md`.
 
+use crate::sim::difficulty::scale;
 use crate::sim::industry::Cargo;
 use crate::sim::stations::StationKind;
 use crate::sim::vehicles::{Carries, Vehicle, VehicleKind};
@@ -525,7 +526,22 @@ impl super::Sim {
             Price::HouseDemolishPerResident => t.house_demolish_per_resident,
             Price::DemolitionFine => t.demolition_fine,
         };
-        t.inflate(base)
+        scale(t.inflate(base), self.price_pct(p))
+    }
+
+    /// The difficulty's percentage for what `p` is: running cost, upkeep, or
+    /// something built or bought.
+    fn price_pct(&self, p: Price) -> i64 {
+        let r = self.difficulty.rules();
+        match p {
+            Price::Running(_) | Price::CarRunning(_) | Price::MonoPowerRunning => r.running_pct,
+            Price::RoadUpkeep
+            | Price::RailUpkeep
+            | Price::MonoUpkeep
+            | Price::TramUpkeep
+            | Price::StopUpkeep => r.upkeep_pct,
+            _ => r.build_pct,
+        }
     }
 
     /// What knocking down a house with `residents` people costs: wrecking it
@@ -574,7 +590,7 @@ impl super::Sim {
         let allowed = FARE_GRACE_DAYS + (metres / FARE_METRES_PER_DAY) as u64;
         let late = days.saturating_sub(allowed) as i64;
         let pct = (100 - late * FARE_LATE_PCT_PER_DAY).max(FARE_MIN_PCT);
-        full * pct / 100 / 100
+        scale(full * pct / 100, self.difficulty.rules().pay_pct) / 100
     }
 }
 

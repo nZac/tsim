@@ -9,12 +9,14 @@ both modes: one JSON object per line in, one JSON reply per line out. Code:
 **Headless** (no window; time moves only when the agent waits):
 
 ```
-sim --headless [--seed HEX] [--size 0-4] [--water 0-4] [--flat] [--rivals N] [--as ID]
+sim --headless [--seed HEX] [--size 0-4] [--water 0-4] [--flat] [--rivals N] [--as ID] [--difficulty easy|normal|hard]
 ```
 
 Reads requests on stdin, writes replies on stdout. The first line out is a
 hello. The agent plays company `--as` (default 1, a rival; 0 is the player's
-company, which sits idle). The default is one rival company.
+company, which sits idle). The default is one rival company. The difficulty (default normal) is in the
+hello and in `observe`'s `difficulty`; it changes costs, pay, starting cash,
+bankruptcy tolerance and the rivals (`docs/ai/economy.md`).
 
 **Live** (an agent plays a rival in the game you are watching or playing):
 

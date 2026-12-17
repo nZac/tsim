@@ -3,10 +3,10 @@
 use crate::render::camera::Camera;
 use crate::save::{self, SaveData, SaveEntry};
 use crate::settings::{self, FIELDS, Settings};
-use crate::sim::Sim;
 use crate::sim::clock::Clock;
 use crate::sim::company::PLAYER;
 use crate::sim::economy::{fmt_money, fmt_money_short};
+use crate::sim::{Difficulty, Sim};
 use crate::ui::font;
 use crate::ui::gfx::{Canvas, shade};
 use crate::ui::icons::Icon;
@@ -157,9 +157,9 @@ enum Selection {
 
 impl Session {
     /// Opens a world with the camera centred on it.
-    fn new(world: World, rivals: usize) -> Self {
+    fn new(world: World, rivals: usize, difficulty: Difficulty) -> Self {
         let mut camera = Camera::centered(world.size, world.scale());
-        let sim = Sim::new(&world, rivals);
+        let sim = Sim::new_with(&world, rivals, difficulty);
         // Start over the town nearest the middle, close enough to see its streets.
         let mid = (world.size / 2, world.size / 2);
         match sim.nearest_town(mid) {
@@ -324,12 +324,13 @@ impl Game {
         size_step: usize,
         water_step: usize,
         rivals: usize,
+        difficulty: Difficulty,
     ) {
         let world = match terrain {
             Terrain::Generated => World::generate(seed, size_step, water_step),
             Terrain::Flat => World::flat_new(seed, size_step),
         };
-        self.screen = Screen::Play(Session::new(world, rivals));
+        self.screen = Screen::Play(Session::new(world, rivals, difficulty));
     }
 
     /// Dev: carries out a sim command for the player in the open world.
@@ -429,13 +430,14 @@ impl Game {
             DEFAULT_SIZE_STEP,
             DEFAULT_WATER_STEP,
             0,
+            Difficulty::Normal,
         );
     }
 
     /// Typed text; only the seed field on the new-world screen listens (hex digits).
     pub fn text_input(&mut self, text: &str) {
         if let Screen::NewWorld(o) = &mut self.screen
-            && o.sel == 3
+            && o.sel == SEED_ROW
             && o.terrain == Terrain::Generated
         {
             for d in text.chars().filter_map(|c| c.to_digit(16)) {

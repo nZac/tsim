@@ -356,6 +356,7 @@ pub fn observe(sim: &Sim, me: CompanyId) -> Value {
         "my_vehicles": vehicles,
         "latest_news_id": sim.news.last().map_or(0, |n| n.id),
         "prices": prices(sim),
+        "difficulty": sim.difficulty.label(),
     })
 }
 
@@ -487,7 +488,7 @@ fn help() -> Value {
         },
         "rules": "Stops gather passengers from houses within the catchment square while a bus calls. \
     Buses carry them to other stops for a fare that grows with distance and drops if the trip is slow. \
-    Towns served by buses grow faster. Three month-ends in a row with negative money is bankruptcy.",
+    Towns served by buses grow faster. Several month-ends in a row with negative money is bankruptcy (difficulty sets how many: Easy 6, Normal 4, Hard 3).",
     })
 }
 
