@@ -25,13 +25,16 @@ into the `3d` branch, where the user does integration testing.
 
 ## Status (2026-12-16)
 
-Waves 0, 1 and 2 are merged into `3d`: orders, economy (rebalanced on the 6 m
-grid), rail-core, cities, scale, rail-signals, rail-stations, rail-trains and
-rail-ui. `cargo test` passes (234) and clippy is clean. Wave 3 (trams,
-monorail, rail rivals, balance pass) has not started. Open items: deadlock
-between trains is best effort (give stations two platforms); no depot
-building (trains appear at the route's first station); cars draw as straight
-boxes on curves; no bridges or tunnels; no signal block overlay.
+Waves 0 to 3 are merged into `3d`: orders, economy, rail-core, cities, scale,
+rail-signals, rail-stations, rail-trains, rail-ui, monorail, rail-rivals and
+trams. `cargo test` passes (261) and clippy is clean. Left: the balance pass
+(on hold until the user has played `3d`; rival rail trains lost money on the
+test seed and about 1 in 7 rival rail attempts succeeds). Open items: deadlock
+between trains is best effort (give stations two platforms; a second tram on
+an out-and-back line deadlocks at the terminus); rivals place no signals; no
+depot building; cars draw as straight boxes on curves; no bridges or tunnels;
+monorail cannot pass over heavy rail and has no path planner; no signal block
+overlay.
 
 ## Wave 0: structure (gate; starts when current agents have merged)
 
