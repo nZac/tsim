@@ -155,24 +155,9 @@ impl Sim {
 
     /// Buys the tram `quote_buy_tram` priced.
     pub(in crate::sim) fn apply_buy_tram(&mut self, company: CompanyId, route: &RouteSpec) {
-        let line = self.resolve_route(company, route);
-        let opens = self.vehicles_on(line).next().is_none();
-        self.spawn_train(company, line, &[CarKind::Tram]);
-        if opens {
-            let stops = self.route(line).expect("resolved").stops.clone();
-            let tile = self.station(stops[0]).map(|s| s.tile);
-            let text = format!(
-                "{} OPENS A TRAM ROUTE: {}",
-                self.company(company).name,
-                self.route_summary(&stops)
-            );
-            self.post(
-                crate::sim::news::NewsKind::Company,
-                text,
-                Some(company),
-                tile,
-            );
-        }
+        self.buy_on_route(company, route, "A TRAM", |s, line| {
+            s.spawn_train(company, line, &[CarKind::Tram]);
+        });
     }
 }
 

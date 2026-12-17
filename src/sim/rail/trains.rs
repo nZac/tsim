@@ -257,24 +257,9 @@ impl Sim {
         route: &RouteSpec,
         cars: &[CarKind],
     ) {
-        let line = self.resolve_route(company, route);
-        let opens = self.vehicles_on(line).next().is_none();
-        self.spawn_train(company, line, cars);
-        if opens {
-            let stops = self.route(line).expect("resolved").stops.clone();
-            let tile = self.station(stops[0]).map(|s| s.tile);
-            let text = format!(
-                "{} OPENS A TRAIN ROUTE: {}",
-                self.company(company).name,
-                self.route_summary(&stops)
-            );
-            self.post(
-                crate::sim::news::NewsKind::Company,
-                text,
-                Some(company),
-                tile,
-            );
-        }
+        self.buy_on_route(company, route, "A TRAIN", |s, line| {
+            s.spawn_train(company, line, cars);
+        });
     }
 
     /// A new train standing at its route's first stop, about to load.
@@ -293,14 +278,7 @@ impl Sim {
         let spec = kind.spec();
         let route = self.route(line).expect("checked").stops.clone();
         let stop = self.free_stop(route[0], train.length_m()).expect("checked");
-        let id = self.next_vehicle_id;
-        self.next_vehicle_id += 1;
-        let number = self
-            .vehicles
-            .iter()
-            .filter(|v| v.owner == owner && v.kind == kind)
-            .count()
-            + 1;
+        let (id, number) = self.next_vehicle(owner, kind);
         train.trail = stop_trail(&stop);
         let d = train.dists(self.scale);
         train.head = d[d.len() - 1];
@@ -357,19 +335,7 @@ impl Sim {
     /// One tick for train `i` (its `prev` is already set). Returns false if
     /// the track under it is gone and it is wrecked.
     pub(in crate::sim) fn train_tick(&mut self, i: usize, world: &World) -> bool {
-        match self.vehicles[i].state {
-            State::Loading(0) => {
-                if self.wants_more(i) {
-                    self.vehicles[i].state = State::Waiting;
-                } else {
-                    self.leave(i);
-                }
-            }
-            State::Loading(n) => self.vehicles[i].state = State::Loading(n - 1),
-            State::Waiting => self.wait(i),
-            State::Lost(at) if self.tick >= at => self.depart(i),
-            State::Lost(_) | State::Driving => {}
-        }
+        self.dwell_step(i);
         if matches!(self.vehicles[i].state, State::Driving | State::Lost(_)) {
             return self.train_motion(i, world);
         }
@@ -595,18 +561,7 @@ impl Sim {
             if n == 0 {
                 continue;
             }
-            match car
-                .cargo
-                .iter_mut()
-                .find(|l| l.from == sid && l.day == today)
-            {
-                Some(l) => l.count += n,
-                None => car.cargo.push(Load {
-                    from: sid,
-                    count: n,
-                    day: today,
-                }),
-            }
+            Load::stack(&mut car.cargo, sid, n, today);
         }
     }
 

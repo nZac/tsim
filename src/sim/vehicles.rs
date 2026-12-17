@@ -163,6 +163,17 @@ pub struct Load {
     pub day: u64,
 }
 
+impl Load {
+    /// `count` more who got on at `from` today: joins that day's load there,
+    /// or starts one.
+    pub fn stack(loads: &mut Vec<Load>, from: StationId, count: u32, day: u64) {
+        match loads.iter_mut().find(|l| l.from == from && l.day == day) {
+            Some(l) => l.count += count,
+            None => loads.push(Load { from, count, day }),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Vehicle {
     pub id: VehicleId,
@@ -358,14 +369,7 @@ impl Sim {
     ) -> VehicleId {
         let spec = kind.spec();
         let route = self.route(line).expect("checked").stops.clone();
-        let id = self.next_vehicle_id;
-        self.next_vehicle_id += 1;
-        let number = self
-            .vehicles
-            .iter()
-            .filter(|v| v.owner == owner && v.kind == kind)
-            .count()
-            + 1;
+        let (id, number) = self.next_vehicle(owner, kind);
         let tile = self.station(route[0]).expect("checked").tile;
         let p = [tile.0 as f32 + 0.5, tile.1 as f32 + 0.5];
         self.vehicles.push(Vehicle {
@@ -427,6 +431,47 @@ impl Sim {
         Ok(self.price(Price::Vehicle(kind)))
     }
 
+    /// Buys a vehicle on `route` with `spawn`; the first on a route makes
+    /// the news ("<company> OPENS <what> ROUTE").
+    pub(super) fn buy_on_route(
+        &mut self,
+        company: CompanyId,
+        route: &RouteSpec,
+        what: &str,
+        spawn: impl FnOnce(&mut Self, super::routes::RouteId),
+    ) {
+        let line = self.resolve_route(company, route);
+        let opens = self.vehicles_on(line).next().is_none();
+        spawn(self, line);
+        if opens {
+            let stops = self.route(line).expect("resolved").stops.clone();
+            let tile = self.station(stops[0]).map(|s| s.tile);
+            let text = format!(
+                "{} OPENS {what} ROUTE: {}",
+                self.company(company).name,
+                self.route_summary(&stops)
+            );
+            self.post(super::news::NewsKind::Company, text, Some(company), tile);
+        }
+    }
+
+    /// The id and per-company number for a new vehicle of `kind`.
+    pub(super) fn next_vehicle(
+        &mut self,
+        owner: CompanyId,
+        kind: VehicleKind,
+    ) -> (VehicleId, usize) {
+        let id = self.next_vehicle_id;
+        self.next_vehicle_id += 1;
+        let number = self
+            .vehicles
+            .iter()
+            .filter(|v| v.owner == owner && v.kind == kind)
+            .count()
+            + 1;
+        (id, number)
+    }
+
     /// Buys the vehicle `quote_buy` priced; the first on a route makes the news.
     pub(super) fn apply_buy(
         &mut self,
@@ -435,23 +480,13 @@ impl Sim {
         route: &RouteSpec,
         freight: Option<Cargo>,
     ) {
-        let line = self.resolve_route(company, route);
-        let opens = self.vehicles_on(line).next().is_none();
-        self.spawn_vehicle(company, line, kind, freight);
-        if opens {
-            let stops = self.route(line).expect("resolved").stops.clone();
-            let tile = self.station(stops[0]).map(|s| s.tile);
-            let what = match freight {
-                Some(c) => format!("A {}", c.name()),
-                None => format!("A {}", kind.spec().name),
-            };
-            let text = format!(
-                "{} OPENS {what} ROUTE: {}",
-                self.company(company).name,
-                self.route_summary(&stops)
-            );
-            self.post(super::news::NewsKind::Company, text, Some(company), tile);
-        }
+        let what = match freight {
+            Some(c) => format!("A {}", c.name()),
+            None => format!("A {}", kind.spec().name),
+        };
+        self.buy_on_route(company, route, &what, |s, line| {
+            s.spawn_vehicle(company, line, kind, freight);
+        });
     }
 
     /// `Command::SellBus`: part of the price back (a negative cost).
@@ -527,23 +562,33 @@ impl Sim {
                 }
                 continue;
             }
-            match self.vehicles[i].state {
-                State::Loading(0) => {
-                    if self.wants_more(i) {
-                        self.vehicles[i].state = State::Waiting;
-                    } else {
-                        self.leave(i);
-                    }
-                }
-                State::Loading(n) => self.vehicles[i].state = State::Loading(n - 1),
-                State::Waiting => self.wait(i),
-                State::Lost(at) if self.tick >= at => self.depart(i),
-                State::Lost(_) => {}
-                State::Driving => self.drive(i),
+            if self.vehicles[i].state == State::Driving {
+                self.drive(i);
+            } else {
+                self.dwell_step(i);
             }
         }
         if !wrecked.is_empty() {
             self.wreck_trains(&wrecked);
+        }
+    }
+
+    /// One tick of what a vehicle does when it is not moving: count down its
+    /// dwell, wait to fill, or set off again when it was lost and the retry
+    /// is due. Shared by road vehicles and trains.
+    pub(super) fn dwell_step(&mut self, i: usize) {
+        match self.vehicles[i].state {
+            State::Loading(0) => {
+                if self.wants_more(i) {
+                    self.vehicles[i].state = State::Waiting;
+                } else {
+                    self.leave(i);
+                }
+            }
+            State::Loading(n) => self.vehicles[i].state = State::Loading(n - 1),
+            State::Waiting => self.wait(i),
+            State::Lost(at) if self.tick >= at => self.depart(i),
+            State::Lost(_) | State::Driving => {}
         }
     }
 
@@ -776,33 +821,9 @@ impl Sim {
             let v = &self.vehicles[i];
             (v.owner, v.capacity.saturating_sub(v.passengers()))
         };
-        let Some(st) = self.station_mut(sid) else {
-            return 0;
-        };
-        if st.owner != owner {
-            return 0;
-        }
-        let Some(loaded) = st.take(what, room) else {
-            return 0;
-        };
-        st.boarded_month += loaded;
-        st.last_pickup = Some(today);
-        let town = st.town;
-        if what == Carries::Passengers
-            && let Some(t) = town
-        {
-            self.towns[t as usize].boarded_month += loaded;
-        }
+        let loaded = self.station_load(sid, owner, what, room);
         if loaded > 0 {
-            let v = &mut self.vehicles[i];
-            match v.cargo.iter_mut().find(|l| l.from == sid && l.day == today) {
-                Some(l) => l.count += loaded,
-                None => v.cargo.push(Load {
-                    from: sid,
-                    count: loaded,
-                    day: today,
-                }),
-            }
+            Load::stack(&mut self.vehicles[i].cargo, sid, loaded, today);
         }
         loaded
     }

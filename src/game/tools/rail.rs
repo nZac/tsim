@@ -20,7 +20,7 @@ const fn def(tool: Tool, kind: TrackKind) -> ToolDef {
             icon: Icon::Track,
             hint: "ELEVATED BEAM, OVER ROADS. DRAG, OR CLICK POINT TO POINT. RIGHT-CLICK ENDS",
             preview: |s, h| preview(s, h, TrackKind::Monorail),
-            press: Some(press),
+            press: Some(chain_press),
             release: |s, a, b| release(s, a, b, TrackKind::Monorail),
             enter: None,
             ghost: Some(|s, h| ghost(s, h, TrackKind::Monorail)),
@@ -32,7 +32,7 @@ const fn def(tool: Tool, kind: TrackKind) -> ToolDef {
             icon: Icon::Track,
             hint: "DRAG, OR CLICK POINT TO POINT. RIGHT-CLICK ENDS",
             preview: |s, h| preview(s, h, TrackKind::Heavy),
-            press: Some(press),
+            press: Some(chain_press),
             release: |s, a, b| release(s, a, b, TrackKind::Heavy),
             enter: None,
             ghost: Some(|s, h| ghost(s, h, TrackKind::Heavy)),
@@ -130,25 +130,6 @@ fn ghost(s: &Session, _hover: Tile, kind: TrackKind) -> MeshBuf {
     }
 }
 
-fn press(s: &mut Session, t: Tile) {
-    s.tools.began_chain = s.tools.anchor.is_none();
-    if s.tools.began_chain {
-        s.tools.anchor = Some(t);
-    }
-}
-
 fn release(s: &mut Session, _pressed: Tile, t: Tile, kind: TrackKind) -> Option<String> {
-    let a = s.tools.anchor?;
-    if t == a {
-        // Clicking the end of the track again finishes it.
-        if !s.tools.began_chain {
-            s.tools.anchor = None;
-        }
-        return None;
-    }
-    let r = s.act_player(build(path(s, t, kind), kind), s.hover);
-    if r.is_ok() {
-        s.tools.anchor = Some(t);
-    }
-    report(r)
+    chain_release(s, t, |s, t| build(path(s, t, kind), kind))
 }

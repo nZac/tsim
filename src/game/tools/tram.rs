@@ -14,7 +14,7 @@ pub(super) const TOOL: ToolDef = ToolDef {
     icon: Icon::Track,
     hint: "CLICK ONE ROAD TILE THEN ANOTHER. RIGHT-CLICK ENDS",
     preview,
-    press: Some(press),
+    press: Some(chain_press),
     release,
     enter: None,
     ghost: Some(ghost),
@@ -94,24 +94,6 @@ fn ghost(s: &Session, _hover: Tile) -> MeshBuf {
     }
 }
 
-fn press(s: &mut Session, t: Tile) {
-    s.tools.began_chain = s.tools.anchor.is_none();
-    if s.tools.began_chain {
-        s.tools.anchor = Some(t);
-    }
-}
-
 fn release(s: &mut Session, _pressed: Tile, t: Tile) -> Option<String> {
-    let a = s.tools.anchor?;
-    if t == a {
-        if !s.tools.began_chain {
-            s.tools.anchor = None;
-        }
-        return None;
-    }
-    let r = s.act_player(build(path(s, t)), s.hover);
-    if r.is_ok() {
-        s.tools.anchor = Some(t);
-    }
-    report(r)
+    chain_release(s, t, |s, t| build(path(s, t)))
 }

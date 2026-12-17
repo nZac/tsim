@@ -356,6 +356,38 @@ fn catchment_preview(
     (tiles, detail, ok)
 }
 
+/// The left button went down while laying a chain of segments (road, track):
+/// the first press anchors the chain, later ones continue it.
+fn chain_press(s: &mut Session, t: Tile) {
+    s.tools.began_chain = s.tools.anchor.is_none();
+    if s.tools.began_chain {
+        s.tools.anchor = Some(t);
+    }
+}
+
+/// The button came up on `t`: build the segment from the anchor with `build`
+/// and carry on from `t`, or, on a click on the anchor itself, finish the
+/// chain (unless that click began it).
+fn chain_release(
+    s: &mut Session,
+    t: Tile,
+    build: impl FnOnce(&Session, Tile) -> SimCommand,
+) -> Option<String> {
+    let a = s.tools.anchor?;
+    if t == a {
+        if !s.tools.began_chain {
+            s.tools.anchor = None;
+        }
+        return None;
+    }
+    let cmd = build(s, t);
+    let r = s.act_player(cmd, s.hover);
+    if r.is_ok() {
+        s.tools.anchor = Some(t);
+    }
+    report(r)
+}
+
 /// An action's result as a message for the status line: why not, if refused.
 fn report(r: Result<Money, Refusal>) -> Option<String> {
     r.err().map(|r| r.to_string())
