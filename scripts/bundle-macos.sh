@@ -28,7 +28,19 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-# Ad-hoc sign so the bundle launches on Apple Silicon.
-codesign --force --deep --sign - "$APP" 2>/dev/null || true
+# Sign: Developer ID if MACOS_SIGN_IDENTITY is set (then notarize if Apple credentials are set),
+# otherwise ad-hoc (launches on Apple Silicon, but Gatekeeper still warns after download).
+if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
+  codesign --force --deep --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$APP"
+else
+  codesign --force --deep --sign - "$APP"
+fi
+if [ -n "${MACOS_SIGN_IDENTITY:-}" ] && [ -n "${APPLE_ID:-}" ]; then
+  ditto -c -k --keepParent "$APP" dist/notarize.zip
+  xcrun notarytool submit dist/notarize.zip --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+    --password "$APPLE_APP_PASSWORD" --wait
+  xcrun stapler staple "$APP"
+  rm dist/notarize.zip
+fi
 (cd dist && ditto -c -k --keepParent "Transportation Sim.app" "sim-macos-$VERSION.zip")
 echo "dist/sim-macos-$VERSION.zip"

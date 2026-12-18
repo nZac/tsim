@@ -17,8 +17,29 @@ jobs:
       - run: cargo test
       - run: cargo clippy -- -D warnings
 
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/bundle-linux.sh
+      - id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: sim-linux
+          path: dist/*.tar.gz
+      - name: Summary
+        run: |
+          {
+            echo "### Linux build"
+            echo "[Download sim-linux](${{ steps.upload.outputs.artifact-url }})"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   macos:
     runs-on: macos-latest
+    env:
+      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -26,8 +47,43 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - run: cargo test
+      # Optional: set these repo secrets to sign + notarize (needs a paid Apple Developer account).
+      #   MACOS_CERT_P12 (base64 Developer ID Application .p12), MACOS_CERT_PASSWORD,
+      #   MACOS_SIGN_IDENTITY, APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD
+      - name: Import signing certificate
+        if: env.MACOS_CERT_P12 != ''
+        env:
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p ci "$RUNNER_TEMP/ci.keychain"
+          security set-keychain-settings -lut 3600 "$RUNNER_TEMP/ci.keychain"
+          security unlock-keychain -p ci "$RUNNER_TEMP/ci.keychain"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$RUNNER_TEMP/ci.keychain"
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$RUNNER_TEMP/ci.keychain"
+          security list-keychains -d user -s "$RUNNER_TEMP/ci.keychain" login.keychain
       - run: scripts/bundle-macos.sh aarch64-apple-darwin
-      - uses: actions/upload-artifact@v4
+        env:
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+      - id: upload
+        uses: actions/upload-artifact@v4
         with:
           name: sim-macos
           path: dist/*.zip
+      - name: Summary
+        run: |
+          {
+            echo "### macOS build"
+            echo "[Download sim-macos](${{ steps.upload.outputs.artifact-url }})"
+            echo
+            echo "Builds without an Apple Developer ID are not notarized. If macOS says the app \"might contain malware\", run:"
+            echo
+            echo '```'
+            echo 'xattr -dr com.apple.quarantine "/path/to/Transportation Sim.app"'
+            echo '```'
+            echo
+            echo "or right-click the app, choose Open, then Open again."
+          } >> "$GITHUB_STEP_SUMMARY"
