@@ -1368,6 +1368,8 @@ mod tests {
             path: Vec::new(),
             cargo: Vec::new(),
             capacity: 1000,
+            model: 0,
+            breakdown: 0,
             freight: None,
             profit_this_year: 0,
             profit_last_year: 0,

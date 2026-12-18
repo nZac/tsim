@@ -110,6 +110,9 @@ pub struct Company {
     /// What the public thinks of it, 0 to 100; low opinion loses riders.
     #[serde(default = "start_opinion")]
     pub opinion: u8,
+    /// The make it buys next, per `VehicleKind` (0 is the standard).
+    #[serde(default)]
+    pub models: [u8; 4],
 }
 
 fn start_opinion() -> u8 {
@@ -139,7 +142,13 @@ impl Company {
             agent: false,
             tried: Vec::new(),
             opinion: start_opinion(),
+            models: [0; 4],
         }
+    }
+
+    /// The make of `kind` it buys next.
+    pub fn model(&self, kind: super::vehicles::VehicleKind) -> u8 {
+        self.models[kind as usize]
     }
 
     /// Adds `amount` (negative to spend) and books it.

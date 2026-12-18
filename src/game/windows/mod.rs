@@ -142,6 +142,8 @@ pub(super) enum Click {
     MoveDown(usize),
     Save,
     BuyBus,
+    /// Cycle which make of this kind the next purchase is.
+    NextModel(crate::sim::vehicles::VehicleKind),
     BuyTruck(Cargo),
     /// A tram for a route of stops on tram track.
     BuyTram,
@@ -478,6 +480,9 @@ pub(super) fn vehicle_status(sim: &crate::sim::Sim, v: &crate::sim::vehicles::Ve
     let stop = sim
         .station(v.target())
         .map_or("?".to_string(), |s| s.name.clone());
+    if v.breakdown > 0 {
+        return "BROKEN DOWN".to_string();
+    }
     if let Some(view) = sim.train_view(v) {
         return match view.status {
             TrainStatus::AtStop => format!("AT {stop}"),

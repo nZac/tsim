@@ -71,6 +71,18 @@ speed buttons are top right.
    and profit; press **N** to add another bus on the same route when stops have
    many people waiting.
 
+### Vehicle models
+
+Buses, trucks, trains (the locomotive) and trams come in several makes, each a
+trade-off against the standard one: a minibus or light truck is cheap and
+small, an articulated bus or heavy hauler carries far more but is slower and
+costs more to buy and run, an express model is fast but pricey, and a heavy
+duty or workhorse model is slow and dear but almost never breaks down. In the
+Timetable, the button above the buy buttons (for example **BUS: STANDARD**)
+cycles the make your next purchase will be; its price shows on the buy button.
+A vehicle that breaks down stands still for a while, and trains hold their
+track while they do. Reliability is shown in the vehicle's inspector.
+
 ### How passengers and money work
 
 - A stop gathers passengers every day from the houses in its catchment, but

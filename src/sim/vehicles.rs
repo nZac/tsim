@@ -65,6 +65,11 @@ impl VehicleSpec {
     pub fn tiles_per_tick(&self, scale: Scale) -> f32 {
         scale.tiles(self.speed_kmh * 1000.0 / TIME_SCALE)
     }
+
+    /// `tiles_per_tick` for a model running at `pct` of this speed.
+    pub fn tiles_per_tick_at(&self, scale: Scale, pct: i64) -> f32 {
+        self.tiles_per_tick(scale) * pct as f32 / 100.0
+    }
 }
 
 const BUS: VehicleSpec = VehicleSpec {
@@ -116,7 +121,87 @@ const TRAM: VehicleSpec = VehicleSpec {
     stop: StationKind::Bus,
 };
 
+/// One make of a kind of vehicle: percentages of the kind's base `VehicleSpec`,
+/// and how often it breaks down. Model 0 of every kind is the standard one
+/// (all 100). Trains and trams ignore `capacity_pct` (their cars set it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VehicleModel {
+    pub name: &'static str,
+    pub price_pct: i64,
+    pub running_pct: i64,
+    pub capacity_pct: i64,
+    pub speed_pct: i64,
+    /// 0 to 100: a model at 100 never breaks down.
+    pub reliability: u32,
+}
+
+const fn model(
+    name: &'static str,
+    price_pct: i64,
+    running_pct: i64,
+    capacity_pct: i64,
+    speed_pct: i64,
+    reliability: u32,
+) -> VehicleModel {
+    VehicleModel {
+        name,
+        price_pct,
+        running_pct,
+        capacity_pct,
+        speed_pct,
+        reliability,
+    }
+}
+
+const BUS_MODELS: [VehicleModel; 5] = [
+    model("STANDARD", 100, 100, 100, 100, 85),
+    model("MINIBUS", 65, 75, 60, 105, 75),
+    model("ARTICULATED", 150, 135, 170, 85, 75),
+    model("EXPRESS COACH", 140, 125, 85, 135, 85),
+    model("HEAVY DUTY", 125, 95, 100, 85, 97),
+];
+const TRUCK_MODELS: [VehicleModel; 5] = [
+    model("STANDARD", 100, 100, 100, 100, 85),
+    model("LIGHT TRUCK", 65, 75, 60, 105, 75),
+    model("HEAVY HAULER", 155, 135, 175, 80, 75),
+    model("FAST FREIGHTER", 140, 125, 85, 135, 85),
+    model("WORKHORSE", 125, 95, 100, 85, 97),
+];
+const TRAIN_MODELS: [VehicleModel; 4] = [
+    model("STANDARD", 100, 100, 100, 100, 85),
+    model("SWITCHER", 60, 80, 100, 70, 80),
+    model("EXPRESS DIESEL", 160, 130, 100, 130, 80),
+    model("WORKHORSE", 130, 95, 100, 90, 97),
+];
+const TRAM_MODELS: [VehicleModel; 4] = [
+    model("STANDARD", 100, 100, 100, 100, 85),
+    model("BUDGET CAR", 65, 80, 100, 85, 75),
+    model("EXPRESS CAR", 150, 130, 100, 130, 80),
+    model("SERVICE CAR", 125, 95, 100, 90, 97),
+];
+
+/// Chance per driving tick of a breakdown, per point of unreliability.
+const BREAKDOWN_PER_POINT: f32 = 0.0001;
+/// A breakdown lasts this many ticks, at random.
+const BREAKDOWN_TICKS: std::ops::Range<u32> = 8..24;
+
 impl VehicleKind {
+    /// The makes of this kind a company can buy.
+    pub fn models(self) -> &'static [VehicleModel] {
+        match self {
+            VehicleKind::Bus => &BUS_MODELS,
+            VehicleKind::Truck => &TRUCK_MODELS,
+            VehicleKind::Train => &TRAIN_MODELS,
+            VehicleKind::Tram => &TRAM_MODELS,
+        }
+    }
+
+    /// Model `i` (the standard one if out of range).
+    pub fn model(self, i: u8) -> &'static VehicleModel {
+        let all = self.models();
+        &all[(i as usize).min(all.len() - 1)]
+    }
+
     pub const ALL: [VehicleKind; 4] = [
         VehicleKind::Bus,
         VehicleKind::Truck,
@@ -204,6 +289,12 @@ pub struct Vehicle {
     pub path: Vec<Tile>,
     pub cargo: Vec<Load>,
     pub capacity: u32,
+    /// Which make it is (`VehicleKind::model`). Older saves have the standard.
+    #[serde(default)]
+    pub model: u8,
+    /// Ticks left of a breakdown, standing still.
+    #[serde(default)]
+    pub breakdown: u32,
     /// The cargo it carries, if any (buses carry passengers). The saved form
     /// of `carries()`.
     #[serde(default)]
@@ -221,6 +312,11 @@ impl Vehicle {
     /// What sort of vehicle it is.
     pub fn kind(&self) -> VehicleKind {
         self.kind
+    }
+
+    /// Its make.
+    pub fn make(&self) -> &'static VehicleModel {
+        self.kind.model(self.model)
     }
 
     /// Passengers, or the one cargo it is set to carry.
@@ -368,6 +464,8 @@ impl Sim {
         freight: Option<Cargo>,
     ) -> VehicleId {
         let spec = kind.spec();
+        let model = self.company(owner).model(kind);
+        let make = kind.model(model);
         let route = self.route(line).expect("checked").stops.clone();
         let (id, number) = self.next_vehicle(owner, kind);
         let tile = self.station(route[0]).expect("checked").tile;
@@ -388,7 +486,9 @@ impl Sim {
             waypoints: Vec::new(),
             path: Vec::new(),
             cargo: Vec::new(),
-            capacity: spec.capacity,
+            capacity: (spec.capacity as i64 * make.capacity_pct / 100).max(1) as u32,
+            model,
+            breakdown: 0,
             freight,
             profit_this_year: 0,
             profit_last_year: 0,
@@ -428,7 +528,56 @@ impl Sim {
                 c.name()
             )));
         }
-        Ok(self.price(Price::Vehicle(kind)))
+        Ok(self.model_price(kind, self.company(company).model(kind)))
+    }
+
+    /// What a new vehicle of `kind` and make `model` costs today.
+    pub fn model_price(&self, kind: VehicleKind, model: u8) -> Money {
+        self.price(Price::Vehicle(kind)) * kind.model(model).price_pct / 100
+    }
+
+    /// Its yearly running cost today.
+    pub fn model_running(&self, kind: VehicleKind, model: u8) -> Money {
+        self.price(Price::Running(kind)) * kind.model(model).running_pct / 100
+    }
+
+    /// `Command::ChooseModel`: free; the company's next purchases of `kind`
+    /// are this make.
+    pub(super) fn quote_choose_model(
+        &self,
+        kind: VehicleKind,
+        model: u8,
+    ) -> Result<Money, Refusal> {
+        if model as usize >= kind.models().len() {
+            return Err(Refusal::new("NO SUCH MODEL"));
+        }
+        Ok(0)
+    }
+
+    pub(super) fn apply_choose_model(&mut self, company: CompanyId, kind: VehicleKind, model: u8) {
+        self.company_mut(company).models[kind as usize] = model;
+    }
+
+    /// Rolls a breakdown for a moving vehicle (or counts one down); true
+    /// while it stands broken.
+    pub(super) fn broken_down(&mut self, i: usize, moving: bool) -> bool {
+        let v = &mut self.vehicles[i];
+        if v.breakdown > 0 {
+            v.breakdown -= 1;
+            return true;
+        }
+        if !moving {
+            return false;
+        }
+        let p = (100 - v.make().reliability) as f32 * BREAKDOWN_PER_POINT;
+        if p > 0.0 && self.rng.chance(p) {
+            let n = self
+                .rng
+                .range(BREAKDOWN_TICKS.start as f32, BREAKDOWN_TICKS.end as f32);
+            self.vehicles[i].breakdown = n as u32;
+            return true;
+        }
+        false
     }
 
     /// Buys a vehicle on `route` with `spawn`; the first on a route makes
@@ -562,7 +711,11 @@ impl Sim {
                 }
                 continue;
             }
-            if self.vehicles[i].state == State::Driving {
+            let moving = self.vehicles[i].state == State::Driving;
+            if self.broken_down(i, moving) {
+                continue;
+            }
+            if moving {
                 self.drive(i);
             } else {
                 self.dwell_step(i);
@@ -699,7 +852,11 @@ impl Sim {
     }
 
     fn drive(&mut self, i: usize) {
-        let mut budget = self.vehicles[i].kind().spec().tiles_per_tick(self.scale);
+        let v = &self.vehicles[i];
+        let mut budget = v
+            .kind()
+            .spec()
+            .tiles_per_tick_at(self.scale, v.make().speed_pct);
         loop {
             let v = &self.vehicles[i];
             let Some(&wp) = v.waypoints.first() else {
@@ -904,6 +1061,91 @@ mod tests {
         }
         let (a, b) = (s.stations[0].id, s.stations[1].id);
         (w, s, a, b)
+    }
+
+    fn buy_bus(s: &mut Sim, w: &World, a: StationId, b: StationId) -> Result<Money, Refusal> {
+        s.apply(
+            w,
+            PLAYER,
+            &Command::BuyBus {
+                route: RouteSpec::Stops(vec![a, b]),
+            },
+        )
+    }
+
+    #[test]
+    fn models_trade_price_capacity_and_speed() {
+        let (w, mut s, a, b) = line();
+        let kind = VehicleKind::Bus;
+        assert!(
+            s.apply(&w, PLAYER, &Command::ChooseModel { kind, model: 99 })
+                .is_err()
+        );
+        let base = s.price(Price::Vehicle(kind));
+        s.apply(&w, PLAYER, &Command::ChooseModel { kind, model: 2 })
+            .unwrap();
+        let cost = buy_bus(&mut s, &w, a, b).unwrap();
+        let m = kind.model(2);
+        assert_eq!(cost, base * m.price_pct / 100);
+        let v = &s.vehicles[0];
+        assert_eq!(v.model, 2);
+        assert_eq!(
+            v.capacity as i64,
+            kind.spec().capacity as i64 * m.capacity_pct / 100
+        );
+        assert!(v.capacity > kind.spec().capacity);
+        assert!(s.running_cost(v) > s.price(Price::Running(kind)));
+        // Selling returns a share of the model's price, not the base's.
+        assert!(s.resale(v) > base * BUS_RESALE_PCT / 100);
+    }
+
+    #[test]
+    fn unreliable_models_break_down_more() {
+        let breakdowns = |model: u8| {
+            let (w, mut s, a, b) = line();
+            s.apply(
+                &w,
+                PLAYER,
+                &Command::ChooseModel {
+                    kind: VehicleKind::Bus,
+                    model,
+                },
+            )
+            .unwrap();
+            buy_bus(&mut s, &w, a, b).unwrap();
+            let mut count = 0;
+            let mut was = false;
+            for _ in 0..20_000 {
+                s.vehicles[0].state = State::Driving;
+                s.vehicles[0].waypoints = vec![[30.0, 10.5]];
+                s.vehicles[0].path = vec![(30, 10)];
+                s.vehicles[0].pos = [12.0, 10.5];
+                s.vehicles_tick(&w);
+                let now = s.vehicles[0].breakdown > 0;
+                count += (now && !was) as u32;
+                was = now;
+            }
+            count
+        };
+        // The minibus (75) against the heavy duty bus (97).
+        assert!(breakdowns(1) > breakdowns(4) * 3);
+        assert!(breakdowns(1) > 0);
+    }
+
+    #[test]
+    fn a_broken_down_vehicle_stands_still() {
+        let (w, mut s, a, b) = line();
+        buy_bus(&mut s, &w, a, b).unwrap();
+        s.vehicles[0].state = State::Driving;
+        s.vehicles[0].waypoints = vec![[30.0, 10.5]];
+        s.vehicles[0].path = vec![(30, 10)];
+        s.vehicles[0].pos = [12.0, 10.5];
+        s.vehicles[0].breakdown = 5;
+        for _ in 0..5 {
+            s.vehicles_tick(&w);
+            assert_eq!(s.vehicles[0].pos, [12.0, 10.5]);
+        }
+        assert_eq!(s.vehicles[0].breakdown, 0);
     }
 
     #[test]

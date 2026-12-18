@@ -23,7 +23,7 @@ use crate::sim::economy::*;
 use crate::sim::grid::Tile;
 use crate::sim::industry::Cargo;
 use crate::sim::path::Graph;
-use crate::sim::vehicles::{Carries, Load};
+use crate::sim::vehicles::{Carries, Load, VehicleKind};
 use crate::world::{Scale, TIME_SCALE};
 use serde::{Deserialize, Serialize};
 
@@ -243,6 +243,9 @@ pub struct Train {
     /// It wanted more track and couldn't get it (shown as waiting).
     #[serde(default)]
     pub blocked: bool,
+    /// The make of its locomotive (or tram): `VehicleKind::model`.
+    #[serde(default)]
+    pub model: u8,
     /// Blocks held through block signals it crossed, while it is in them.
     #[serde(default)]
     pub blocks: Vec<Vec<Tile>>,
@@ -307,10 +310,16 @@ impl Train {
 
     /// Top speed in m/s: the slowest part.
     pub fn top_speed(&self) -> f32 {
+        let kind = if self.track() == TrackKind::Tram {
+            VehicleKind::Tram
+        } else {
+            VehicleKind::Train
+        };
+        let pct = kind.model(self.model).speed_pct as f32 / 100.0;
         let loco = match self.track() {
             TrackKind::Monorail => MONO_SPEED_KMH,
-            TrackKind::Tram => TRAM_SPEED_KMH,
-            _ => LOCO_SPEED_KMH,
+            TrackKind::Tram => TRAM_SPEED_KMH * pct,
+            _ => LOCO_SPEED_KMH * pct,
         };
         self.cars
             .iter()

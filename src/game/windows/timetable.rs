@@ -161,11 +161,14 @@ impl Session {
                 ),
                 cell_r(
                     price_x,
-                    fmt_money(sim.price(if mono {
-                        Price::MonoPower
+                    fmt_money(if mono {
+                        sim.price(Price::MonoPower)
                     } else {
-                        Price::Vehicle(VehicleKind::Train)
-                    })),
+                        sim.model_price(
+                            VehicleKind::Train,
+                            sim.company(PLAYER).model(VehicleKind::Train),
+                        )
+                    }),
                     DIM,
                 ),
             ],
@@ -283,13 +286,20 @@ impl Session {
             cars.len(),
             t.length_m(),
             t.length_m() + sim.scale.metres(1.0),
-            t.top_speed() * 3.6
+            {
+                let mut t = Train::new(cars);
+                t.model = sim.company(PLAYER).model(VehicleKind::Train);
+                t.top_speed() * 3.6
+            }
         );
-        let running = sim.price(if mono {
-            Price::MonoPowerRunning
+        let running = if mono {
+            sim.price(Price::MonoPowerRunning)
         } else {
-            Price::Running(VehicleKind::Train)
-        }) + cars
+            sim.model_running(
+                VehicleKind::Train,
+                sim.company(PLAYER).model(VehicleKind::Train),
+            )
+        } + cars
             .iter()
             .map(|c| sim.price(Price::CarRunning(c.class())))
             .sum::<i64>();
@@ -320,7 +330,13 @@ impl Session {
             }
             Err(r) => (r.to_string(), NEGATIVE, false),
         };
-        sheet.text(rx, status_y, fit(&status, rw, l.text), l.text, color);
+        let kinds = if mono {
+            vec![]
+        } else {
+            vec![VehicleKind::Train]
+        };
+        let used = self.model_buttons(sheet, l, (rx, rw, status_y), &kinds);
+        sheet.text(rx, status_y, fit(&status, rw - used, l.text), l.text, color);
         let gap = l.t(4);
         let b2 = (rw - gap) / 2;
         sheet.button(
@@ -335,6 +351,38 @@ impl Session {
             Click::CloseTrain,
             Tone::Normal,
         );
+    }
+
+    /// Buttons along the right of the status line that cycle the make of
+    /// each of `kinds` bought next. Returns the width they take (0 if none).
+    fn model_buttons(
+        &self,
+        sheet: &mut Sheet,
+        l: &Layout,
+        (rx, rw, y): (i32, i32, i32),
+        kinds: &[VehicleKind],
+    ) -> i32 {
+        if kinds.is_empty() {
+            return 0;
+        }
+        let gap = l.t(4);
+        let each = l.t(112);
+        let total = each * kinds.len() as i32 + gap * (kinds.len() as i32 - 1);
+        for (k, &kind) in kinds.iter().enumerate() {
+            let make = kind.model(self.sim.company(PLAYER).model(kind));
+            sheet.button(
+                (
+                    rx + rw - total + k as i32 * (each + gap),
+                    y - l.t(1),
+                    each,
+                    l.t(13),
+                ),
+                format!("{}: {}", kind.spec().name, make.name),
+                Click::NextModel(kind),
+                Tone::Normal,
+            );
+        }
+        total + gap
     }
 
     fn timetable_sheet(&self, l: &Layout, t: &Timetable) -> Sheet {
@@ -493,7 +541,18 @@ impl Session {
                 Err(r) => (r.to_string(), NEGATIVE, false),
             }
         };
-        sheet.text(rx, status_y, fit(&status, rw, l.text), l.text, color);
+        let mut kinds = Vec::new();
+        if route.is_some() {
+            let k = route_vehicle(sim, &t.draft);
+            if k != VehicleKind::Train || !sim.tram_route(&t.draft).is_ok() {
+                kinds.push(k);
+            }
+            if k.spec().stop.gathers_passengers() && sim.tram_route(&t.draft).is_ok() {
+                kinds.push(VehicleKind::Tram);
+            }
+        }
+        let used = self.model_buttons(&mut sheet, l, (rx, rw, status_y), &kinds);
+        sheet.text(rx, status_y, fit(&status, rw - used, l.text), l.text, color);
         let gap = l.t(4);
         let b3 = (rw - gap * 2) / 3;
         let save_tone = if can_save { Tone::Active } else { Tone::Off };
@@ -506,7 +565,10 @@ impl Session {
         let can_buy = route.is_some() && !dirty;
         let mid = (rx + b3 + gap, bar_y, b3, l.t(16));
         let kind = route_vehicle(sim, &t.draft);
-        let (what, price) = (kind.spec().name, sim.price(Price::Vehicle(kind)));
+        let (what, price) = (
+            kind.spec().name,
+            sim.model_price(kind, sim.company(PLAYER).model(kind)),
+        );
         if kind == VehicleKind::Train {
             sheet.button(
                 mid,
@@ -520,7 +582,10 @@ impl Session {
             let tone = if can_buy { Tone::Normal } else { Tone::Off };
             if tram {
                 let half = (mid.2 - gap) / 2;
-                let tram_price = sim.price(Price::Vehicle(VehicleKind::Tram));
+                let tram_price = sim.train_price_of(
+                    &[CarKind::Tram],
+                    sim.company(PLAYER).model(VehicleKind::Tram),
+                );
                 sheet.button(
                     (mid.0, mid.1, half, mid.3),
                     format!("BUY {what} {}", fmt_money(price)),
@@ -685,6 +750,23 @@ fn click(s: &mut Session, c: Click) -> Option<String> {
                 }
             }
             return Some("ROUTE SAVED".into());
+        }
+        Click::NextModel(kind) => {
+            let next = (s.sim.company(PLAYER).model(kind) as usize + 1) % kind.models().len();
+            let m = kind.model(next as u8);
+            return match s.act_player(
+                SimCommand::ChooseModel {
+                    kind,
+                    model: next as u8,
+                },
+                None,
+            ) {
+                Ok(_) => Some(format!(
+                    "{}: PRICE {}% RUNNING {}% SIZE {}% SPEED {}% RELIABILITY {}",
+                    m.name, m.price_pct, m.running_pct, m.capacity_pct, m.speed_pct, m.reliability
+                )),
+                Err(r) => Some(r.to_string()),
+            };
         }
         Click::BuyBus | Click::BuyTruck(_) | Click::BuyTram => {
             let id = tt?.route?;

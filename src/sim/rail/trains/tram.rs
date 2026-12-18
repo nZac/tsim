@@ -150,7 +150,10 @@ impl Sim {
             let name = self.station(stops[0]).map_or("?", |s| s.name.as_str());
             return Err(Refusal::new(format!("NO FREE TRACK AT {name}")));
         }
-        Ok(self.price(Price::Vehicle(VehicleKind::Tram)))
+        Ok(self.train_price_of(
+            &[CarKind::Tram],
+            self.company(company).model(VehicleKind::Tram),
+        ))
     }
 
     /// Buys the tram `quote_buy_tram` priced.

@@ -20,6 +20,10 @@ pub(super) fn rows(s: &Session, id: VehicleId) -> Option<Inspector> {
     let mut rows = vec![
         ("OWNER".into(), sim.company(v.owner).name.clone()),
         ("STATUS".into(), vehicle_status(sim, v)),
+        (
+            "MODEL".into(),
+            format!("{} (RELIABILITY {})", v.make().name, v.make().reliability),
+        ),
     ];
     match &view {
         // A train: speed, size and each car's load.

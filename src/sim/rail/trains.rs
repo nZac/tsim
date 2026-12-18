@@ -66,7 +66,12 @@ pub struct TrainView {
 impl Sim {
     /// What a locomotive with these cars costs today.
     pub fn train_price(&self, cars: &[CarKind]) -> Money {
-        self.power_price(cars, false)
+        self.train_price_of(cars, 0)
+    }
+
+    /// `train_price` with a locomotive (or tram) of make `model`.
+    pub fn train_price_of(&self, cars: &[CarKind], model: u8) -> Money {
+        self.power_price(cars, false, model)
             + cars
                 .iter()
                 .map(|c| self.price(Price::Car(c.class())))
@@ -75,9 +80,17 @@ impl Sim {
 
     /// The locomotive (a monorail's driving car) of a train with these cars,
     /// new, or its yearly running cost.
-    fn power_price(&self, cars: &[CarKind], running: bool) -> Money {
+    fn power_price(&self, cars: &[CarKind], running: bool, model: u8) -> Money {
         let track = cars.first().map(|c| c.track());
-        self.price(match (track, running) {
+        let kind = match track {
+            Some(TrackKind::Tram) => VehicleKind::Tram,
+            _ => VehicleKind::Train,
+        };
+        let make = match track {
+            Some(TrackKind::Monorail) => None,
+            _ => Some(kind.model(model)),
+        };
+        let base = self.price(match (track, running) {
             (Some(TrackKind::Monorail), false) => Price::MonoPower,
             (Some(TrackKind::Monorail), true) => Price::MonoPowerRunning,
             // A tram is its one car; its price is the vehicle's.
@@ -85,7 +98,12 @@ impl Sim {
             (Some(TrackKind::Tram), true) => Price::Running(VehicleKind::Tram),
             (_, false) => Price::Vehicle(VehicleKind::Train),
             (_, true) => Price::Running(VehicleKind::Train),
-        })
+        });
+        match make {
+            Some(m) if running => base * m.running_pct / 100,
+            Some(m) => base * m.price_pct / 100,
+            None => base,
+        }
     }
 
     /// What a vehicle is worth new today (a train: locomotive and cars).
@@ -94,13 +112,13 @@ impl Sim {
         match &v.train {
             Some(t) => {
                 let kinds: Vec<CarKind> = t.cars.iter().map(|c| c.kind).collect();
-                self.power_price(&kinds, false)
+                self.power_price(&kinds, false, t.model)
                     + t.cars
                         .iter()
                         .map(|c| self.price(Price::Car(c.kind.class())))
                         .sum::<Money>()
             }
-            None => base,
+            None => base * v.make().price_pct / 100,
         }
     }
 
@@ -110,13 +128,13 @@ impl Sim {
         match &v.train {
             Some(t) => {
                 let kinds: Vec<CarKind> = t.cars.iter().map(|c| c.kind).collect();
-                self.power_price(&kinds, true)
+                self.power_price(&kinds, true, t.model)
                     + t.cars
                         .iter()
                         .map(|c| self.price(Price::CarRunning(c.kind.class())))
                         .sum::<Money>()
             }
-            None => base,
+            None => base * v.make().running_pct / 100,
         }
     }
 
@@ -247,7 +265,7 @@ impl Sim {
             let name = self.station(stops[0]).map_or("?", |s| s.name.as_str());
             return Err(Refusal::new(format!("NO FREE PLATFORM AT {name}")));
         }
-        Ok(self.train_price(cars))
+        Ok(self.train_price_of(cars, self.company(company).model(VehicleKind::Train)))
     }
 
     /// Buys the train `quote_buy_train` priced.
@@ -276,6 +294,9 @@ impl Sim {
             VehicleKind::Train
         };
         let spec = kind.spec();
+        if train.track() != TrackKind::Monorail {
+            train.model = self.company(owner).model(kind);
+        }
         let route = self.route(line).expect("checked").stops.clone();
         let stop = self.free_stop(route[0], train.length_m()).expect("checked");
         let (id, number) = self.next_vehicle(owner, kind);
@@ -314,6 +335,8 @@ impl Sim {
             path: Vec::new(),
             cargo: Vec::new(),
             capacity,
+            model: train.model,
+            breakdown: 0,
             freight: None,
             profit_this_year: 0,
             profit_last_year: 0,
@@ -335,6 +358,13 @@ impl Sim {
     /// One tick for train `i` (its `prev` is already set). Returns false if
     /// the track under it is gone and it is wrecked.
     pub(in crate::sim) fn train_tick(&mut self, i: usize, world: &World) -> bool {
+        let moving = self.vehicles[i].state == State::Driving;
+        if self.broken_down(i, moving) {
+            if let Some(t) = self.vehicles[i].train.as_mut() {
+                t.speed = 0.0;
+            }
+            return true;
+        }
         self.dwell_step(i);
         if matches!(self.vehicles[i].state, State::Driving | State::Lost(_)) {
             return self.train_motion(i, world);

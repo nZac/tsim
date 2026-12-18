@@ -58,6 +58,9 @@ pub enum Command {
     /// A new tram on a route of road stops that stand on connected tram track:
     /// one car, standing at the route's first stop.
     BuyTram { route: RouteSpec },
+    /// Picks which make of `kind` the company's next purchases are (see
+    /// `VehicleKind::models`). Free.
+    ChooseModel { kind: VehicleKind, model: u8 },
     /// Sells a bus, truck or train for part of its price; what it carries is lost.
     SellBus { vehicle: VehicleId },
     /// Moves a bus to another route (an id, or a list of stops).
@@ -127,6 +130,7 @@ impl Command {
             | Command::BuyTruck { .. }
             | Command::BuyTrain { .. }
             | Command::BuyTram { .. }
+            | Command::ChooseModel { .. }
             | Command::SellBus { .. }
             | Command::SetRoute { .. }
             | Command::CreateRoute { .. }
@@ -158,6 +162,7 @@ impl Command {
             | Command::BuyTruck { .. }
             | Command::BuyTrain { .. }
             | Command::BuyTram { .. }
+            | Command::ChooseModel { .. }
             | Command::SellBus { .. }
             | Command::SetRoute { .. }
             | Command::CreateRoute { .. }
@@ -234,6 +239,7 @@ impl Sim {
             }
             Command::BuyTrain { route, cars } => self.quote_buy_train(company, route, cars),
             Command::BuyTram { route } => self.quote_buy_tram(company, route),
+            Command::ChooseModel { kind, model } => self.quote_choose_model(*kind, *model),
             Command::SellBus { vehicle } => self.quote_sell(company, *vehicle),
             Command::SetRoute { vehicle, route } => self.quote_set_route(company, *vehicle, route),
             Command::CreateRoute { stops } => self.quote_create_route(company, stops),
@@ -289,6 +295,7 @@ impl Sim {
             }
             Command::BuyTrain { route, cars } => self.apply_buy_train(company, route, cars),
             Command::BuyTram { route } => self.apply_buy_tram(company, route),
+            Command::ChooseModel { kind, model } => self.apply_choose_model(company, *kind, *model),
             Command::SellBus { vehicle } => self.apply_sell(*vehicle),
             Command::SetRoute { vehicle, route } => self.apply_set_route(company, *vehicle, route),
             Command::CreateRoute { stops } => self.apply_create_route(company, stops),

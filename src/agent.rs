@@ -272,6 +272,8 @@ pub fn observe(sim: &Sim, me: CompanyId) -> Value {
                 "name": v.name,
                 "route": v.line,
                 "stops": v.route,
+                "model": v.make().name,
+                "broken_down": v.breakdown > 0,
                 "heading_to": v.target(),
                 "state": state,
                 "tile": sim.vehicle_tile(v),
@@ -378,6 +380,28 @@ fn prices(sim: &Sim) -> Value {
         "bus_running_year": sim.price(Price::Running(bus)),
         "bus_capacity": bus.spec().capacity,
         "bus_tiles_per_day": bus.spec().tiles_per_tick(sim.scale) * TICKS_PER_DAY as f32,
+        "models": VehicleKind::ALL
+            .iter()
+            .map(|&k| {
+                let list: Vec<Value> = k
+                    .models()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, m)| {
+                        json!({
+                            "model": i,
+                            "name": m.name,
+                            "price": sim.model_price(k, i as u8),
+                            "running_year": sim.model_running(k, i as u8),
+                            "capacity_pct": m.capacity_pct,
+                            "speed_pct": m.speed_pct,
+                            "reliability": m.reliability,
+                        })
+                    })
+                    .collect();
+                (format!("{k:?}").to_lowercase(), list)
+            })
+            .collect::<std::collections::BTreeMap<_, _>>(),
         "truck_stop": sim.price(Price::Stop(StationKind::Truck)),
         "truck": sim.price(Price::Vehicle(truck)),
         "truck_running_year": sim.price(Price::Running(truck)),
