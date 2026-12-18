@@ -25,15 +25,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: scripts/bundle-linux.sh
       - id: upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: sim-linux
           path: dist/*.tar.gz
+          archive: false
       - name: Summary
         run: |
           {
             echo "### Linux build"
-            echo "[Download sim-linux](${{ steps.upload.outputs.artifact-url }})"
+            echo "[Download Linux build](${{ steps.upload.outputs.artifact-url }})"
           } >> "$GITHUB_STEP_SUMMARY"
 
   macos:
@@ -69,15 +69,15 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
       - id: upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: sim-macos
           path: dist/*.zip
+          archive: false
       - name: Summary
         run: |
           {
             echo "### macOS build"
-            echo "[Download sim-macos](${{ steps.upload.outputs.artifact-url }})"
+            echo "[Download macOS build](${{ steps.upload.outputs.artifact-url }})"
             echo
             echo "Builds without an Apple Developer ID are not notarized. If macOS says the app \"might contain malware\", run:"
             echo
