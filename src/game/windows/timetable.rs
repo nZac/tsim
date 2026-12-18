@@ -728,7 +728,7 @@ fn click(s: &mut Session, c: Click) -> Option<String> {
         }
         Click::AddCar(kind) => {
             let cars = tt?.consist.as_mut()?;
-            if cars.len() < MAX_CARS && kind.track() == cars[0].track() {
+            if cars.len() < MAX_CARS && cars.first().is_none_or(|c| kind.track() == c.track()) {
                 cars.push(kind);
             }
         }

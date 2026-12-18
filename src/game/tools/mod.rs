@@ -435,7 +435,10 @@ impl Session {
         cmd: SimCommand,
         at: Option<Tile>,
     ) -> Result<Money, Refusal> {
+        let what = format!("tick {}: {cmd:?}", self.sim.tick);
+        crate::debug::snapshot(&what, || self.snapshot_text());
         let r = self.sim.apply(&self.world, PLAYER, &cmd);
+        crate::debug::note(format!("{what} -> {r:?}"));
         if let (Ok(cost), Some(t)) = (&r, at)
             && *cost != 0
         {

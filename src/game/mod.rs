@@ -587,12 +587,23 @@ impl Game {
     }
 }
 
+impl Session {
+    /// The world as save-file text, for crash reports.
+    pub(super) fn snapshot_text(&self) -> String {
+        save::encode(&self.session_data())
+    }
+
+    fn session_data(&self) -> SaveData {
+        SaveData {
+            world: self.world.clone(),
+            camera: saved_camera::to_save(&self.camera),
+            sim: self.sim.clone(),
+        }
+    }
+}
+
 fn save_session(s: &Session) -> String {
-    let data = SaveData {
-        world: s.world.clone(),
-        camera: saved_camera::to_save(&s.camera),
-        sim: s.sim.clone(),
-    };
+    let data = s.session_data();
     match save::save(&data) {
         Ok(_) => format!("Saved world {}", s.world.id_string()),
         Err(e) => format!("Save failed: {e}"),

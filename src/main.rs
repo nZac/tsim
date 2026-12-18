@@ -1,5 +1,6 @@
 mod agent;
 mod agent_server;
+mod debug;
 mod game;
 mod headless;
 mod render;
@@ -224,6 +225,8 @@ impl ApplicationHandler for App {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // `--debug` (or SIM_DEBUG=1): crash reports also carry a save from just before the last command.
+    debug::install(&args);
     let start_fullscreen = args.iter().any(|a| a == "--fullscreen");
     // Dev shortcuts: `--new-world [--seed HEX] [--size 0-4] [--water 0-4] [--flat]` skips the menus.
     let value = |flag: &str| {
