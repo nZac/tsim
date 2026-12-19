@@ -10,6 +10,9 @@ mod upload;
 mod watchdog;
 
 #[allow(unused_imports)]
+pub use watchdog::{publish_counts, publish_gpu_buffer_bytes};
+
+#[allow(unused_imports)]
 pub use report::save_in;
 #[allow(unused_imports)]
 pub use report::{CrashKind, EnvInfo, MemoryStats, Pending};
@@ -79,6 +82,7 @@ pub fn set_gpu(name: impl Into<String>, backend: impl Into<String>) {
 /// Builds a report from the current globals. `try_lock`: the crash may have
 /// happened while one of these was held.
 fn build(
+    out: String,
     kind: CrashKind,
     message: &str,
     backtrace: &str,
@@ -98,6 +102,7 @@ fn build(
         .and_then(|s| s.as_ref())
         .map(|(w, t)| (w.as_str(), t.as_str()));
     report::build(
+        out,
         kind,
         message,
         backtrace,
@@ -112,8 +117,16 @@ fn build(
 
 /// Writes a report into `dir` and tells the player where it went. The hook and
 /// `fatal` both end here; tests call it with a temp dir.
-fn record(dir: &Path, kind: CrashKind, message: &str, backtrace: &str, args: &str) -> String {
-    let report = build(kind, message, backtrace, args, None);
+fn record(
+    dir: &Path,
+    kind: CrashKind,
+    message: &str,
+    backtrace: &str,
+    args: &str,
+    memory: Option<&MemoryStats>,
+    buf: String,
+) -> String {
+    let report = build(buf, kind, message, backtrace, args, memory);
     match report::write_in(dir, &report) {
         Ok(path) => eprintln!(
             "\nsim crashed. Send this file: {}{}",
@@ -133,6 +146,9 @@ fn record(dir: &Path, kind: CrashKind, message: &str, backtrace: &str, args: &st
 pub fn install(args: &[String]) {
     set_enabled(args.iter().any(|a| a == "--debug") || std::env::var_os("SIM_DEBUG").is_some());
     env(); // capture OS and build now, not inside a panic
+    if watchdog::should_start(args) {
+        watchdog::spawn(args.join(" "));
+    }
     let args = args.join(" ");
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -143,6 +159,8 @@ pub fn install(args: &[String]) {
             &info.to_string(),
             &Backtrace::force_capture().to_string(),
             &args,
+            None,
+            String::new(),
         );
     }));
     if enabled() {
@@ -161,6 +179,8 @@ pub fn fatal(stage: &str, err: impl std::fmt::Display) -> ! {
         &format!("{stage}: {err}"),
         &Backtrace::force_capture().to_string(),
         &args,
+        None,
+        String::new(),
     );
     std::process::exit(1)
 }
@@ -186,7 +206,14 @@ mod tests {
         set_enabled(true);
         note("sell bus 7");
         snapshot("SellBus 7", || "SAVE TEXT".into());
-        let r = build(CrashKind::Panic, "boom", "frames", "--debug", None);
+        let r = build(
+            String::new(),
+            CrashKind::Panic,
+            "boom",
+            "frames",
+            "--debug",
+            None,
+        );
         assert!(r.contains("boom") && r.contains("sell bus 7"));
         assert_eq!(save_in(&r), Some("SAVE TEXT\n"));
     }
@@ -194,7 +221,15 @@ mod tests {
     #[test]
     fn the_hook_writer_puts_env_in_the_report() {
         let dir = temp("hook");
-        let r = record(&dir, CrashKind::Panic, "boom", "frames", "--x");
+        let r = record(
+            &dir,
+            CrashKind::Panic,
+            "boom",
+            "frames",
+            "--x",
+            None,
+            String::new(),
+        );
         assert!(r.contains("=== PANIC ===") && r.contains("=== ENV ==="));
         let p = report::pending_in(&dir).expect("report on disk");
         assert_eq!(p.kind, CrashKind::Panic);
@@ -216,6 +251,7 @@ mod tests {
             ..Default::default()
         };
         let r = report::build(
+            String::new(),
             CrashKind::OutOfMemory,
             "over",
             "bt",

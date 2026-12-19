@@ -4,8 +4,8 @@
 //! header, `=== ENV ===`, `=== <KIND> ===`, `=== BACKTRACE ===`, `=== LAST ACTIONS ===`,
 //! `=== MEMORY ===` (only when known), then `=== SAVE ... ===` last.
 
-use std::fmt::Write;
 use crate::sim::Counts;
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 pub const SAVE_MARK: &str = "=== SAVE (before the last command) ===";
@@ -107,6 +107,7 @@ pub struct MemoryStats {
 #[allow(clippy::too_many_arguments)]
 /// Builds the report text. `save` is the debug-mode snapshot as (what, text).
 pub fn build(
+    mut out: String,
     kind: CrashKind,
     message: &str,
     backtrace: &str,
@@ -117,7 +118,7 @@ pub fn build(
     log: &[String],
     save: Option<(&str, &str)>,
 ) -> String {
-    let mut out = String::with_capacity(4096);
+    out.clear();
     let _ = writeln!(out, "sim {} crash report", env!("CARGO_PKG_VERSION"));
     let _ = writeln!(
         out,
