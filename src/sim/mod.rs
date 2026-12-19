@@ -115,6 +115,20 @@ pub enum Event {
     },
 }
 
+/// How many of each kind of thing the game holds, for crash reports and
+/// performance notes. Read-only: computed from state, never saved.
+#[allow(dead_code)] // crash reports and perf notes (ENG-31 consumers)
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Counts {
+    pub vehicles: u32,
+    pub stations: u32,
+    pub houses: u32,
+    /// Road tiles (town and company roads).
+    pub roads: u32,
+    /// News items kept in the feed.
+    pub news: u32,
+}
+
 /// One tick is one game hour.
 pub const TICKS_PER_DAY: u64 = 24;
 
@@ -186,6 +200,19 @@ pub struct Sim {
 }
 
 impl Sim {
+    /// How many vehicles, stations, houses, road tiles and news items there are.
+    #[allow(dead_code)] // crash reports and perf notes (ENG-31 consumers)
+    pub fn counts(&self) -> Counts {
+        let n = |len: usize| u32::try_from(len).unwrap_or(u32::MAX);
+        Counts {
+            vehicles: n(self.vehicles.len()),
+            stations: n(self.stations.len()),
+            houses: n(self.houses.len()),
+            roads: n(self.roads.tiles().count()),
+            news: n(self.news.len()),
+        }
+    }
+
     /// A new game: the player's company plus `rivals` AI companies.
     pub fn new(world: &World, rivals: usize) -> Self {
         Self::new_with(world, rivals, Difficulty::default())
@@ -436,6 +463,30 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_match_the_collections() {
+        let w = World::flat(1, 1, 0);
+        let mut sim = Sim::new(&w, 1);
+        let rng_before = format!("{:?}", sim.rng);
+        let c = sim.counts();
+        assert_eq!(c.vehicles as usize, sim.vehicles.len());
+        assert_eq!(c.stations as usize, sim.stations.len());
+        assert_eq!(c.houses as usize, sim.houses.len());
+        assert_eq!(c.news as usize, sim.news.len());
+        assert_eq!(c.roads as usize, sim.roads.tiles().count());
+        // Reading counts draws no randomness.
+        assert_eq!(format!("{:?}", sim.rng), rng_before);
+        let free: Vec<Tile> = (0..sim.size)
+            .flat_map(|y| (0..sim.size).map(move |x| (x, y)))
+            .filter(|&t| !sim.roads.has(t))
+            .take(2)
+            .collect();
+        for &t in &free {
+            sim.roads.place(t, roads::Owner::Town);
+        }
+        assert_eq!(sim.counts().roads, c.roads + 2);
+    }
 
     #[test]
     fn month_and_year_ends_roll_the_books() {
