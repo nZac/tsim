@@ -40,6 +40,10 @@ jobs:
     runs-on: macos-latest
     env:
       MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+      # Symbol upload; forks and builds without these secrets skip it.
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+      SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+      SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -68,6 +72,18 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          # Read at compile time (option_env!). Without a DSN the build keeps crash reports local.
+          # The release tag is GITHUB_SHA, which build.rs embeds.
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SENTRY_ENVIRONMENT: ${{ startsWith(github.ref, 'refs/tags/') && 'production' || 'dev' }}
+      - name: Upload symbols to Sentry
+        if: env.SENTRY_AUTH_TOKEN != '' && env.SENTRY_ORG != '' && env.SENTRY_PROJECT != ''
+        continue-on-error: true
+        run: |
+          curl -sL https://sentry.io/get-cli/ | sh
+          sentry-cli releases new "$GITHUB_SHA"
+          sentry-cli debug-files upload dist/sim.dSYM
+          sentry-cli releases finalize "$GITHUB_SHA"
       - id: upload
         uses: actions/upload-artifact@v7
         with:
