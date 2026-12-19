@@ -157,6 +157,7 @@ fn record(
 pub fn install(args: &[String]) {
     set_enabled(args.iter().any(|a| a == "--debug") || std::env::var_os("SIM_DEBUG").is_some());
     env(); // capture OS and build now, not inside a panic
+    prune();
     if watchdog::should_start(args) {
         watchdog::spawn(args.join(" "));
     }
@@ -204,7 +205,7 @@ pub fn report(kind: CrashKind, message: &str) {
     );
 }
 
-/// The newest report that has not been sent, if any.
+/// The newest report that has not been sent and not shown yet, if any.
 pub fn pending_report() -> Option<Pending> {
     pending_report_in(&dir())
 }
@@ -215,6 +216,24 @@ fn pending_report_in(dir: &Path) -> Option<Pending> {
         return None;
     }
     report::pending_in(dir)
+}
+
+/// Call once the dialog has shown a report, so NOT NOW does not bring it back
+/// on every launch. The file stays until sent, deleted or pruned.
+#[allow(dead_code)]
+pub fn mark_shown(p: &Pending) {
+    report::mark_shown(p);
+}
+
+/// Keeps the newest 10 reports and drops any older than 30 days. Call at start-up.
+fn prune() {
+    let month = std::time::Duration::from_secs(report::KEEP_DAYS * 24 * 3600);
+    report::prune_in(
+        &dir(),
+        std::time::SystemTime::now(),
+        report::KEEP_REPORTS,
+        month,
+    );
 }
 
 /// The player's crash report choice.
