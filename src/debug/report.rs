@@ -198,18 +198,39 @@ fn summarize(text: &str, kind: CrashKind) -> String {
         .to_string()
 }
 
-/// The newest unsent report in `dir` (`crash-*.txt`; `.sent` files are skipped).
+fn is_report(p: &Path) -> bool {
+    let n = p
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    n.starts_with("crash-") && (n.ends_with(".txt") || n.ends_with(".txt.sent"))
+}
+
+/// The marker next to a report that says the dialog already showed it.
+fn shown_marker(report: &Path) -> PathBuf {
+    let mut m = report.as_os_str().to_owned();
+    m.push(".shown");
+    PathBuf::from(m)
+}
+
+fn modified(p: &Path) -> Option<std::time::SystemTime> {
+    p.metadata().and_then(|m| m.modified()).ok()
+}
+
+/// The newest unsent report that the launch dialog has not shown yet.
 pub fn pending_in(dir: &Path) -> Option<Pending> {
+    newest_unsent(dir, false)
+}
+
+/// The newest unsent report, shown or not (for sending under consent `always`).
+pub fn newest_unsent(dir: &Path, include_shown: bool) -> Option<Pending> {
     let path = std::fs::read_dir(dir)
         .ok()?
         .filter_map(Result::ok)
         .map(|e| e.path())
-        .filter(|p| {
-            p.extension().is_some_and(|e| e == "txt")
-                && p.file_name()
-                    .is_some_and(|n| n.to_string_lossy().starts_with("crash-"))
-        })
-        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())?;
+        .filter(|p| p.extension().is_some_and(|e| e == "txt") && is_report(p))
+        .filter(|p| include_shown || !shown_marker(p).exists())
+        .max_by_key(|p| modified(p))?;
     let text = std::fs::read_to_string(&path).ok()?;
     let kind = CrashKind::parse(&text);
     let summary = summarize(&text, kind);
@@ -219,4 +240,129 @@ pub fn pending_in(dir: &Path) -> Option<Pending> {
         kind,
         summary,
     })
+}
+
+/// Remembers that the dialog showed this report, so it is not offered again.
+/// The file stays on disk until sent, deleted or pruned.
+pub fn mark_shown(p: &Pending) {
+    let _ = std::fs::write(shown_marker(&p.path), "");
+}
+
+/// Reports kept at start-up, and how long.
+pub const KEEP_REPORTS: usize = 10;
+pub const KEEP_DAYS: u64 = 30;
+
+/// Deletes reports (sent or not, shown or not) beyond the newest `keep`, and
+/// any older than `max_age`, with their markers. Markers without a report go too.
+pub fn prune_in(dir: &Path, now: std::time::SystemTime, keep: usize, max_age: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut reports: Vec<(PathBuf, Option<std::time::SystemTime>)> = Vec::new();
+    for p in entries.filter_map(Result::ok).map(|e| e.path()) {
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if is_report(&p) {
+            reports.push((p.clone(), modified(&p)));
+        } else if let Some(base) = name.strip_suffix(".shown")
+            && !dir.join(base).exists()
+        {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+    reports.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
+    for (i, (p, t)) in reports.iter().enumerate() {
+        let old = t.is_some_and(|t| now.duration_since(t).is_ok_and(|age| age > max_age));
+        if i >= keep || old {
+            let _ = std::fs::remove_file(p);
+            let _ = std::fs::remove_file(shown_marker(p));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("sim-report-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn file(dir: &Path, name: &str, age_days: u64) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, "x").unwrap();
+        let t = SystemTime::now()
+            - Duration::from_secs(age_days * 86400 + 60 * (100 - age_days.min(99)));
+        std::fs::File::options()
+            .write(true)
+            .open(&p)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+        p
+    }
+
+    #[test]
+    fn a_shown_report_is_not_offered_again_but_stays() {
+        let dir = temp("shown");
+        let a = file(&dir, "crash-1.txt", 2);
+        let b = file(&dir, "crash-2.txt", 1);
+        let p = pending_in(&dir).unwrap();
+        assert_eq!(p.path, b);
+        mark_shown(&p);
+        assert_eq!(
+            pending_in(&dir).unwrap().path,
+            a,
+            "falls back to the older one"
+        );
+        mark_shown(&pending_in(&dir).unwrap());
+        assert!(pending_in(&dir).is_none());
+        assert!(a.exists() && b.exists());
+        assert_eq!(newest_unsent(&dir, true).unwrap().path, b, "still sendable");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn markers_and_sent_files_are_not_reports() {
+        let dir = temp("kinds");
+        file(&dir, "crash-1.txt.sent", 1);
+        file(&dir, "crash-1.txt.shown", 1);
+        file(&dir, "consent", 1);
+        assert!(pending_in(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pruning_keeps_the_newest_ten_and_thirty_days() {
+        let dir = temp("prune");
+        for i in 0..12 {
+            file(&dir, &format!("crash-{i}.txt"), 0);
+        }
+        // Different ages so the order is known: crash-0 is the oldest of the fresh ones.
+        let old = file(&dir, "crash-old.txt.sent", 31);
+        let marker = file(&dir, "crash-old.txt.sent.shown", 31);
+        let orphan = file(&dir, "crash-gone.txt.shown", 1);
+        let consent = file(&dir, "consent", 90);
+        prune_in(
+            &dir,
+            SystemTime::now(),
+            KEEP_REPORTS,
+            Duration::from_secs(KEEP_DAYS * 86400),
+        );
+        let left = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| is_report(&e.path()))
+            .count();
+        assert_eq!(left, 10);
+        assert!(!old.exists() && !marker.exists() && !orphan.exists());
+        assert!(consent.exists(), "consent is never pruned");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

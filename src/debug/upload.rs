@@ -239,7 +239,7 @@ pub fn auto_send_in(
     if consent_in(dir) != Consent::Always {
         return None;
     }
-    let p = super::report::pending_in(dir)?;
+    let p = super::report::newest_unsent(dir, true)?;
     Some(send_with(&p, upload))
 }
 
