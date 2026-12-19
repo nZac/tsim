@@ -384,6 +384,93 @@ changes with it).
 - **A new world setting**: add it to `World::generate_at`, the new-world
   screen in `game/`, and `save.rs` (bump `VERSION`, keep old saves loading).
 
+## Crash reports
+
+Code: `src/debug/` (`mod.rs` hook and API, `report.rs` format and files,
+`upload.rs` consent and Sentry, `watchdog.rs` memory limit), `src/game/crash.rs`
+(the launch dialog).
+
+**Debug mode.** `--debug` or `SIM_DEBUG` set to any value (even `0`) turns it
+on; `debug::install` reads both first thing in `main`. Every report has the
+message, backtrace and the last 200 actions (`debug::note`). Debug mode adds a
+full save taken before each command (`debug::snapshot`), which costs a save per
+command. `debug::save_in` pulls that save back out of a report.
+
+**Files.** Reports live in `crashes/` inside `save::dir()` (`SIM_SAVE_DIR`
+overrides it):
+
+- `crash-<unix secs>.txt` (`-1`, `-2` on a clash) is an unsent report.
+- `crash-N.txt.sent` is a report that was uploaded (renamed on success).
+- `crash-N.txt.shown` is an empty marker: the launch dialog showed that report.
+- `consent` holds `ask`, `always` or `never`. Missing or unknown means `ask`.
+
+At start-up `prune` keeps the newest 10 reports (sent or not) and drops any
+older than 30 days, with their `.shown` markers and orphan markers.
+
+**Format.** Header lines (version, OS, arch, debug on/off, `kind:`, `args:`),
+then `=== ENV ===` (build SHA, os, arch, gpu, backend), then one of
+`=== PANIC ===`, `=== GPU ERROR ===` or `=== OUT OF MEMORY ===`, then
+`=== BACKTRACE ===`, `=== LAST ACTIONS (oldest first) ===`, `=== MEMORY ===`
+(only for out-of-memory: rss, limit, gpu_buffer_bytes, entity counts) and
+`=== SAVE (before the last command) ===` last (debug mode only). Old reports
+without `kind:`, ENV or MEMORY still parse as panics. `Gpu::new` fills the GPU
+fields through `debug::set_gpu`.
+
+**Who writes one.** The panic hook (`debug::install`) writes a `Panic` report.
+`debug::fatal(stage, err)` is for setup failures such as no adapter: it writes a
+`GpuError` report and exits with code 1. The wgpu uncaptured-error handler
+(`on_gpu_error` in `render/gpu.rs`) replaces wgpu's panicking default: the first
+error calls `debug::report` (a `GpuError` report, game keeps running) and later
+ones only go to the action log so a broken frame loop cannot fill the disk.
+
+**Memory watchdog.** One thread samples the process footprint every second. At
+4 GiB (`HARD_LIMIT`) it writes an `OutOfMemory` report and exits with code 3.
+The report buffer (256 KiB) is reserved up front. The thread reads atomics that
+the game publishes (`publish_counts`, `publish_gpu_buffer_bytes`) and never
+touches the `Sim`. It is not started with `--headless` or `--screenshot`, so
+agent and CI runs cannot exit with code 3. The footprint is `phys_footprint` on
+macOS, which counts compressed and Metal-backed pages and can read higher than
+Activity Monitor's Memory column; on Linux it is `VmRSS` from
+`/proc/self/status`; elsewhere it reads 0 and the limit never fires.
+
+**Consent and the dialog.** Consent is `Consent::{Ask, Always, Never}`. Settings
+has a CRASH REPORTS row that steps through them and a DELETE CRASH DATA row
+(press Enter twice) that removes every `crash-*` file but keeps `consent` and
+all saves. At launch (`crash::launch`):
+
+- `ask`: the newest unsent report that has no `.shown` marker opens the CRASH
+  REPORT screen, and `mark_shown` runs at once, so each report is offered once.
+  Choices are SEND (only if `can_send`), NOT NOW, NEVER ASK (sets `never`) and
+  DISCARD (deletes the file); a failed send adds RETRY. NOT NOW leaves the file
+  on disk until it is sent, deleted or pruned.
+- `always` and the build can send: the newest unsent report is uploaded in the
+  background with no dialog, and the game shows a status line with the result.
+- `never`: nothing is offered or sent. Reports are still written.
+
+**Sentry.** `SENTRY_DSN` is read at compile time (`option_env!`); a build
+without it (or with an empty one) has `can_send() == false`, the dialog says the
+report stays on this computer, and nothing is ever uploaded. Upload happens only
+from the dialog or the `always` path, never in the panic hook, because a crash
+must not wait on the network. `client_options` builds a private client (no
+global Sentry state) with `release` = the build SHA (`SIM_BUILD_SHA`, from
+`GITHUB_SHA` in CI or `git describe` locally, set by `build.rs`), `environment`
+= compile-time `SENTRY_ENVIRONMENT` (default `dev`), `send_default_pii = false`,
+and default integrations off. The event carries the exception type and message,
+parsed frames, tags (`kind`, os, arch, gpu, backend), the memory breakdown as
+context, and the report text as `crash-report.txt`. The home directory is
+replaced with `~` in what is sent. A `--debug` report includes the save, so
+that goes too.
+
+**CI.** `[profile.release]` keeps line tables (`debug = "line-tables-only"`,
+`split-debuginfo = "packed"`, `strip = "none"`) and `panic = "unwind"`; the hook
+needs both. The macOS job passes `SENTRY_DSN` and `SENTRY_ENVIRONMENT`
+(`production` on a tag, else `dev`) to `bundle-macos.sh`, which copies
+`sim.dSYM` to `dist/`. When `SENTRY_AUTH_TOKEN`, `SENTRY_ORG` and
+`SENTRY_PROJECT` are all set, a step uploads the dSYM with `sentry-cli` under
+release `$GITHUB_SHA` (it is `continue-on-error`). Missing secrets skip the
+upload, and a missing `SENTRY_DSN` gives a local-only build. The Linux job does
+not set `SENTRY_DSN`, so Linux builds keep reports local.
+
 ## CI and releases
 
 `.github/workflows/ci.yml` runs tests and clippy on Linux, and on macOS runs
