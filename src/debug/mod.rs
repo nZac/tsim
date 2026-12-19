@@ -12,7 +12,7 @@ mod watchdog;
 #[allow(unused_imports)]
 pub use report::save_in;
 #[allow(unused_imports)]
-pub use report::{Counts, CrashKind, EnvInfo, MemoryStats, Pending};
+pub use report::{CrashKind, EnvInfo, MemoryStats, Pending};
 
 use std::backtrace::Backtrace;
 use std::collections::VecDeque;
