@@ -20,5 +20,13 @@ sentry = { version = "0.49", default-features = false, features = ["ureq", "rust
 [profile.dev]
 opt-level = 2
 
+# Crash reports need file and line in release builds. On macOS the debug info is packed
+# into sim.dSYM next to the binary; bundle-macos.sh copies it to dist/ for upload.
+[profile.release]
+debug = "line-tables-only"
+split-debuginfo = "packed"
+strip = "none"
+panic = "unwind" # the crash report hook needs unwinding
+
 [target.'cfg(target_os = "macos")'.dependencies]
 mach2 = "0.8"

@@ -16,6 +16,12 @@ VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 APP="dist/Transportation Sim.app"
 rm -rf dist && mkdir -p "$APP/Contents/MacOS"
 cp "$BIN" "$APP/Contents/MacOS/sim"
+# Symbols stay out of the .app; CI uploads dist/sim.dSYM to Sentry.
+if [ -d "$BIN.dSYM" ]; then
+  cp -R "$BIN.dSYM" dist/sim.dSYM
+else
+  echo "warning: $BIN.dSYM not found, crash stacks will not be symbolicated" >&2
+fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
