@@ -34,7 +34,6 @@ pub fn publish_counts(c: Counts) {
 }
 
 /// Publishes the bytes held in GPU buffers and textures.
-#[allow(dead_code)] // called from render (render lane)
 pub fn publish_gpu_buffer_bytes(bytes: u64) {
     GPU_BYTES.store(bytes, Relaxed);
 }
@@ -145,6 +144,7 @@ pub(super) fn report_over(
     format!("OutOfMemory: {:.0} GiB limit", gib(limit));
     super::record(
         dir,
+        true,
         CrashKind::OutOfMemory,
         &message,
         "(none: memory watchdog thread)",

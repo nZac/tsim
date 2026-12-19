@@ -10,6 +10,9 @@ mod upload;
 mod watchdog;
 
 #[allow(unused_imports)]
+pub use upload::{Consent, can_send, discard};
+
+#[allow(unused_imports)]
 pub use watchdog::{publish_counts, publish_gpu_buffer_bytes};
 
 #[allow(unused_imports)]
@@ -117,8 +120,10 @@ fn build(
 
 /// Writes a report into `dir` and tells the player where it went. The hook and
 /// `fatal` both end here; tests call it with a temp dir.
+#[allow(clippy::too_many_arguments)]
 fn record(
     dir: &Path,
+    fatal: bool,
     kind: CrashKind,
     message: &str,
     backtrace: &str,
@@ -129,7 +134,12 @@ fn record(
     let report = build(buf, kind, message, backtrace, args, memory);
     match report::write_in(dir, &report) {
         Ok(path) => eprintln!(
-            "\nsim crashed. Send this file: {}{}",
+            "\n{}: {}{}",
+            if fatal {
+                "sim crashed. Send this file"
+            } else {
+                "sim hit an error and kept running. Report saved"
+            },
             path.display(),
             if enabled() {
                 ""
@@ -137,7 +147,10 @@ fn record(
                 "\n(run with --debug next time to include a save)"
             }
         ),
-        Err(e) => eprintln!("\nsim crashed, and the report could not be written: {e}\n{report}"),
+        Err(e) => eprintln!(
+            "\nsim {}, and the report could not be written: {e}\n{report}",
+            if fatal { "crashed" } else { "hit an error" }
+        ),
     }
     report
 }
@@ -155,6 +168,7 @@ pub fn install(args: &[String]) {
         previous(info);
         record(
             &dir(),
+            true,
             CrashKind::Panic,
             &info.to_string(),
             &Backtrace::force_capture().to_string(),
@@ -182,6 +196,7 @@ pub fn report(kind: CrashKind, message: &str) {
     let args = std::env::args().collect::<Vec<_>>().join(" ");
     record(
         &dir(),
+        false,
         kind,
         message,
         &Backtrace::force_capture().to_string(),
@@ -194,7 +209,46 @@ pub fn report(kind: CrashKind, message: &str) {
 /// The newest report that has not been sent, if any.
 #[allow(dead_code)]
 pub fn pending_report() -> Option<Pending> {
-    report::pending_in(&dir())
+    pending_report_in(&dir())
+}
+
+/// Like `pending_report`, for one directory. With consent `never` nothing is offered.
+fn pending_report_in(dir: &Path) -> Option<Pending> {
+    if upload::consent_in(dir) == Consent::Never {
+        return None;
+    }
+    report::pending_in(dir)
+}
+
+/// The player's crash report choice.
+#[allow(dead_code)]
+pub fn consent() -> Consent {
+    upload::consent_in(&dir())
+}
+
+#[allow(dead_code)]
+pub fn set_consent(c: Consent) -> std::io::Result<()> {
+    upload::set_consent_in(&dir(), c)
+}
+
+/// Sends a report to Sentry after the player agreed. Returns the report id.
+/// On success the file is renamed `.sent`. Not for use in a panic hook.
+#[allow(dead_code)]
+pub fn send(p: &Pending) -> Result<String, String> {
+    upload::send(p)
+}
+
+/// With consent `always`, sends the newest report. None when nothing was sent
+/// because consent is `ask` or `never`, or no report exists.
+#[allow(dead_code)]
+pub fn auto_send() -> Option<Result<String, String>> {
+    upload::auto_send_in(&dir(), upload::send)
+}
+
+/// DELETE CRASH DATA: removes reports, keeps the consent choice and all saves.
+#[allow(dead_code)]
+pub fn delete_crash_data() {
+    upload::delete_crash_data_in(&dir());
 }
 
 #[cfg(test)]
@@ -229,6 +283,7 @@ mod tests {
         let dir = temp("hook");
         let r = record(
             &dir,
+            true,
             CrashKind::Panic,
             "boom",
             "frames",
