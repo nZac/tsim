@@ -1,0 +1,16 @@
+sim 0.1.0 crash report
+linux x86_64, debug mode on
+args: target/debug/sim --debug
+
+=== PANIC ===
+panicked at src/game/tools/mod.rs:441:9:
+index out of bounds: the len is 3 but the index is 7
+
+=== BACKTRACE ===
+   0: sim::main
+=== LAST ACTIONS (oldest first) ===
+sell bus 7 -> Ok
+
+snapshot taken before: SellBus 7
+=== SAVE (before the last command) ===
+SAVE TEXT
