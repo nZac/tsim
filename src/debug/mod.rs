@@ -120,8 +120,10 @@ fn build(
 
 /// Writes a report into `dir` and tells the player where it went. The hook and
 /// `fatal` both end here; tests call it with a temp dir.
+#[allow(clippy::too_many_arguments)]
 fn record(
     dir: &Path,
+    fatal: bool,
     kind: CrashKind,
     message: &str,
     backtrace: &str,
@@ -132,7 +134,12 @@ fn record(
     let report = build(buf, kind, message, backtrace, args, memory);
     match report::write_in(dir, &report) {
         Ok(path) => eprintln!(
-            "\nsim crashed. Send this file: {}{}",
+            "\n{}: {}{}",
+            if fatal {
+                "sim crashed. Send this file"
+            } else {
+                "sim hit an error and kept running. Report saved"
+            },
             path.display(),
             if enabled() {
                 ""
@@ -140,7 +147,10 @@ fn record(
                 "\n(run with --debug next time to include a save)"
             }
         ),
-        Err(e) => eprintln!("\nsim crashed, and the report could not be written: {e}\n{report}"),
+        Err(e) => eprintln!(
+            "\nsim {}, and the report could not be written: {e}\n{report}",
+            if fatal { "crashed" } else { "hit an error" }
+        ),
     }
     report
 }
@@ -158,6 +168,7 @@ pub fn install(args: &[String]) {
         previous(info);
         record(
             &dir(),
+            true,
             CrashKind::Panic,
             &info.to_string(),
             &Backtrace::force_capture().to_string(),
@@ -185,6 +196,7 @@ pub fn report(kind: CrashKind, message: &str) {
     let args = std::env::args().collect::<Vec<_>>().join(" ");
     record(
         &dir(),
+        false,
         kind,
         message,
         &Backtrace::force_capture().to_string(),
@@ -271,6 +283,7 @@ mod tests {
         let dir = temp("hook");
         let r = record(
             &dir,
+            true,
             CrashKind::Panic,
             "boom",
             "frames",
