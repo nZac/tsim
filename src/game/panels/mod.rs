@@ -107,7 +107,17 @@ impl Game {
                 }
             }
             Screen::Settings { sel, back } => {
-                (4u8, *sel, matches!(**back, Screen::Play(_))).hash(&mut h)
+                (4u8, *sel, matches!(**back, Screen::Play(_))).hash(&mut h);
+                (self.consent as u8, self.confirm_delete).hash(&mut h);
+            }
+            Screen::CrashReport(c) => {
+                let state = match &c.state {
+                    CrashState::Choose => 0u8,
+                    CrashState::Sending(_) => 1,
+                    CrashState::Sent(_) => 2,
+                    CrashState::Failed => 3,
+                };
+                (5u8, c.sel, state).hash(&mut h)
             }
             Screen::Play(s) => {
                 (2u8, s.paused).hash(&mut h);

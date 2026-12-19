@@ -9,10 +9,8 @@ mod report;
 mod upload;
 mod watchdog;
 
-#[allow(unused_imports)]
 pub use upload::{Consent, can_send, discard};
 
-#[allow(unused_imports)]
 pub use watchdog::{publish_counts, publish_gpu_buffer_bytes};
 
 #[allow(unused_imports)]
@@ -207,7 +205,6 @@ pub fn report(kind: CrashKind, message: &str) {
 }
 
 /// The newest report that has not been sent, if any.
-#[allow(dead_code)]
 pub fn pending_report() -> Option<Pending> {
     pending_report_in(&dir())
 }
@@ -221,32 +218,27 @@ fn pending_report_in(dir: &Path) -> Option<Pending> {
 }
 
 /// The player's crash report choice.
-#[allow(dead_code)]
 pub fn consent() -> Consent {
     upload::consent_in(&dir())
 }
 
-#[allow(dead_code)]
 pub fn set_consent(c: Consent) -> std::io::Result<()> {
     upload::set_consent_in(&dir(), c)
 }
 
 /// Sends a report to Sentry after the player agreed. Returns the report id.
 /// On success the file is renamed `.sent`. Not for use in a panic hook.
-#[allow(dead_code)]
 pub fn send(p: &Pending) -> Result<String, String> {
     upload::send(p)
 }
 
 /// With consent `always`, sends the newest report. None when nothing was sent
 /// because consent is `ask` or `never`, or no report exists.
-#[allow(dead_code)]
 pub fn auto_send() -> Option<Result<String, String>> {
     upload::auto_send_in(&dir(), upload::send)
 }
 
 /// DELETE CRASH DATA: removes reports, keeps the consent choice and all saves.
-#[allow(dead_code)]
 pub fn delete_crash_data() {
     upload::delete_crash_data_in(&dir());
 }

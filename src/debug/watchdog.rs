@@ -24,7 +24,6 @@ static ROADS: AtomicU32 = AtomicU32::new(0);
 static NEWS: AtomicU32 = AtomicU32::new(0);
 
 /// Publishes the entity counts for the memory breakdown. Once a second is enough.
-#[allow(dead_code)] // called from Game::update (game lane)
 pub fn publish_counts(c: Counts) {
     VEHICLES.store(c.vehicles, Relaxed);
     STATIONS.store(c.stations, Relaxed);

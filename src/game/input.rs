@@ -14,6 +14,7 @@ impl Game {
 
         match &mut self.screen {
             Screen::Main { sel } => main_key(sel, key, &mut out),
+            Screen::CrashReport(c) => crash_key(c, key, self.can_send, self.send, &mut out),
             Screen::Settings { sel, .. } => settings_key(sel, key, &mut self.settings, &mut out),
             Screen::NewWorld(o) => new_world_key(o, key, &mut out),
             Screen::Load { sel, saves } => load_key(sel, saves, key, &mut out),
@@ -82,6 +83,28 @@ impl Game {
                     _ => {}
                 },
             },
+        }
+        let confirmed = std::mem::take(&mut self.confirm_delete);
+        if out.delete_crash {
+            if confirmed {
+                if self.persist {
+                    debug::delete_crash_data();
+                }
+                out.message = Some("CRASH DATA DELETED".into());
+            } else {
+                self.confirm_delete = true;
+            }
+        }
+        if out.consent_step != 0 {
+            out.consent = Some(step_consent(self.consent, out.consent_step));
+        }
+        if let Some(c) = out.consent {
+            self.consent = c;
+            if self.persist
+                && let Err(e) = debug::set_consent(c)
+            {
+                out.message = Some(format!("COULD NOT SAVE CHOICE: {e}"));
+            }
         }
         if out.open_settings {
             let prev = std::mem::replace(&mut self.screen, Screen::Main { sel: 0 });

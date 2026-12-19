@@ -181,7 +181,6 @@ pub fn write_in(dir: &Path, report: &str) -> std::io::Result<PathBuf> {
 }
 
 /// An unsent report found on disk.
-#[allow(dead_code)]
 #[derive(Debug)]
 pub struct Pending {
     pub path: PathBuf,
