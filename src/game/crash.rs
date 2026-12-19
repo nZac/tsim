@@ -193,6 +193,13 @@ pub(super) struct Launch {
     pub(super) auto: Option<Receiver<Result<String, String>>>,
 }
 
+/// The dialog for a report. It marks the report shown, so the dialog comes
+/// once per report; NOT NOW keeps the file.
+pub(super) fn open(p: Pending) -> Screen {
+    debug::mark_shown(&p);
+    Screen::CrashReport(CrashScreen::new(p))
+}
+
 /// Tests never read or write the real crash folder.
 pub(super) fn launch() -> Launch {
     if cfg!(test) {
@@ -215,7 +222,7 @@ pub(super) fn launch() -> Launch {
             auto = Some(rx);
             Screen::Main { sel: 0 }
         }
-        (Consent::Ask, Some(p)) => Screen::CrashReport(CrashScreen::new(p)),
+        (Consent::Ask, Some(p)) => open(p),
         _ => Screen::Main { sel: 0 },
     };
     Launch {
