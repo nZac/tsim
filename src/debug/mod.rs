@@ -172,17 +172,23 @@ pub fn install(args: &[String]) {
 /// report with the environment header and exits.
 #[allow(dead_code)]
 pub fn fatal(stage: &str, err: impl std::fmt::Display) -> ! {
+    report(CrashKind::GpuError, &format!("{stage}: {err}"));
+    std::process::exit(1)
+}
+
+/// Writes a report and carries on, for an error the game can survive (for
+/// example the first uncaptured GPU error).
+pub fn report(kind: CrashKind, message: &str) {
     let args = std::env::args().collect::<Vec<_>>().join(" ");
     record(
         &dir(),
-        CrashKind::GpuError,
-        &format!("{stage}: {err}"),
+        kind,
+        message,
         &Backtrace::force_capture().to_string(),
         &args,
         None,
         String::new(),
     );
-    std::process::exit(1)
 }
 
 /// The newest report that has not been sent, if any.
