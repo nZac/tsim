@@ -13,7 +13,11 @@ use sentry::{Client, ClientOptions, Scope};
 
 use super::report::{CrashKind, Pending};
 
-const DSN: Option<&str> = option_env!("SENTRY_DSN");
+/// The DSN baked in at compile time. CI passes an empty string when the secret
+/// is missing; that counts as no DSN.
+fn dsn() -> Option<&'static str> {
+    option_env!("SENTRY_DSN").filter(|d| !d.is_empty())
+}
 const CONSENT_FILE: &str = "consent";
 const FLUSH_WAIT: Duration = Duration::from_secs(10);
 
@@ -57,7 +61,7 @@ pub fn set_consent_in(dir: &Path, consent: Consent) -> std::io::Result<()> {
 /// skip the dialog or say the report stays on this computer.
 #[allow(dead_code)] // game lane
 pub fn can_send() -> bool {
-    DSN.is_some()
+    dsn().is_some()
 }
 
 /// The one place the Sentry options are built, so a test can check them.
@@ -223,7 +227,7 @@ pub fn send_with(
 
 /// Sends a report to Sentry. Err holds a short reason for the player.
 pub fn send(p: &Pending) -> Result<String, String> {
-    let dsn = DSN.ok_or("this build keeps crash reports on this computer")?;
+    let dsn = dsn().ok_or("this build keeps crash reports on this computer")?;
     send_with(p, |p| send_event(dsn, p))
 }
 
@@ -421,7 +425,7 @@ mod tests {
             assert!(!sent.contains(&home.to_lowercase()), "home path leaked");
             assert!(!e.exception.values[0].value.clone().unwrap().contains(&home));
         }
-        if let Some(dsn) = DSN {
+        if let Some(dsn) = dsn() {
             assert!(!sent.contains(&dsn.to_lowercase()));
         }
         for banned in ["dsn", "token", "secret", "password"] {
