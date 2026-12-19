@@ -59,7 +59,6 @@ pub fn set_consent_in(dir: &Path, consent: Consent) -> std::io::Result<()> {
 
 /// Whether this build can send at all (it has a DSN). Without one the game can
 /// skip the dialog or say the report stays on this computer.
-#[allow(dead_code)] // game lane
 pub fn can_send() -> bool {
     dsn().is_some()
 }
@@ -245,7 +244,6 @@ pub fn auto_send_in(
 }
 
 /// Deletes one report, for NOT NOW followed by DISCARD.
-#[allow(dead_code)] // game lane
 pub fn discard(p: &Pending) {
     let _ = std::fs::remove_file(&p.path);
 }

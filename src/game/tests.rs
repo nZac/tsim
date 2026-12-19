@@ -1113,3 +1113,153 @@ fn the_industries_window_lists_industry_and_a_click_jumps_to_it() {
     let rows = s.inspector().unwrap().rows;
     assert!(rows.iter().any(|(k, v)| k == "STATUS" && v == "NOT SERVED"));
 }
+
+fn pending(
+    kind: crate::debug::CrashKind,
+    name: &str,
+) -> (crate::debug::Pending, std::path::PathBuf) {
+    let path = std::env::temp_dir().join(format!("sim-crash-ui-{name}-{}.txt", std::process::id()));
+    std::fs::write(&path, "report").unwrap();
+    let p = crate::debug::Pending {
+        path: path.clone(),
+        text: "report".into(),
+        kind,
+        summary: "panicked at src/x.rs:1: boom".into(),
+    };
+    (p, path)
+}
+
+fn crash_game(kind: crate::debug::CrashKind, name: &str) -> (Game, std::path::PathBuf) {
+    let (p, path) = pending(kind, name);
+    let mut g = Game::new();
+    g.screen = Screen::CrashReport(CrashScreen::new(p));
+    (g, path)
+}
+
+fn wait_for_send(g: &mut Game) {
+    for _ in 0..200 {
+        g.update(0.016);
+        if !matches!(&g.screen, Screen::CrashReport(c) if matches!(c.state, CrashState::Sending(_)))
+        {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("send never finished");
+}
+
+#[test]
+fn crash_screen_sends_and_shows_the_report_id() {
+    let (mut g, path) = crash_game(crate::debug::CrashKind::Panic, "send");
+    g.can_send = true;
+    g.send = |_| Ok("abc123".into());
+    let mut canvas = Canvas::new(1280, 720);
+    g.draw(&mut canvas);
+    assert!(lit(&canvas) > 0);
+    tap(&mut g, Key::Enter); // SEND
+    wait_for_send(&mut g);
+    let Screen::CrashReport(c) = &g.screen else {
+        panic!("still on the crash screen")
+    };
+    assert!(c.lines(true).iter().any(|l| l.contains("abc123")));
+    g.draw(&mut canvas);
+    tap(&mut g, Key::Enter); // CONTINUE
+    assert!(matches!(g.screen, Screen::Main { .. }));
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn crash_screen_offers_retry_after_a_failed_send() {
+    let (mut g, path) = crash_game(crate::debug::CrashKind::Panic, "retry");
+    g.can_send = true;
+    g.send = |_| Err("offline".into());
+    tap(&mut g, Key::Enter);
+    wait_for_send(&mut g);
+    let Screen::CrashReport(c) = &g.screen else {
+        panic!("still on the crash screen")
+    };
+    assert!(
+        c.lines(true)
+            .iter()
+            .any(|l| l == "COULD NOT SEND, SAVED ON THIS COMPUTER")
+    );
+    assert_eq!(c.choices(true)[0], Choice::Retry);
+    g.send = |_| Ok("second".into());
+    tap(&mut g, Key::Enter); // RETRY
+    wait_for_send(&mut g);
+    assert!(matches!(&g.screen, Screen::CrashReport(c) if matches!(c.state, CrashState::Sent(_))));
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn crash_screen_not_now_never_and_discard() {
+    use crate::debug::{Consent, CrashKind};
+    let (mut g, path) = crash_game(CrashKind::Panic, "choices");
+    tap(&mut g, Key::Escape); // NOT NOW keeps the file
+    assert!(matches!(g.screen, Screen::Main { .. }) && path.exists());
+    assert_eq!(g.consent, Consent::Ask);
+
+    let (mut g, path) = crash_game(CrashKind::Panic, "never");
+    tap(&mut g, Key::Down); // NEVER ASK (no SEND in this build)
+    tap(&mut g, Key::Enter);
+    assert!(matches!(g.screen, Screen::Main { .. }));
+    assert_eq!(g.consent, Consent::Never);
+    assert!(path.exists());
+
+    let (mut g, path) = crash_game(CrashKind::Panic, "discard");
+    tap(&mut g, Key::Up); // wraps to DISCARD
+    tap(&mut g, Key::Enter);
+    assert!(matches!(g.screen, Screen::Main { .. }));
+    assert!(!path.exists(), "the report file is gone");
+}
+
+#[test]
+fn crash_screen_without_a_dsn_does_not_offer_send() {
+    use crate::debug::CrashKind;
+    let (g, path) = crash_game(CrashKind::OutOfMemory, "nosend");
+    let Screen::CrashReport(c) = &g.screen else {
+        panic!()
+    };
+    assert!(!g.can_send);
+    assert!(!c.choices(g.can_send).contains(&Choice::Send));
+    let lines = c.lines(g.can_send);
+    assert!(lines[0].contains("4 GIB"), "names the memory limit");
+    assert!(lines.iter().any(|l| l.contains("CANNOT SEND")));
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn settings_crash_rows_cycle_consent_and_confirm_delete() {
+    use crate::debug::Consent;
+    let mut g = Game::new();
+    tap(&mut g, Key::Down);
+    tap(&mut g, Key::Down);
+    tap(&mut g, Key::Enter); // Settings
+    for _ in 0..FIELDS.len() {
+        tap(&mut g, Key::Down);
+    }
+    assert_eq!(g.consent, Consent::Ask);
+    tap(&mut g, Key::Right);
+    assert_eq!(g.consent, Consent::Always);
+    tap(&mut g, Key::Enter);
+    assert_eq!(g.consent, Consent::Never);
+    tap(&mut g, Key::Left);
+    assert_eq!(g.consent, Consent::Always);
+    tap(&mut g, Key::Down); // DELETE CRASH DATA
+    tap(&mut g, Key::Enter);
+    assert!(g.confirm_delete, "first press asks to confirm");
+    tap(&mut g, Key::Up); // moving away cancels
+    assert!(!g.confirm_delete);
+    tap(&mut g, Key::Down);
+    tap(&mut g, Key::Enter);
+    tap(&mut g, Key::Enter);
+    assert!(!g.confirm_delete);
+    assert!(
+        g.status
+            .as_ref()
+            .is_some_and(|(m, _)| m.contains("DELETED"))
+    );
+    let mut canvas = Canvas::new(1280, 720);
+    g.draw(&mut canvas);
+    assert!(lit(&canvas) > 0);
+}

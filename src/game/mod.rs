@@ -1,5 +1,6 @@
 //! Game state and logic, independent of the windowing layer so it can be tested headless.
 
+use crate::debug;
 use crate::render::camera::Camera;
 use crate::save::{self, SaveData, SaveEntry};
 use crate::settings::{self, FIELDS, Settings};
@@ -16,6 +17,7 @@ use crate::world::{
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
+mod crash;
 mod hud;
 mod input;
 mod inspect;
@@ -30,6 +32,7 @@ mod tests;
 mod tools;
 mod windows;
 
+use crash::*;
 use input::{inside, nav};
 use inspect::*;
 use labels::*;
@@ -215,6 +218,8 @@ enum Screen {
         saves: Vec<SaveEntry>,
     },
     Play(Session),
+    /// Shown on launch when the last run left a crash report.
+    CrashReport(CrashScreen),
     /// The settings page; `back` is the screen to return to (and, over a world, the
     /// scene drawn behind it so changes can be seen live).
     Settings {
@@ -266,12 +271,30 @@ pub struct Game {
     settings: Settings,
     /// Write settings changes to disk (off in tests).
     persist: bool,
+    /// The CRASH REPORTS choice, as stored in `crashes/consent`.
+    consent: debug::Consent,
+    /// DELETE CRASH DATA was pressed once and waits for a second press.
+    confirm_delete: bool,
+    /// Whether this build can send reports, and how (replaced in tests).
+    can_send: bool,
+    send: SendFn,
+    /// A send started at launch because consent is ALWAYS.
+    auto_send: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// Seconds since the entity counts were last published.
+    counts_time: f32,
 }
 
 impl Game {
     pub fn new() -> Self {
+        let launch = crash::launch();
         Self {
-            screen: Screen::Main { sel: 0 },
+            screen: launch.screen,
+            consent: launch.consent,
+            auto_send: launch.auto,
+            confirm_delete: false,
+            can_send: !cfg!(test) && debug::can_send(),
+            send: debug::send,
+            counts_time: 0.0,
             held: HashSet::new(),
             status: None,
             agent: None,
@@ -510,6 +533,26 @@ impl Game {
             *t -= dt;
             if *t <= 0.0 {
                 self.status = None;
+            }
+        }
+        if let Screen::CrashReport(c) = &mut self.screen {
+            c.poll();
+        }
+        if let Some(rx) = &self.auto_send
+            && let Ok(r) = rx.try_recv()
+        {
+            self.auto_send = None;
+            self.say(match r {
+                Ok(id) => format!("CRASH REPORT SENT: {id}"),
+                Err(_) => "COULD NOT SEND, SAVED ON THIS COMPUTER".to_string(),
+            });
+        }
+        // The memory watchdog reads these counts; it never touches the sim.
+        self.counts_time += dt;
+        if self.counts_time >= 1.0 {
+            self.counts_time = 0.0;
+            if let Some(s) = self.session() {
+                debug::publish_counts(s.sim.counts());
             }
         }
         let (mouse, view_w, view_h) = (self.mouse, self.view_w, self.view_h);
