@@ -220,7 +220,6 @@ fn pending_report_in(dir: &Path) -> Option<Pending> {
 
 /// Call once the dialog has shown a report, so NOT NOW does not bring it back
 /// on every launch. The file stays until sent, deleted or pruned.
-#[allow(dead_code)]
 pub fn mark_shown(p: &Pending) {
     report::mark_shown(p);
 }

@@ -1263,3 +1263,16 @@ fn settings_crash_rows_cycle_consent_and_confirm_delete() {
     g.draw(&mut canvas);
     assert!(lit(&canvas) > 0);
 }
+
+#[test]
+fn opening_the_crash_screen_marks_the_report_shown() {
+    let (p, path) = pending(crate::debug::CrashKind::Panic, "shown");
+    let marker = std::path::PathBuf::from(format!("{}.shown", path.display()));
+    let _ = std::fs::remove_file(&marker);
+    let screen = crash::open(p);
+    assert!(matches!(screen, Screen::CrashReport(_)));
+    assert!(marker.exists(), "marked so it is not offered again");
+    assert!(path.exists(), "the report itself stays");
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(marker);
+}
