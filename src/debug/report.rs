@@ -4,6 +4,7 @@
 //! header, `=== ENV ===`, `=== <KIND> ===`, `=== BACKTRACE ===`, `=== LAST ACTIONS ===`,
 //! `=== MEMORY ===` (only when known), then `=== SAVE ... ===` last.
 
+use crate::sim::Counts;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
@@ -95,17 +96,6 @@ fn os_version() -> String {
     }
 }
 
-/// Entity counts for the memory breakdown. Local stand-in with the same fields as the
-/// planned `sim::Counts`; swap to that type when `Sim::counts()` lands.
-#[derive(Clone, Copy, Default, Debug)]
-pub struct Counts {
-    pub vehicles: u32,
-    pub stations: u32,
-    pub houses: u32,
-    pub roads: u32,
-    pub news: u32,
-}
-
 #[derive(Clone, Copy, Default, Debug)]
 pub struct MemoryStats {
     pub rss: u64,
@@ -117,6 +107,7 @@ pub struct MemoryStats {
 #[allow(clippy::too_many_arguments)]
 /// Builds the report text. `save` is the debug-mode snapshot as (what, text).
 pub fn build(
+    mut out: String,
     kind: CrashKind,
     message: &str,
     backtrace: &str,
@@ -127,7 +118,7 @@ pub fn build(
     log: &[String],
     save: Option<(&str, &str)>,
 ) -> String {
-    let mut out = String::with_capacity(4096);
+    out.clear();
     let _ = writeln!(out, "sim {} crash report", env!("CARGO_PKG_VERSION"));
     let _ = writeln!(
         out,
