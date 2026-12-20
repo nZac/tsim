@@ -756,6 +756,45 @@ fn rail_tool_plans_round_what_is_in_the_way() {
     assert!(s.sim.rail.owner((a.0 + 8, a.1 + 4)) == Some(PLAYER));
 }
 
+#[test]
+fn long_rail_drag_defers_the_detour_until_release() {
+    let mut g = Game::new();
+    g.start_world(Terrain::Flat, 1, 1, 0, 0, crate::sim::Difficulty::Normal);
+    tap(&mut g, Key::Tool(3));
+    let s = play(&mut g);
+    s.sim.towns.clear();
+    s.sim.industries.clear();
+    s.sim.houses.clear();
+    s.sim.after_load();
+    s.sim.company_mut(PLAYER).money = 50_000_000;
+    s.sim.ensure_company(1);
+    let barrier = crate::sim::command::Command::BuildTrack {
+        path: (0..=150).map(|z| (128, z)).collect(),
+        kind: Default::default(),
+    };
+    s.sim.apply(&s.world, 1, &barrier).unwrap();
+    s.camera.zoom = 0.13;
+
+    let (start, end) = ((50, 30), (200, 30));
+    s.hover = Some(start);
+    s.tool_press();
+    s.hover = Some(end);
+    let preview = s.preview().unwrap();
+    assert_eq!(preview.detail, "RELEASE TO SEARCH FOR A DETOUR");
+    assert!(
+        preview
+            .tiles
+            .iter()
+            .all(|&(_, tint)| tint == tools::NEUTRAL_TINT)
+    );
+    assert!(s.ghost().is_some_and(|mesh| mesh.vertices.is_empty()));
+
+    s.tool_release();
+    assert_eq!(s.tools.anchor, Some(end));
+    assert_eq!(s.sim.rail.owner(end), Some(PLAYER));
+    assert_eq!(s.sim.rail.owner((128, 30)), Some(1));
+}
+
 /// A flat world with a rail line between two stations, for the train UI.
 fn rail_game() -> (
     Game,

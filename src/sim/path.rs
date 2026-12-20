@@ -30,8 +30,21 @@ pub fn astar<G: Graph>(
     to: G::Node,
     max_expanded: u32,
 ) -> Option<Vec<G::Node>> {
+    astar_bounded(g, from, to, max_expanded).ok().flatten()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SearchLimit;
+
+/// Like `astar`, with a separate result for a search that ran out of work.
+pub(crate) fn astar_bounded<G: Graph>(
+    g: &G,
+    from: G::Node,
+    to: G::Node,
+    max_expanded: u32,
+) -> Result<Option<Vec<G::Node>>, SearchLimit> {
     if from == to {
-        return Some(vec![from]);
+        return Ok(Some(vec![from]));
     }
     let mut open = BinaryHeap::new();
     let mut came: HashMap<G::Node, G::Node> = HashMap::new();
@@ -49,14 +62,14 @@ pub fn astar<G: Graph>(
                 at = p;
             }
             path.reverse();
-            return Some(path);
+            return Ok(Some(path));
         }
         if best.get(&n).is_some_and(|&b| b < cost) {
             continue;
         }
         expanded += 1;
         if expanded > max_expanded {
-            return None;
+            return Err(SearchLimit);
         }
         edges.clear();
         g.edges(n, &mut edges);
@@ -69,7 +82,7 @@ pub fn astar<G: Graph>(
             }
         }
     }
-    None
+    Ok(None)
 }
 
 /// An expansion cap for a search on a world of `size` tiles per side: at least
@@ -107,6 +120,7 @@ mod tests {
         assert_eq!(astar(&g, 0, 4, 100), Some(vec![0, 1, 2, 3, 4]));
         assert_eq!(astar(&g, 3, 3, 100), Some(vec![3]));
         assert_eq!(astar(&g, 4, 0, 100), None, "edges only go up");
-        assert_eq!(astar(&g, 0, 9, 3), None, "gave up");
+        assert_eq!(astar_bounded(&g, 0, 9, 3), Err(SearchLimit));
+        assert_eq!(astar_bounded(&g, 9, 0, 100), Ok(None));
     }
 }

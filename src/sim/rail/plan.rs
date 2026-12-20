@@ -9,7 +9,7 @@ use super::{Dir8, crossing_diagonal, grade, links_valid, step8};
 use crate::sim::Sim;
 use crate::sim::company::CompanyId;
 use crate::sim::grid::Tile;
-use crate::sim::path::{Graph, astar, cap_for};
+use crate::sim::path::{Graph, SearchLimit, astar_bounded, cap_for};
 use crate::world::{Scale, World};
 
 /// The one or two ways to lay track from `a` to `b` as one straight run and
@@ -122,25 +122,23 @@ impl Graph for TrackPlanGraph<'_> {
         let sim = self.sim;
         let links = sim.rail.links(t);
         let on_road = sim.roads.has(t) && h != ANY;
-        let candidates: Vec<Dir8> = if h == ANY {
+        let headings;
+        let candidates: &[Dir8] = if h == ANY {
             if t == self.goal {
                 return;
             }
             // Leaving the start: any way that fits its track, if it has some.
-            Dir8::ALL
-                .into_iter()
-                .filter(|&l| links == 0 || links & l.bit() != 0 || links_valid(links | l.bit()))
-                .collect()
+            &Dir8::ALL
         } else {
             let hd = Dir8::ALL[h as usize];
-            if on_road {
-                vec![hd]
-            } else {
-                vec![hd, hd.rotate(-1), hd.rotate(1)]
-            }
+            headings = [hd, hd.rotate(-1), hd.rotate(1)];
+            if on_road { &headings[..1] } else { &headings }
         };
         let follow_only = links != 0 && h != ANY;
-        for l in candidates {
+        for &l in candidates {
+            if h == ANY && links != 0 && links & l.bit() == 0 && !links_valid(links | l.bit()) {
+                continue;
+            }
             let Some(n) = step8(t, l, sim.size) else {
                 continue;
             };
@@ -186,11 +184,36 @@ impl Sim {
         from: Tile,
         to: Tile,
     ) -> Option<Vec<Tile>> {
-        if from == to {
-            return None;
-        }
-        for t in [from, to] {
-            self.track_tile_cost(world, company, t).ok()?;
+        self.plan_track_with_limit(world, company, from, to, cap_for(self.size, 300_000))
+            .ok()
+            .flatten()
+    }
+
+    /// A small search for live previews. A longer detour can be searched on release.
+    pub(crate) fn preview_track(
+        &self,
+        world: &World,
+        company: CompanyId,
+        from: Tile,
+        to: Tile,
+    ) -> Result<Option<Vec<Tile>>, SearchLimit> {
+        self.plan_track_with_limit(world, company, from, to, 4_000)
+    }
+
+    fn plan_track_with_limit(
+        &self,
+        world: &World,
+        company: CompanyId,
+        from: Tile,
+        to: Tile,
+        max_expanded: u32,
+    ) -> Result<Option<Vec<Tile>>, SearchLimit> {
+        if from == to
+            || [from, to]
+                .into_iter()
+                .any(|t| self.track_tile_cost(world, company, t).is_err())
+        {
+            return Ok(None);
         }
         let g = TrackPlanGraph {
             sim: self,
@@ -198,8 +221,8 @@ impl Sim {
             company,
             goal: to,
         };
-        let path = astar(&g, (from, ANY), (to, ANY), cap_for(self.size, 300_000))?;
-        Some(path.into_iter().map(|(t, _)| t).collect())
+        let path = astar_bounded(&g, (from, ANY), (to, ANY), max_expanded)?;
+        Ok(path.map(|nodes| nodes.into_iter().map(|(t, _)| t).collect()))
     }
 }
 

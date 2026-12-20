@@ -43,6 +43,11 @@ fn buildings(sim: &Sim) -> u64 {
     sim.versions.buildings
 }
 
+/// Construction clips the open surfaces around an industry.
+fn industry_yards(sim: &Sim) -> u64 {
+    buildings(sim).max(rail(sim)).max(stops(sim))
+}
+
 /// Town buildings face their street, so road edits can turn them too.
 fn town_buildings(sim: &Sim) -> u64 {
     sim.versions.buildings.max(sim.versions.roads)
@@ -62,7 +67,7 @@ pub static LAYERS: &[Layer] = &[
     Layer {
         name: "industry yards",
         pass: Pass::Decal,
-        version: buildings,
+        version: industry_yards,
         build: models::industry::yards,
     },
     Layer {

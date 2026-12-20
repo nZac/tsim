@@ -286,7 +286,7 @@ pub fn pick_zone(stats: &TownStats, d: f32) -> Zone {
 }
 
 /// How many towns a world gets, by its size step (S..2XL).
-pub const TOWNS_BY_SIZE: [usize; 5] = [3, 7, 16, 32, 64];
+pub const TOWNS_BY_SIZE: [usize; 5] = [3, 7, 16, 16, 64];
 
 const PREFIXES: [&str; 24] = [
     "ASH", "BROOK", "CLAY", "DUN", "ELM", "FAIR", "GLEN", "HIGH", "IRON", "KINGS", "LANG", "MILL",

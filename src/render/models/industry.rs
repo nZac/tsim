@@ -1,15 +1,83 @@
 //! Industry: ground yards (decals) and buildings (solids).
 
+use std::collections::BTreeSet;
+
 use super::{MeshBuf, drape};
-use crate::render::units;
+use crate::render::{mesh::rgb, units};
 use crate::sim::Sim;
 use crate::sim::industry::{Industry, IndustryKind};
+use crate::sim::roads::Tile;
 use crate::world::World;
 
 /// Layer: every industry's yard.
 pub fn yards(world: &World, sim: &Sim, buf: &mut MeshBuf) {
+    let mut grounds_tiles = BTreeSet::new();
     for ind in &sim.industries {
         yard(buf, world, ind);
+        grounds(buf, world, sim, ind, &mut grounds_tiles);
+    }
+}
+
+/// Open land around the freight buildings. These surfaces follow the terrain
+/// and yield to construction just as the surrounding grass does.
+fn grounds(
+    buf: &mut MeshBuf,
+    world: &World,
+    sim: &Sim,
+    ind: &Industry,
+    claimed: &mut BTreeSet<Tile>,
+) {
+    let (frontage_m, depth_m, surfaces) = match ind.kind {
+        IndustryKind::Farm => (168.0, 108.0, [0xB5A255, 0xA19046, 0x849552]),
+        IndustryKind::Mine => (108.0, 84.0, [0x706454, 0x7D705C, 0x807967]),
+        IndustryKind::Smelter => (96.0, 72.0, [0x696661, 0x766D61, 0x83786A]),
+        IndustryKind::Factory => (96.0, 60.0, [0x827C74, 0x8E8578, 0x8E8578]),
+        IndustryKind::Depot => (24.0, 18.0, [0x827C74, 0x8E8578, 0x8E8578]),
+    };
+    let scale = world.scale();
+    let frontage = scale.tiles(frontage_m).round() as i64;
+    let depth = scale.tiles(depth_m).round() as i64;
+    let core = i64::from(ind.size());
+    let x0 = i64::from(ind.tile.0) - (frontage - core) / 2;
+    let z1 = i64::from(ind.tile.1) + core;
+    let strip = scale.tiles(12.0).round().max(1.0) as i64;
+
+    for row in 0..depth {
+        for col in 0..frontage {
+            // Step in the far corners so the yard does not look like a solid lot.
+            let inset = ((depth / 3 - row).max(0) + 1) / 2;
+            if col < inset || col >= frontage - inset {
+                continue;
+            }
+
+            let (x, z) = (x0 + col, z1 - depth + row);
+            if !world.contains(x, z) {
+                continue;
+            }
+            let tile = (x as u32, z as u32);
+            if !sim.tile_use(tile).is_empty()
+                || world.tile_is_wet(tile.0, tile.1)
+                || world.tile_slope(tile.0, tile.1) > 1.2
+                || !claimed.insert(tile)
+            {
+                continue;
+            }
+
+            let band = (col / strip) % 3;
+            let (x, z) = (x as f32, z as f32);
+            let [nw, ne, sw, se] = world.tile_corners(tile.0, tile.1).map(|y| y + 0.02);
+            // The terrain uses the NE–SW diagonal, so two triangles cover
+            // the whole tile without subdividing it into smaller decals.
+            buf.quad(
+                [
+                    [x + 1.0, ne, z],
+                    [x, nw, z],
+                    [x, sw, z + 1.0],
+                    [x + 1.0, se, z + 1.0],
+                ],
+                rgb(surfaces[band as usize]),
+            );
+        }
     }
 }
 

@@ -768,8 +768,12 @@ impl Gpu {
             let (hover, outline_width) = (f.hover, f.outline_width);
             let aspect = self.config.width as f32 / self.config.height as f32;
             let time = self.started.elapsed().as_secs_f32();
-            let globals = Globals::new(camera, aspect, world.size as f32, f.shadows, time);
-            if f.shadows > 0.0 {
+            // The shadow map covers kilometres in an overview. Fade out its
+            // coarse shadows with distance, then skip the shadow draw and sampling.
+            let shadow_fade = ((2200.0 - camera.distance_m()) / 1000.0).clamp(0.0, 1.0);
+            let shadows = f.shadows * shadow_fade;
+            let globals = Globals::new(camera, aspect, world.size as f32, shadows, time);
+            if shadows > 0.0 {
                 sun_frustum = Some(math::frustum_planes(&globals.light_view_proj));
             }
             let vp = globals.view_proj;
