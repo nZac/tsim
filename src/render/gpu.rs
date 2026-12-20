@@ -1,6 +1,7 @@
 //! wgpu renderer: draws the 3D scene, then alpha-blends the CPU-drawn 2D
 //! canvas (menus, HUD) over it.
 
+use crate::debug::{self, CrashKind};
 use crate::render::Frame;
 use crate::render::layers::{self, LAYERS, Pass};
 use crate::render::look::{self, Globals};
@@ -10,12 +11,45 @@ use crate::render::models::{self, MeshBuf};
 use crate::ui::gfx::Canvas;
 use crate::world::World;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 use wgpu::util::DeviceExt;
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const OVERLAY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+
+/// How often `Gpu::buffer_bytes` is published to the watchdog.
+const PUBLISH_EVERY: Duration = Duration::from_secs(1);
+
+/// An uncaptured wgpu error: the first one writes a report, later ones only
+/// go into the action log so a broken frame loop doesn't flood the disk.
+fn on_gpu_error(
+    first: &AtomicBool,
+    err: &impl std::fmt::Display,
+    report: impl FnOnce(&str),
+    note: impl FnOnce(String),
+) {
+    let message = format!("uncaptured GPU error: {err}");
+    if first.swap(false, Ordering::Relaxed) {
+        eprintln!("{message}");
+        report(&message);
+    } else {
+        note(message);
+    }
+}
+
+/// Bytes a single-mip texture occupies.
+fn texture_bytes(t: &wgpu::Texture) -> u64 {
+    let s = t.size();
+    let texel = t.format().block_copy_size(None).unwrap_or(4);
+    u64::from(s.width)
+        * u64::from(s.height)
+        * u64::from(s.depth_or_array_layers)
+        * u64::from(t.sample_count())
+        * u64::from(texel)
+}
 
 /// One terrain chunk on the GPU, plus its optional water quad.
 struct Chunk {
@@ -216,6 +250,8 @@ pub struct Gpu {
     overlay_stale: bool,
     /// When the renderer started; animations run on this clock.
     started: std::time::Instant,
+    /// When `buffer_bytes` was last published to the watchdog.
+    published: Option<Instant>,
     /// The surface can be copied from (needed for screenshots).
     can_capture: bool,
     /// Save the next frame to this PNG file (dev `--screenshot`).
@@ -229,20 +265,35 @@ impl Gpu {
         ));
         let surface = instance
             .create_surface(window.clone())
-            .expect("failed to create surface");
+            .unwrap_or_else(|e| debug::fatal("create surface", e));
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
             ..Default::default()
         }))
-        .expect("no suitable GPU adapter");
+        .unwrap_or_else(|e| debug::fatal("request adapter", e));
+        let info = adapter.get_info();
+        debug::set_gpu(
+            format!("{} ({} {})", info.name, info.driver, info.driver_info),
+            info.backend.to_string(),
+        );
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-                .expect("failed to open GPU device");
+                .unwrap_or_else(|e| debug::fatal("request device", e));
+        // wgpu's default handler panics; report the first error and note the rest.
+        let first_error = AtomicBool::new(true);
+        device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
+            on_gpu_error(
+                &first_error,
+                &e,
+                |m| debug::report(CrashKind::GpuError, m),
+                debug::note,
+            )
+        }));
 
         let size = window.inner_size();
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
-            .expect("surface unsupported");
+            .unwrap_or_else(|| debug::fatal("configure surface", "surface unsupported by adapter"));
         // The scene is lit in linear RGB and renders through an sRGB view of the
         // surface, so the GPU encodes it for the screen. The UI canvas is already
         // sRGB bytes, so it renders through a plain view that leaves them alone.
@@ -654,8 +705,47 @@ impl Gpu {
             overlay,
             overlay_stale: true,
             started: std::time::Instant::now(),
+            published: None,
             can_capture,
             screenshot: None,
+        }
+    }
+
+    /// Bytes of every GPU buffer and texture the renderer holds now (the
+    /// surface's own textures and one-off screenshot buffers aside).
+    pub fn buffer_bytes(&self) -> u64 {
+        let dyn_mesh = |m: &DynMesh| m.vertex.size() + m.index.size();
+        let chunks: u64 = self
+            .scene
+            .iter()
+            .flat_map(|s| &s.chunks)
+            .map(|c| c.vertex.size() + c.index.size() + c.water.as_ref().map_or(0, |w| w.size()))
+            .sum();
+        let layers: u64 = self.layers.iter().map(|l| dyn_mesh(&l.mesh)).sum();
+        let lods: u64 = self.lod_index.iter().map(|(b, _, _)| b.size()).sum();
+        let buffers = chunks
+            + layers
+            + lods
+            + dyn_mesh(&self.ghost)
+            + dyn_mesh(&self.dynamic)
+            + self.globals.size()
+            + self.hl_fill_vertex.size()
+            + self.hl_fill_index.size()
+            + self.hl_line_vertex.size()
+            + self.hl_line_index.size();
+        let textures = texture_bytes(self.shadow_view.texture())
+            + texture_bytes(self.depth.texture())
+            + self.msaa.as_ref().map_or(0, |v| texture_bytes(v.texture()))
+            + texture_bytes(&self.overlay.texture);
+        buffers + textures
+    }
+
+    /// Publishes [`Self::buffer_bytes`] to the watchdog, at most once a second.
+    fn publish_bytes(&mut self) {
+        let now = Instant::now();
+        if self.published.is_none_or(|t| now - t >= PUBLISH_EVERY) {
+            self.published = Some(now);
+            debug::publish_gpu_buffer_bytes(self.buffer_bytes());
         }
     }
 
@@ -810,6 +900,7 @@ impl Gpu {
                 },
             );
         }
+        self.publish_bytes();
 
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t) => t,
@@ -1172,5 +1263,33 @@ fn make_overlay(
     Overlay {
         texture,
         bind_group,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_first_gpu_error_writes_a_report() {
+        let first = AtomicBool::new(true);
+        let mut reports = Vec::new();
+        let mut notes = Vec::new();
+        for e in ["lost", "again", "and again"] {
+            on_gpu_error(
+                &first,
+                &e,
+                |m| reports.push(m.to_string()),
+                |m| notes.push(m),
+            );
+        }
+        assert_eq!(reports, ["uncaptured GPU error: lost"]);
+        assert_eq!(
+            notes,
+            [
+                "uncaptured GPU error: again",
+                "uncaptured GPU error: and again"
+            ]
+        );
     }
 }

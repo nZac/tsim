@@ -44,8 +44,11 @@ pub(super) const MAIN_ITEMS: [&str; 5] = [
     "Quit",
 ];
 pub(super) const PAUSE_ITEMS: [&str; 5] = ["Resume", "Save", "Settings", "Main Menu", "Quit"];
-/// Settings rows: one per field, then reset and back.
-pub(super) const SETTINGS_ROWS: usize = FIELDS.len() + 2;
+/// Settings rows: one per field, crash reports, delete crash data, reset, back.
+pub(super) const SETTINGS_ROWS: usize = FIELDS.len() + 4;
+const CONSENT_ROW: usize = FIELDS.len();
+const DELETE_ROW: usize = FIELDS.len() + 1;
+const RESET_ROW: usize = FIELDS.len() + 2;
 
 impl Game {
     pub fn draw(&self, canvas: &mut Canvas) {
@@ -139,6 +142,7 @@ impl Game {
                     DIM,
                 );
             }
+            Screen::CrashReport(c) => self.draw_crash_report(canvas, c),
             Screen::Play(s) => {
                 canvas.clear(0); // transparent: the 3D scene shows through
                 let l = Layout::new(canvas.width as f32, canvas.height as f32, &self.settings);
@@ -167,7 +171,16 @@ impl Game {
                     .iter()
                     .enumerate()
                     .map(|(i, f)| format!("{}  {}%", f.label, self.settings.field(i)))
-                    .chain(["RESET DEFAULTS".to_string(), "BACK".to_string()])
+                    .chain([
+                        format!("CRASH REPORTS  {}", consent_label(self.consent)),
+                        if self.confirm_delete {
+                            "DELETE CRASH DATA?  ENTER AGAIN".to_string()
+                        } else {
+                            "DELETE CRASH DATA".to_string()
+                        },
+                        "RESET DEFAULTS".to_string(),
+                        "BACK".to_string(),
+                    ])
                     .collect();
                 let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
                 let y0 = canvas.height as i32 / 3;
@@ -204,6 +217,10 @@ pub(super) struct KeyOutcome {
     pub(super) open_settings: bool,
     pub(super) close_settings: bool,
     pub(super) settings_dirty: bool,
+    /// A new crash report choice, and a step of the CRASH REPORTS row.
+    pub(super) consent: Option<debug::Consent>,
+    pub(super) consent_step: i32,
+    pub(super) delete_crash: bool,
 }
 
 impl KeyOutcome {
@@ -215,6 +232,9 @@ impl KeyOutcome {
             open_settings: false,
             close_settings: false,
             settings_dirty: false,
+            consent: None,
+            consent_step: 0,
+            delete_crash: false,
         }
     }
 }
@@ -253,13 +273,17 @@ pub(super) fn settings_key(
         settings.nudge(*sel, dir);
         out.settings_dirty = true;
     }
+    if *sel == CONSENT_ROW && (dir != 0 || key == Key::Enter) {
+        out.consent_step = if dir == 0 { 1 } else { dir };
+    }
     match key {
         Key::Escape => out.close_settings = true,
-        Key::Enter if *sel == FIELDS.len() => {
+        Key::Enter if *sel == DELETE_ROW => out.delete_crash = true,
+        Key::Enter if *sel == RESET_ROW => {
             *settings = Settings::default();
             out.settings_dirty = true;
         }
-        Key::Enter if *sel > FIELDS.len() => out.close_settings = true,
+        Key::Enter if *sel > RESET_ROW => out.close_settings = true,
         _ => {}
     }
 }
